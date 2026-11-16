@@ -1,0 +1,19 @@
+[project]
+name = "rua"
+version = "0.0.1"
+description = "The eval interface for rua-bench: how an agent and a benchmark task talk to each other, and the loop that runs one episode."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["rua-bench", "benchmark", "evaluation", "robotics", "agents"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
