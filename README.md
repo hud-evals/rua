@@ -193,3 +193,7 @@ uv run pytest && uv run ruff check . && uv run ruff format --check .
 ## Release
 
 `.github/workflows/release.yml` builds and uploads to PyPI with trusted publishing when a `v*` tag is pushed or a GitHub release is published, never on a push to `main`. It checks that the tag matches `rua.__version__` and refuses to upload while any dependency is a direct URL (the `hud` git pin above).
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
