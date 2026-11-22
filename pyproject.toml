@@ -1,19 +1,128 @@
 [project]
 name = "rua"
-version = "0.0.1"
-description = "The eval interface for rua-bench: how an agent and a benchmark task talk to each other, and the loop that runs one episode."
+dynamic = ["version"]
+description = "HUD robotics SDK and the rua-bench eval interface: robot agents, environments and telemetry on the HUD platform."
 readme = "README.md"
-requires-python = ">=3.10"
-dependencies = []
-keywords = ["rua-bench", "benchmark", "evaluation", "robotics", "agents"]
+requires-python = ">=3.11, <3.13"
+license = { file = "LICENSE" }
+authors = [{ name = "HUD", email = "founders@hud.ai" }]
+keywords = ["rua-bench", "hud", "benchmark", "evaluation", "robotics", "agents"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
+dependencies = [
+    # hud-python main at #852's merge (robotics removed, register_client added). No hud release
+    # ships it yet, and PyPI rejects direct references, so repin to the first release that does
+    # before publishing (the release workflow refuses to upload while this is a URL).
+    "hud @ git+https://github.com/hud-evals/hud-python@7db5a2b8d1f930429a45aca89e6a925e98dc849c",
+    "numpy>=1.24,<3",
+    "openpi-client>=0.1.2,<1",
+    "av>=12,<20",
+    "gymnasium>=1.0,<2",
+    "websockets>=15.0.1,<18",
+    "fastmcp>=4.1.2,<4.3",
+    "mcp>=2.2.0,<3",
+    "jsonschema>=4,<5",
+    "pillow>=11.0.0,<14",
+    "pydantic>=2.10,<3",
+]
+
+[project.urls]
+Homepage = "https://github.com/hud-evals/rua"
+Repository = "https://github.com/hud-evals/rua"
+Issues = "https://github.com/hud-evals/rua/issues"
+
+[dependency-groups]
+dev = [
+    "ruff==0.17.4",
+    "pytest>=8.1.1",
+    "pytest-asyncio",
+    "pytest-timeout",
+]
 
 [build-system]
-requires = ["uv_build>=0.13.6,<0.14.0"]
-build-backend = "uv_build"
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/rua/__init__.py"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rua"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/rua", "tests", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+lint.select = [
+    "I",
+    "F",
+    "ANN",
+    "Q",
+    "ASYNC",
+    "TID",
+    "RSE",
+    "G",
+    "B",
+    "E",
+    "W",
+    "PIE",
+    "S",
+    "PERF",
+    "PLC",
+    "UP",
+    "SIM",
+    "INP",
+    "T20",
+    "PYI",
+    "TCH",
+    "T10",
+    "RUF",
+    "SLF",
+]
+lint.ignore = [
+    "ANN401",
+    "W293",
+    "S101",
+    "S603",
+    "E731",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["rua", "tests"]
+
+[tool.ruff.lint.extend-per-file-ignores]
+"**/tests/**/*.py" = ["PYI", "B", "S", "ANN"]
+"src/rua/environment/**" = ["T201"]
+# Imports inside functions: optional extras and provider SDKs load where they are used.
+"src/rua/environment/gym.py" = ["PLC0415"]
+"src/rua/agents/**" = ["T201"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ruff.lint.flake8-type-checking]
+runtime-evaluated-base-classes = ["pydantic.BaseModel", "fastmcp.tools.Tool"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-m 'not e2e'"
+timeout = 120
+markers = [
+    "e2e: needs something outside the test process; runs only when selected with -m",
+    "lerobot: needs the lerobot[dataset] package",
+]

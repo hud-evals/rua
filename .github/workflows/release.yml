@@ -1,0 +1,75 @@
+name: Release
+
+# Publishes to PyPI with trusted publishing (OIDC). Only a `v*` tag push or a published
+# GitHub release runs this; pushes to main never do.
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+# Publishing a release from a new tag fires both triggers; run them one after the other
+# so the second finds the files already uploaded and skips them.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Check the tag matches the package version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/rua/__init__.py)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match rua.__version__ $version"
+            exit 1
+          fi
+      - run: uv build
+      - name: Refuse direct-URL dependencies
+        run: |
+          python3 - <<'EOF'
+          import pathlib, sys, zipfile
+          (wheel,) = pathlib.Path("dist").glob("*.whl")
+          with zipfile.ZipFile(wheel) as archive:
+              name = next(n for n in archive.namelist() if n.endswith(".dist-info/METADATA"))
+              metadata = archive.read(name).decode()
+          direct = [
+              line for line in metadata.splitlines()
+              if line.startswith("Requires-Dist:") and " @ " in line
+          ]
+          if direct:
+              print("::error::PyPI rejects direct-URL dependencies; repin them to releases first:")
+              print("\n".join(direct))
+              sys.exit(1)
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/rua/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
