@@ -1,0 +1,115 @@
+---
+title: "Capabilities"
+description: "Reference for rua.capabilities and the wire: robot_capability, RobotClient, the openpi/0 frame sequence, the msgpack codec, and the sim's JSON-RPC control channel."
+icon: "plug"
+---
+
+`rua.capabilities` holds the `openpi/0` wire both sides share: the capability factory, the agent-side client,
+and the codec.
+
+```python
+from rua.capabilities import RobotClient, packb, robot_capability, unpackb
+```
+
+## `robot_capability`
+
+```python
+robot_capability(*, name: str = "robot", url: str, contract: dict[str, Any]) -> hud.capabilities.Capability
+```
+
+Builds the manifest entry for a robot wire: protocol `openpi/0`, the URL normalized with default scheme `ws`
+and default port `9091`, and `params={"contract": contract}`. Bridges call it from `capabilities()`.
+
+## `RobotClient`
+
+```python
+class RobotClient(hud.capabilities.CapabilityClient):
+    protocol = "openpi/0"
+```
+
+A live `openpi/0` connection. Importing `rua` registers it with HUD, so `await run.client.open("robot")`
+returns one. To dial directly:
+
+```python
+client = await RobotClient.connect(capability, token=token)
+obs = await client.get_observation()
+await client.send_action(action)
+await client.close()
+```
+
+| Member | Description |
+|--------|-------------|
+| `await RobotClient.connect(cap, *, token=None)` | Classmethod. Dial `cap.url` (30 s open timeout), read the metadata frame, and send the claim when the server requires one or `token` is given. Raises `RuntimeError` on an error frame or a rejected claim, and after 30 s without a first observation. |
+| `contract` | Property: a copy of the capability's contract. |
+| `get_control_rate(default=10) -> int` | The contract's `control_rate`, rounded and at least 1; `default` when unset. |
+| `spaces() -> (action_space, observation_space)` | The first action feature, and a dict of observation features in contract order. |
+| `await get_observation() -> dict` | The latest observation (see below). Raises `RuntimeError` on an error frame, and on every read after the connection ends. |
+| `await send_action(action)` | Send one action as float32 under `"actions"`. |
+| `await send_chunk(chunk, *, obs_index=None, delay_used=None)` | Send a whole `[T, A]` chunk to a realtime bridge, with the index of the observation it came from. |
+| `await close()` | Stop receiving and close the socket. |
+
+`get_observation` returns:
+
+```python
+{
+    "data": {"observation/image": ndarray, "observation/state": ndarray},  # one env's row
+    "terminated": bool,
+    "reward": float,  # only when the sim sends one
+    "meta": ...,      # only when the sim sends one
+}
+```
+
+The client keeps only the newest unread observation; an older one is dropped when a newer one arrives.
+
+<Warning>
+`send_chunk` targets realtime bridges, which rua does not include. `RobotBridge` treats every frame's
+`"actions"` as a single action and ignores `obs_index` and `delay_used`, so use `send_action` with rua's bridges.
+</Warning>
+
+## The wire
+
+The robot wire (protocol `openpi/0`) is a WebSocket carrying msgpack frames, with numpy arrays encoded by openpi's
+`msgpack_numpy` codec (`packb` / `unpackb`). The env is the server. A string (text) frame in either direction is
+an error message, usually a traceback.
+
+| # | Direction | Frame |
+|---|-----------|-------|
+| 1 | server → client | Metadata: `{**bridge.metadata, "claim_required": True}`. |
+| 2 | client → server | Claim: `{"claim": <token or None>}`, within `step_timeout` (30 s). |
+| 3 | server → client | The first observation. |
+| 4 | client → server | An action: `{"actions": float32 array}`. |
+| 5 | server → client | The next observation, after the batch steps. Steps 4 and 5 repeat. |
+
+An observation frame is the slot's row of every data array, plus `"terminated": bool`, plus `"reward"` when the
+sim put one in its data. A frame with `terminated: true` is the slot's last; the bridge stops waiting for its
+actions. Rejections (an unknown token, a slot that already has a connection, a malformed claim) arrive as a
+string frame, then the socket closes.
+
+`RobotClient` also works with plain openpi servers that don't send `claim_required`: it skips the claim when no
+token is given.
+
+## The control channel
+
+Each bridge also serves a TCP control channel speaking JSON-RPC 2.0, framed with HUD's control-channel framing
+(`hud.environment.send_frame` / `read_frame`). `RobotEndpoint` is its client; requests are serialized, one in
+flight at a time.
+
+| Method | Params | Result |
+|--------|--------|--------|
+| `capabilities` | `{"name": str}` | `{"capabilities": [manifest, ...]}` |
+| `url` | `{}` | `{"url": "ws://host:port"}` |
+| `contract` | `{}` | `{"contract": {...}}`, derived first if the bridge can |
+| `reset` | task args, optionally `max_ticks` | `{"prompt": str, "token": str}` |
+| `result` | `{"token": str \| None}` | The slot's grade; with `max_ticks`, plus `max_ticks` and, when the cap ended it, `"ended_by": "max_ticks"` |
+
+Errors use code `-32001` when every slot is claimed (`SlotsFull`, which the endpoint retries) and `-32000`
+otherwise.
+
+Tokens look like `slot-<index>-<8 hex>`. A `reset` while every slot is free resets the sim for the whole batch;
+later claims must pass identical task args, or get `ValueError`. A freed slot is reclaimable only once every slot
+is free again.
+
+## Codec
+
+`packb` and `unpackb` are `openpi_client.msgpack_numpy.packb` / `unpackb`, re-exported so both ends of the wire
+use one codec. They serialize nested numpy arrays without manual wrapping.

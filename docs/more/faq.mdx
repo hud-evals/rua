@@ -1,0 +1,74 @@
+---
+title: "FAQ"
+description: "Common questions about installing and running rua: versions, Python support, the HUD API key, LeRobot recording, startup warnings, and running agents."
+icon: "circle-question"
+---
+
+<AccordionGroup>
+  <Accordion title="Why install from git instead of PyPI?">
+    rua 0.1.0 depends on `hud` at a pinned git commit, because no `hud` release ships the APIs it needs yet, and
+    PyPI rejects packages with direct git dependencies. Install rua from its git repository, pinned to a tag or
+    commit, as in the [Quickstart](/start/quickstart#1-install). The `rua` 0.0.1 on PyPI is an earlier release that
+    contains only the [eval interface](/guides/eval-interface).
+  </Accordion>
+
+  <Accordion title="Which Python versions are supported?">
+    Python 3.11 and 3.12 (`requires-python = ">=3.11, <3.13"`).
+  </Accordion>
+
+  <Accordion title="Do I need a HUD API key?">
+    Not to run anything. Rollouts, bridges, agents and direct control all work locally without one. Traces are
+    uploaded only when HUD reporting is on: set `HUD_API_KEY` and leave `HUD_TELEMETRY_ENABLED` unset or true.
+    See [Recording traces](/guides/recording-traces).
+  </Accordion>
+
+  <Accordion title="Do I need a GPU?">
+    rua itself doesn't. Whether you need one depends on your simulator and your policy; the
+    [Quickstart](/start/quickstart) runs on a CPU.
+  </Accordion>
+
+  <Accordion title="How do I install LeRobot for dataset recording?">
+    `DatasetWriter` records only when `lerobot[dataset]` is installed. Current LeRobot needs `numpy>=2`, while
+    `openpi-client` pins `numpy<2`, so install LeRobot with a numpy override:
+
+    ```bash
+    echo 'numpy>=2,<2.3' > numpy-override.txt
+    uv pip install --overrides numpy-override.txt "rua @ git+https://github.com/hud-evals/rua.git@<tag-or-sha>" "lerobot[dataset]"
+    ```
+
+    Without LeRobot, `save=True` logs a warning and records nothing; everything else still runs.
+  </Accordion>
+
+  <Accordion title="What is the RuntimeWarning from runpy when a sim starts?">
+    ```text
+    RuntimeWarning: 'rua.environment.bridge' found in sys.modules after import of package 'rua.environment', but prior to execution of 'rua.environment.bridge'; this may result in unpredictable behaviour
+    ```
+
+    The sim programs run as `python -m rua.environment.bridge` or `python -m rua.environment.gym`, and
+    `rua.environment` already imports those modules. The warning is harmless.
+  </Accordion>
+
+  <Accordion title="Can I run a RobotAgent with the hud eval CLI?">
+    No. `hud eval` builds only its built-in agent types, so run a `RobotAgent` from Python with
+    `hud.eval.run.rollout` or `Taskset.run`, as in [Running a policy](/guides/running-a-policy).
+  </Accordion>
+
+  <Accordion title="Where does contract.json come from?">
+    `attach_gym` and `wrap` derive one the first time and write it to `contract.json` in the working directory,
+    with generic labels such as `act_0`. Edit the names to relabel plots; an existing file always wins. Pass an
+    absolute path as `contract=` to keep it beside your code, or `contract=None` to keep it in memory. See
+    [Contract](/reference/contract).
+  </Accordion>
+
+  <Accordion title="Why does my vectorized taskset run several sims?">
+    Each rollout of a plain `LocalRuntime` gets its own env server, and so its own sim. Wrap the runtime in
+    `Shared(..., width=N)` so up to `N` rollouts share one placement and claim slots of one sim, as in
+    [Serving a gym env](/guides/serving-a-gym-env#vectorized-envs).
+  </Accordion>
+
+  <Accordion title="Can a sim run on another machine?">
+    Yes: run a [sim program](/reference/cli) there and attach with `RobotEndpoint.remote(host, port)`. The bridge
+    publishes its robot WebSocket as `127.0.0.1`, so the agent must reach that address, for example through an SSH
+    tunnel or by running on the same host. See [Writing a bridge](/guides/writing-a-bridge#running-it).
+  </Accordion>
+</AccordionGroup>

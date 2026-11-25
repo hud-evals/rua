@@ -1,0 +1,113 @@
+---
+title: "Recording Traces"
+description: "Record robot runs onto HUD traces: what RobotAgent and DirectControl stream automatically, wrap for any gym loop, and JobRecorder and TraceRecorder for custom producers."
+icon: "video"
+---
+
+rua records each robot run onto a HUD trace as **robot steps**: labelled numeric state per tick, the action
+chunk per inference, and one H.264 video stream per camera. The steps carry the schema tag
+`hud.robot.step.v1`, which the HUD trace viewer reads.
+
+Reporting needs a HUD API key. With `HUD_API_KEY` unset (or `HUD_TELEMETRY_ENABLED=false`), every recorder
+still runs but reports nothing, so the same code runs offline.
+
+```bash
+export HUD_API_KEY=your-key-here  # from hud.ai/project/api-keys
+```
+
+## What records automatically
+
+| Producer | Records |
+|----------|---------|
+| `RobotAgent` | Every observation, every inferred chunk, and camera video, onto the rollout's trace. |
+| `DirectControl` | Every played tick's state and camera frames, onto the rollout's trace, on the sim clock. |
+
+Nothing to set up: run the rollout with a key set.
+
+## `wrap`: any gym loop
+
+`wrap` records a gym env you step yourself, outside any HUD environment, such as an RL training loop or a
+scripted demo. It keeps the env's `reset` / `step` / `close` surface and forwards every other attribute.
+
+```python
+import gymnasium as gym
+
+from rua.environment import wrap
+
+with wrap(gym.make("CartPole-v1"), task="balance the pole", contract=None) as env:
+    obs, info = env.reset(seed=0)
+    for _ in range(50):
+        obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+        if terminated or truncated:
+            obs, info = env.reset()
+```
+
+The wrapped run becomes one HUD **job** of per-episode **traces**:
+
+- A plain env records as a batch of one. Each episode (until `terminated` or `truncated`) is a trace.
+- A batched env (one exposing `num_envs`, such as a gymnasium `VectorEnv` or an Isaac Lab env) gets one trace
+  per episode per slot, for the slots in `record_indices` (the first 4 by default).
+- A trace's reward is the env's reported success when its `info` carries `success`, `is_success` or
+  `task_success`, and the summed reward otherwise.
+- An explicit `reset()` mid-run closes the open episodes. The episode's reset kwargs and `options` are stored
+  on each trace as `task_params`.
+- The job closes and flushes on `close()`, on leaving the `with` block, or at interpreter exit.
+
+```python
+envs = gym.make_vec("CartPole-v1", num_envs=8)
+with wrap(envs, job="cartpole-random", record_indices=[0, 1], contract=None) as env:
+    obs, info = env.reset(seed=0)
+    for _ in range(200):
+        obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+```
+
+| Argument | Default | Meaning |
+|----------|---------|---------|
+| `job` | the env's spec id, else its class name | The job's name. |
+| `job_id` | a new UUID | Record into an existing job; must be a UUID. |
+| `task` | `None` | The instruction shown on each trace. |
+| `fps` | detected | The control rate, for video and plot timing. |
+| `contract` | `"contract.json"` | Contract file for labels; see below. |
+| `record_indices` | first 4 slots | Which slots of a batched env get traces. |
+
+<Note>
+Like `attach_gym`, `wrap` loads `contract.json` from the working directory when it exists and writes a derived
+one there when it doesn't. Pass `contract=None` to label from a sample in memory without writing a file.
+</Note>
+
+## Custom producers
+
+For a loop `wrap` doesn't fit, use the recorders directly.
+
+`JobRecorder` is what `wrap` uses: a job of per-episode traces over `num_envs` slots. Call `record(...)` after
+every step with the batched arrays straight from the env, and `close()` at the end.
+
+```python
+import numpy as np
+
+from rua.telemetry.recorder import JobRecorder
+
+rng = np.random.default_rng(0)
+with JobRecorder("my-sim", num_envs=4, fps=20, prompt="stack the blocks") as job:
+    for step in range(100):
+        done = np.full(4, step % 25 == 24)  # every slot ends an episode each 25 steps
+        job.record(
+            obs={"state": rng.normal(size=(4, 3))},  # [N, S]
+            frames={"cam": rng.integers(0, 255, (4, 64, 64, 3), dtype=np.uint8)},  # [N, H, W, 3]
+            action=rng.normal(size=(4, 2)),  # [N, A]
+            reward=np.zeros(4),  # [N]
+            done=done,  # [N]: closes that slot's trace; the next step opens a new one
+            success=done,  # [N], optional: the trace's reward when given
+        )
+    print(job.job_url)
+```
+
+On a `done` step, the action still belongs to the episode that just ended, and that step's post-reset
+observation is skipped, so frames never bleed across episodes. Pass `seed=` for deterministic trace ids.
+
+`TraceRecorder` streams one trace. Build it with a HUD `Run` (steps land on `run.trace`) or a bare `trace_id`
+(steps are emitted directly, from any thread), then call `record_observation(data, tick=...)` and
+`record_inference(chunk, tick=...)`, and `close()` to flush the video tails. The trace's lifecycle (entering and
+exiting it on the platform) stays with you.
+
+See the [Telemetry reference](/reference/telemetry) for every argument and the step schemas.
