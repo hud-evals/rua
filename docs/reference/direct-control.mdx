@@ -25,6 +25,7 @@ DirectControl(
     timeout=30.0,
     reference=None,
     notes="",
+    report_hook=None,
     use_annotation=True,
     use_wait=True,
 )
@@ -72,6 +73,11 @@ DirectControl(
   Embodiment facts the model needs (frames, units, gripper polarity), appended to the motion tool's description.
 </ParamField>
 
+<ParamField path="report_hook" type="Callable[[MoveReport], Iterable[str]] | None" default="None">
+  Extra reply lines for each call, from its `MoveReport`. They go after the verdict, before the time-limit and
+  episode-ended lines.
+</ParamField>
+
 <ParamField path="use_annotation" type="bool" default="True">
   Require a non-empty `note` on every call.
 </ParamField>
@@ -103,10 +109,9 @@ The action feature's `state_type`, or else its `type` mapped through the coarse 
 | `JOINT_ABS_POS` | `joint_pos` | `move_joints` | yes | `joint` |
 | `EE_DEL_POSE` | `ee_del` | `move_by` | no | |
 | `EE_DEL_POS` | | `move_by` | no | |
-| `BASE_DEL_POSE` | | `walk_by` | no | |
 
-`rua.environment.control.CONTROL_KINDS` holds the first and third columns. In an absolute kind, a dimension
-whose name contains `grip` uses the `grip` quantity, which never decides the verdict.
+Any other kind raises `ValueError` on start. In an absolute kind, a dimension whose name contains `grip` uses
+the `grip` quantity, which never decides the verdict.
 
 The contract must also give the action `names` and bounds (`limits`, else `stats`, each with `min` and `max`),
 and a `control_rate`. Cameras are the observation features with `type: "rgb"`.
@@ -126,6 +131,26 @@ a PNG image block per camera.
 
 `rua.environment.control.DEFAULT_TIMEOUT_S` is `30.0`, and `Content` is the return type,
 `list[TextContent | ImageContent]`.
+
+## MoveReport
+
+`rua.environment.control.MoveReport` is one call's outcome, as its reply states it. `report_hook` receives it.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `tool` | `str` | The robot's motion tool: `move_to`, `move_joints` or `move_by`. A `wait` call reports it too. |
+| `data` | `Mapping[str, Any]` | The last observation's data. |
+| `played` | `int` | Ticks played. |
+| `rate` | `float` | The control rate, in ticks per second. |
+| `terminated` | `bool` | Whether the episode ended. |
+| `seconds_left` | `float \| None` | Sim time left, when the episode is limited. |
+| `states` | `dict[str, dict[str, float]]` | Every labelled observation vector, rotations wrapped into `[-pi, pi)`. |
+| `pose` | `dict[str, float] \| None` | The measured pose, by tool dimension. |
+| `commanded` | `dict[str, float] \| None` | The commanded target, by tool dimension. |
+| `offsets` | `list[tuple[str, float, str]] \| None` | `(label, value, unit)`, signed `pose - target`. |
+| `fingers` | `dict[str, float] \| None` | Finger positions, on a gripper-only call. |
+| `verdict` | `str \| None` | The one-line verdict, when the call moved the arm toward a target. |
+| `gaps` | `list[Gap]` | The named dimensions' remaining distances, largest first relative to their tolerances. |
 
 ## Orientation helpers
 

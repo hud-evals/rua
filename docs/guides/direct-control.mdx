@@ -72,10 +72,10 @@ The action's control kind picks the motion tool:
 |--------------|------|--------|
 | `EE_ABS_POSE`, `EE_ABS_POS` (or `type: "ee_abs"`) | `move_to` | Absolute end-effector targets |
 | `JOINT_ABS_POS` (or `type: "joint_pos"`) | `move_joints` | Absolute joint targets |
-| `EE_DEL_POSE`, `EE_DEL_POS` (or `type: "ee_del"`) | `move_by` | End-effector displacements |
-| `BASE_DEL_POSE` | `walk_by` | Base displacements |
+| `EE_DEL_POSE`, `EE_DEL_POS` (or `type: "ee_del"`) | `move_by` | End-effector displacements, for controllers that take only those (such as OSC delta) |
 
 `state_type` wins over `type` when both are set. Any other kind raises `ValueError` when the capability starts.
+[Direct Control](/interfaces/direct-control) explains why the interface has these tools and no others.
 
 `wait` is served too, unless `use_wait=False`: it holds the pose for `duration` sim seconds (at most 100, at
 least one tick) and returns what the cameras see.
@@ -168,6 +168,20 @@ DirectControl(reference=lambda data: data["observation/state"][:7])
 ```
 
 A custom reference is taken not to read the gripper, so gripper offsets are left out of `off:` and the verdict.
+
+## Extra reply lines
+
+To add your own lines to a reply, pass `report_hook`. It gets the call's `MoveReport` and returns lines,
+which go after the verdict and before the episode lines:
+
+```python
+def grasp(report):
+    grip = (report.commanded or {}).get("grip", 0.0)
+    return ["a close was commanded"] if grip > 0 else []
+
+
+DirectControl(report_hook=grasp)
+```
 
 ## The time budget
 

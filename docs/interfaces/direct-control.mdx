@@ -1,0 +1,146 @@
+---
+title: "Direct Control"
+description: "How an agent drives a robot one move at a time: what a controller is, the two ways to move, how a move plays out and ends, what comes back, and what the interface leaves for later."
+icon: "hand-pointer"
+---
+
+In direct control, the agent itself is the policy. It looks at the camera frames, decides where the arm
+goes next, and says so with one tool call. No trained policy or agent-written program sits in between. This
+page explains how the rua direct control interface (standard v0.2) works and why it is shaped this way. To
+set it up, see the [Direct control guide](/guides/direct-control).
+
+<Frame caption="One move: the agent calls a tool, the tool plays a straight line to the controller one setpoint per tick, and the reply carries what the robot ended up doing.">
+  <img src="/images/interfaces/direct-control-loop.svg" alt="The agent sends a tool call to the direct control tools. The tools send one setpoint per tick to the controller, which sends motor commands to the robot. Camera frames and the pose come back to the tools, which reply to the agent with frames, pose, gap and verdict." />
+</Frame>
+
+## A controller decides what you can say to a robot
+
+Motors do not understand "put the hand over the cup". Something has to turn a goal into motor commands, many
+times a second. That something is the **controller**. You can treat it as a box with a fixed input. The
+interface's job is to send the box what it accepts, at the rate it expects.
+
+Two kinds of box are common:
+
+- A **joint controller** takes an angle for every joint: "shoulder at 0.3 rad, elbow at 1.2 rad".
+- A **hand controller** (a Cartesian controller, such as OSC) takes a pose for the hand: "be at this point,
+  pointing this way". It works out the joint angles itself.
+
+The box you talk to decides which choices stay yours. A hand controller is convenient, but it quietly makes
+three decisions for you.
+
+- It picks the **posture**. A 7-joint arm such as the Franka can swing its elbow in a circle while the hand
+  stays still, and the controller picks one of those postures.
+- It picks the **path**, the way the hand travels to the target. That is usually a straight line.
+- It can pick the **timing**, how fast the hand gets there.
+
+Every controller also has a limit on **precision**, how close to the target it reliably gets. These four
+limits come up again at the end of this page.
+
+## The agent has two ways to move the robot
+
+Each robot gets one motion tool. Its contract's action type picks which one:
+
+| The action is | The tool | The agent sets |
+|---------------|----------|----------------|
+| An absolute hand pose | `move_to` | Hand position, wrist roll, pitch and yaw, and the gripper |
+| Absolute joint positions | `move_joints` | Every joint angle, and the gripper |
+
+`move_to` is the natural way to reach for things. `move_joints` gives the agent back the posture, because it
+sets every joint itself.
+
+A few controllers accept only small hand displacements, such as an OSC delta controller. For those, and only
+those, the agent gets a third tool, `move_by`, which moves the hand by an offset instead of to a point.
+Any other action type is refused when the environment starts, so every robot speaks one of these three
+forms. The reason is standardization: an agent that learns `move_to` on one robot uses the same tool on the
+next one.
+
+Each tool takes `targets`: every dimension the robot has, each a number or `null`. A `null` dimension keeps
+its last value, so "close the gripper" names only the gripper. Every call also takes a short `note` saying
+what the agent sees and why it picked this move, so the transcript records the reasoning next to the
+motion.
+
+A second tool, `wait`, holds the arm still for up to 100 seconds of sim time, or for one tick to just look.
+
+## A move is a straight line at a safe speed
+
+The agent gives the destination. The interface draws the line to it.
+
+1. The move starts at the last target the agent commanded. On an episode's first move, it starts at the
+   arm's measured pose.
+2. The interface draws a straight line to the new target. Rotations take the shortest way around.
+3. The line plays out at a fixed speed: 10% of each dimension's range per second, and 36 degrees per second
+   for rotations. A move across the full range takes about 10 seconds.
+4. The interface sends one point of the line to the controller every control tick. The controller follows
+   the points.
+
+The agent never picks the speed or the points along the way. The environment's author can change the speed,
+or let one dimension jump in a single tick, such as a gripper that is only open or closed.
+
+The simulation is paused while the agent thinks. Sim time passes only while the robot moves or waits, so a
+slow model is not penalized for thinking.
+
+## A move ends when the arm comes to rest
+
+Following the line is not the same as arriving. A real arm lags behind its setpoints, and a heavy load can
+make it sag. So after the line has played, the interface keeps holding the target and watches the arm:
+
+- When the arm is at rest within tolerance of the target, the call returns: "At the target." By default,
+  within tolerance means 1 mm for position, about 0.4 degrees for the wrist, and about 0.02 degrees per joint.
+- When the arm comes to rest short of the target for 1.5 seconds, the call returns: "Stopped short of the
+  target; the arm is at rest."
+- When the arm is still moving 3 seconds after the line finished, the call returns: "Ran out of time before
+  settling; the arm was still moving."
+
+A move that would take longer than 30 seconds is cut at 30 seconds, and the reply says where the arm got to.
+
+The next move starts from the target the agent commanded, not from where the arm sagged to. A small sag
+therefore does not build up over a long chain of moves.
+
+## Every reply says what happened
+
+The agent never has to guess whether a move worked. Every reply has:
+
+- the time the move took and the sim time left in the episode;
+- the robot's state, labelled;
+- the measured pose and the commanded target, side by side;
+- the signed offset on every dimension;
+- a one-line verdict, with the largest remaining gaps first;
+- one image per camera.
+
+```text
+Played 31 steps (3.1 s). Time remaining: 16.9 s.
+observation/state: x=0.5000, y=0.0000, grip=0.0000
+pose: x=0.5000, y=0.0000, grip=0.0000
+commanded: x=0.5000, y=0.0000, grip=0.0000
+off: x=0.0000, y=0.0000, grip=0.0000
+At the target. Remaining offsets: 0 mm on x.
+```
+
+A move that only changes the gripper reports the finger positions and no verdict. Whether a grasp worked
+depends on what is between the fingers, and the distance to "closed" cannot tell that.
+
+A bad call is refused before anything moves. Bad calls include a target out of range, an unknown dimension, a
+call that sets nothing, and an empty note. The agent gets the reason and can try again. The robot stays
+where it is.
+
+## Some limits are handled now, others later
+
+The four controller limits from the top of the page are where interfaces differ most. Standard v0.2 starts
+simple, with one destination per call, a fixed speed and a straight line, and leaves the richer options for
+later.
+
+| Limit | Now | Later |
+|-------|-----|-------|
+| Posture | `move_joints` sets every joint, so the agent picks the posture. | Both `move_to` and `move_joints` on the same robot, so the agent can switch between them. |
+| Path | One straight line per call. To go around something, the agent makes several moves. | Waypoints: the agent lists a few points, and the interface draws a smooth path through them. |
+| Timing | A fixed, safe speed that the environment's author sets. | A time for each waypoint, with plans that are too fast refused. |
+| Precision | The interface holds the target until the arm settles, and every reply reports the remaining gap. | Smaller steps near the target, for fine work. |
+
+## Where direct control sits
+
+Direct control is the lowest of three levels of robot interfaces. The agent supplies the robot's numbers
+itself. At the next level, [Code as Policy](/interfaces/code-as-policy), the agent writes a program or calls
+helpers that pick the motions. At the top, [Hierarchical Control](/interfaces/hierarchical-control), the
+agent steers a trained robot policy instead of moving the arm itself.
+
+For every constructor argument and the exact tool schema, see the [DirectControl reference](/reference/direct-control).
