@@ -93,7 +93,7 @@ HUD is the only way this package talks to the HUD platform. It owns the `Environ
 `rua` adds the robot runtime on top:
 
 - `rua.agents` drives a `robot` env with a policy. `RobotAgent` runs an open-loop action-chunk queue. `Model` is the policy, with `RemoteModel` for an OpenPI policy server and `LeRobotModel` for a LeRobot policy. `Adapter` maps env spaces to policy spaces, with `OpenPIAdapter` and `LeRobotAdapter` built in. `BatchedAgent` and `BatchedModel` coalesce concurrent rollouts into one batched inference call. `DatasetWriter` records rollouts as a LeRobot v3 dataset.
-- `rua.environment` serves a sim. `RobotBridge` runs in the sim process and speaks the `openpi/0` WebSocket wire plus a JSON-RPC control channel. `RobotEndpoint` is the env server's handle on that process, spawned or remote. `GymBridge`, `wrap`, and `attach_gym` serve any gym-style env, vectorized or not. `DirectControl` exposes a robot's action space as MCP motion tools, so an LLM can drive it. `rua.environment.orientation` has the rotation helpers it uses.
+- `rua.environment` serves a sim. `RobotBridge` runs in the sim process and speaks the `openpi/0` WebSocket wire plus a JSON-RPC control channel. `RobotEndpoint` is the env server's handle on that process, spawned or remote. `GymBridge`, `wrap`, and `attach_gym` serve any gym-style env, vectorized or not. `DirectControl` exposes a robot's action space as MCP motion tools, so an LLM can drive it (see [Direct control](#direct-control)). `rua.environment.orientation` has the rotation helpers it uses.
 - `rua.telemetry` records each run onto the HUD trace: numeric state, action chunks, and per-camera H.264 video (`TraceRecorder`, `JobRecorder`, `VideoStreamer`). Its steps carry the `hud.robot.step.v1` schema tag (`ROBOT_STEP_SCHEMA`) that the trace viewer reads.
 - `rua.capabilities` holds the `openpi/0` codec, the `RobotClient` both sides share, and `robot_capability`, which builds the `openpi/0` manifest entry.
 - `rua.interface` (re-exported from `rua`) is the rua-bench eval interface: `Robot`, `Agent`, `run` and the types they exchange.
@@ -114,6 +114,33 @@ from rua.environment import attach_gym
 env = Environment(name="libero")
 sim = attach_gym(env, make_env, contract="contract.json")
 ```
+
+## Direct control
+
+`DirectControl` (standard v0.2) lets an LLM drive the same `robot` capability through MCP tools. The contract's action mode picks one motion tool:
+
+| Action (`state_type` / `type`) | Tool | The agent sets |
+| --- | --- | --- |
+| `EE_ABS_POSE`, `EE_ABS_POS` / `ee_abs` | `move_to` | hand position, wrist `roll`/`pitch`/`yaw`, gripper |
+| `JOINT_ABS_POS` / `joint_pos` | `move_joints` | joint positions (the arm's posture), gripper |
+| `EE_DEL_POSE`, `EE_DEL_POS` / `ee_del` | `move_by` | hand displacements, only for controllers that take nothing else (e.g. OSC delta) |
+
+`DirectControl` refuses any other action mode when it starts. A `wait` tool holds the arm while the sim runs.
+
+Each call moves in a straight line at a fixed designer speed (`speed`, 10% of a dimension's range per second), capped at `timeout` seconds. What happens next is set by `end`:
+
+- `Arrival()` (default) holds the target until the arm settles, then reports whether it arrived. A motion past the cap is cut there. The next move starts from the commanded target.
+- `Playout()` returns as soon as the motion has played, reports how far the arm is from the target, and refuses a motion past the cap. The dimensions the next move names start from where the arm is.
+
+```python
+from rua.environment import DirectControl
+from rua.environment.control import Playout
+
+DirectControl(notes="x points away from the robot base.").attach(sim)
+DirectControl(end=Playout(), timeout=10.0, pre_check=lambda rows: None).attach(sim)
+```
+
+`pre_check` vetoes a move before it plays. `report_hook` adds reply lines from the call's `MoveReport`. The parts live in `rua.environment.control`: `modes`, `dimensions`, `motion` (path and timing), `ending` (`Arrival`, `Playout`) and `report`.
 
 ## The rua-bench eval interface
 

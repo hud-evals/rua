@@ -19,6 +19,7 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
 from rua.environment import DirectControl
+from rua.environment.control import MoveReport, Playout
 
 from .sims import (
     Arm,
@@ -97,16 +98,16 @@ async def test_move_to_interpolates_absolute_targets_until_the_sim_succeeds() ->
     assert "The episode has ended" in closed_reply
 
 
-@pytest.mark.parametrize(("state_type", "tool"), [(None, "move_by"), ("BASE_DEL_POSE", "walk_by")])
+@pytest.mark.parametrize("state_type", [None, "EE_DEL_POS"])
 async def test_a_displacement_kind_plays_in_steps_within_the_per_step_box(
-    state_type: str | None, tool: str
+    state_type: str | None,
 ) -> None:
     sim = Arm(contract("ee_del", [-0.1, -1.0], [0.1, 1.0]), follow=displace, done=reached)
     sim.contract["features"]["action"]["state_type"] = state_type  # wins over the coarse type
 
-    agent, _ = await drive(sim, DirectControl(), move(tool, x=0.35))
+    agent, _ = await drive(sim, DirectControl(), move("move_by", x=0.35))
 
-    assert agent.tools == {tool, "wait"}
+    assert agent.tools == {"move_by", "wait"}
     # Four in-box steps; a displacement returns once played.
     np.testing.assert_allclose(sim.actions, [[0.0875, 0.0]] * 4)
     (reply,) = agent.replies()
@@ -421,3 +422,95 @@ async def test_a_tick_limit_must_be_a_positive_integer(max_ticks: float) -> None
     assert trace.status == "error"
     assert trace.error is not None
     assert "max_ticks must be a positive integer" in trace.error
+
+
+async def test_playout_returns_once_the_motion_plays_and_named_dims_continue_from_the_arm() -> None:
+    sim = Arm(REACH, follow=lag(0.25))
+
+    agent, _ = await drive(
+        sim,
+        DirectControl(end=Playout(), max_step={"grip": 2.0}),
+        move("move_to", grip=1.0),
+        move("move_to", x=0.5),
+        move("move_to", x=0.6),
+    )
+
+    actions = np.array(sim.actions)
+    # No hold after a motion: one tick for the gripper, then exactly the 50-tick interpolation.
+    np.testing.assert_allclose(actions[:51, 0], [0.0, *np.linspace(0.01, 0.5, 50)], atol=1e-9)
+    # The unnamed gripper holds its commanded 1.0, not the lagging measurement.
+    np.testing.assert_allclose(actions[1:, 1], 1.0)
+    # The lagging arm ended short of 0.5; the next x move starts from it, not from 0.5.
+    assert actions[51, 0] < 0.5
+    assert actions[-1, 0] == pytest.approx(0.6)
+    gripper, short, _ = agent.replies()
+    assert "fingers: grip=" in gripper
+    assert "Short of the target when the motion finished playing" in short
+    assert "Played 50 steps (5.0 s)." in short
+
+
+@pytest.mark.parametrize(
+    ("action_type", "low", "high", "call"),
+    [
+        ("ee_abs", [0.0, -1.0], [1.0, 1.0], move("move_to", x=0.5)),
+        ("ee_del", [-0.1, -1.0], [0.1, 1.0], move("move_by", x=0.35)),
+    ],
+    ids=["target", "displacement"],
+)
+async def test_playout_refuses_a_motion_longer_than_the_cap(
+    action_type: str, low: list[float], high: list[float], call: tuple[str, dict[str, Any]]
+) -> None:
+    sim = Arm(
+        contract(action_type, low, high), follow=displace if action_type == "ee_del" else None
+    )
+
+    agent, _ = await drive(sim, DirectControl(end=Playout(), timeout=0.2), call)
+
+    (result,) = agent.results
+    assert result.isError
+    assert "past the 0.2 s cap; split it into shorter moves" in agent.replies()[0]
+    assert sim.actions == []
+    assert "is refused" in agent.descriptions[call[0]]
+
+
+async def test_a_pre_check_vetoes_a_move_with_its_reason_before_anything_plays() -> None:
+    sim = Arm(REACH)
+    seen: list[tuple[int, ...]] = []
+
+    def table(rows: Any) -> str | None:
+        seen.append(rows.shape)
+        assert not rows.flags.writeable
+        return "the hand would pass x=0.4" if rows[:, 0].max() > 0.4 else None
+
+    agent, _ = await drive(
+        sim, DirectControl(pre_check=table), move("move_to", x=0.5), move("move_to", x=0.3)
+    )
+
+    vetoed, allowed = agent.results
+    assert vetoed.isError
+    assert "pre-check rejected this motion: the hand would pass x=0.4" in agent.replies()[0]
+    assert not allowed.isError
+    assert seen == [(50, 2), (30, 2)]
+    assert sim.actions[0].tolist() == pytest.approx([0.01, 0.0])
+
+
+async def test_a_report_hook_adds_lines_from_the_structured_report() -> None:
+    reports: list[MoveReport] = []
+
+    def grasp(report: MoveReport) -> list[str]:
+        reports.append(report)
+        assert report.commanded is not None
+        return [f"grip command: {report.commanded['grip']:+.0f}"]
+
+    agent, _ = await drive(
+        Arm(REACH),
+        DirectControl(max_step={"grip": 2.0}, report_hook=grasp),
+        move("move_to", grip=1.0),
+    )
+
+    assert "grip command: +1" in agent.replies()[0]
+    (report,) = reports
+    assert report.tool == "move_to"
+    assert report.pose == {"x": 0.0, "grip": 1.0}
+    assert report.fingers == {"grip": 1.0}
+    assert report.verdict is None  # a gripper-only call is never judged
