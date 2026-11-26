@@ -3,11 +3,11 @@
 ``DirectControl(...).attach(sim)`` serves the sim's action space as an ``mcp``
 capability beside ``robot``. The action's mode (``modes``) picks the one motion
 tool; its ``names`` become the tool's dimensions (``dimensions``) and its ``limits``
-(else ``stats``) bound them. Each call plans a path at the designer speed
-(``motion``), plays it on the wire, ends by the end rule (``ending``) and answers
-with the camera frames and a ``MoveReport`` (``report``). Single-env sims only.
-Every tick streams to the rollout's trace, which needs ``HUD_API_KEY`` in the env
-process.
+(else ``stats``) bound them. Each call plans a straight line at the designer speed
+(``motion``), plays it on the wire, holds the target until the arm settles
+(``ending``) and answers with the camera frames and a ``MoveReport`` (``report``).
+Single-env sims only. Every tick streams to the rollout's trace, which needs
+``HUD_API_KEY`` in the env process.
 """
 
 from __future__ import annotations
@@ -29,15 +29,15 @@ from hud.telemetry import flush
 from jsonschema import ValidationError, validate
 
 from rua.capabilities import RobotClient
+from rua.environment.control import ending
 from rua.environment.control.dimensions import (
     DEFAULT_TOLERANCE_M,
     LEVER_M,
     Dimensions,
     strict_object,
 )
-from rua.environment.control.ending import Arrival, EndRule, Motion
 from rua.environment.control.modes import resolve_mode
-from rua.environment.control.motion import Pacing, displacement, path
+from rua.environment.control.motion import Pacing, displacement, segment
 from rua.environment.control.report import Content, MoveReport, content
 from rua.environment.orientation import euler_columns, wrap_angle
 from rua.telemetry.recorder import TraceRecorder
@@ -48,7 +48,6 @@ if TYPE_CHECKING:
     from fastmcp.tools import ToolResult
     from numpy.typing import NDArray
 
-    from rua.environment.control.modes import Mode
     from rua.environment.endpoint import RobotEndpoint
 
 # Observation ``type`` tags that mark an image rather than a state vector.
@@ -111,20 +110,15 @@ class DirectControl:
       gripper that should switch in one step).
     - ``tolerance`` - how close counts as at the target, by quantity: ``position`` (m),
       ``rotation`` and ``joint`` (rad, default scaled from ``position``). Picks the verdict only.
-    - ``timeout`` - safety cap, in seconds, on one call's motion. ``end`` says whether a
-      longer one is cut there or refused.
-    - ``end`` - when a targeting call returns and where the next move starts:
-      ``Arrival()`` (default) or ``Playout()``; see ``rua.environment.control.ending``.
+    - ``timeout`` - safety cap, in seconds, on one call.
     - ``reference`` - maps observation data to the current action-space vector,
       where an absolute move starts on an episode's first call (later moves
-      start from the last commanded target, or under ``Playout`` from it for the
-      dimensions they name). Default: the one observation vector as wide as the
-      action, which reads the gripper. A custom reference is taken not to read it,
-      so gripper offsets are left out of ``off:`` and the verdict.
+      start from the last commanded target). Default: the one observation
+      vector as wide as the action, which reads the gripper. A custom reference
+      is taken not to read it, so gripper offsets are left out of ``off:`` and
+      the verdict.
     - ``notes`` - embodiment facts the model needs (frames, units, gripper
       polarity), appended to the motion tool's description.
-    - ``pre_check`` - vets each absolute move's action rows before they play; a
-      returned reason refuses the move with it.
     - ``report_hook`` - extra reply lines for a call, from its ``MoveReport``.
     - ``use_annotation`` - ask the model for a ``note`` on every call (default).
     - ``use_wait`` - serve the ``wait`` tool (default).
@@ -140,10 +134,8 @@ class DirectControl:
         max_step: dict[str, float] | None = None,
         tolerance: dict[str, float] | None = None,
         timeout: float = DEFAULT_TIMEOUT_S,
-        end: EndRule | None = None,
         reference: Callable[[dict[str, NDArray[Any]]], NDArray[Any]] | None = None,
         notes: str = "",
-        pre_check: Callable[[NDArray[np.float64]], str | None] | None = None,
         report_hook: Callable[[MoveReport], Iterable[str]] | None = None,
         use_annotation: bool = True,
         use_wait: bool = True,
@@ -168,11 +160,9 @@ class DirectControl:
         # A gripper has no tolerance: it never decides the verdict.
         self._tolerances["grip"] = math.inf
         self.timeout = timeout
-        self.end: EndRule = end if end is not None else Arrival()
         self.reference = reference
         self._reads_grip = reference is None
         self.notes = notes
-        self.pre_check = pre_check
         self.report_hook = report_hook
         self.use_annotation = use_annotation
         self.use_wait = use_wait
@@ -186,13 +176,6 @@ class DirectControl:
         self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
         self._tick = 0
         self._recording = asyncio.Lock()  # one tick is recorded (or the recorder closed) at a time
-
-    @property
-    def mode(self) -> Mode:
-        """The served mode; known once ``start`` has read the contract."""
-        if not hasattr(self, "_mode"):
-            raise RuntimeError("the mode is known once start() has read the robot's contract")
-        return self._mode
 
     def attach(self, endpoint: RobotEndpoint) -> DirectControl:
         """Register with a robotics endpoint, which owns serving and episode lifecycle."""
@@ -254,12 +237,6 @@ class DirectControl:
                     f"the action ({width}); pass reference=..."
                 )
             self._reference = lambda data: data[wide[0]]
-        # A measured start only covers what the reference reads.
-        self._measured_columns = {
-            i
-            for i, name in enumerate(self._dimensions.names)
-            if self._reads_grip or "grip" not in name
-        }
 
         # 4. Serve the tools over loopback HTTP on a free port; publish them as an mcp capability.
         server = FastMCP(name=self.name)
@@ -388,23 +365,18 @@ class DirectControl:
                 f"The motion is interpolated at a safe speed: {self.speed * 100:g}% of each "
                 f"range per second, so a full-range move takes about {1 / self.speed:g} s."
             )
-            ending = self.end.describe(self.timeout)
+            done = (
+                "The call returns once the arm comes to rest (at most "
+                f"{ending.SETTLE_S:g} s after the motion plays) and reports whether it is at the "
+                "target, stopped short of it, or ran out of time while still moving"
+            )
         else:
             motion = (
                 "Move by a displacement, in the action's own components (a rotation is not "
                 "euler angles). Null dimensions do not move. The motion is split into steps "
                 f"within the per-step bounds, played at {self._rate:g} steps per second."
             )
-            cap = (
-                f"A displacement that takes longer than {self.timeout:g} s is refused; split "
-                "it into shorter moves."
-                if self.end.refuse_over_cap
-                else f"It stops at {self.timeout:g} s if the motion has not finished."
-            )
-            ending = (
-                f"The call returns once the displacement has played, with the camera frames "
-                f"and the pose. {cap}"
-            )
+            done = "The call returns once the displacement has played"
         rotation = ""
         if self._dimensions.orientations:
             rotation = (
@@ -418,7 +390,11 @@ class DirectControl:
             if self.use_annotation
             else ""
         )
-        return f"{motion} {hold}{rotation} {ending}{annotation} {self.notes}".strip()
+        return (
+            f"{motion} {hold}{rotation} {done}, with the camera frames and the pose. It stops "
+            f"at {self.timeout:g} s if the motion has not finished.{annotation} "
+            f"{self.notes}"
+        ).strip()
 
     def _start(self, obs: dict[str, Any]) -> NDArray[np.float64]:
         """The commanded target for absolute control, else zero.
@@ -430,50 +406,27 @@ class DirectControl:
         return self._command.copy() if self._command is not None else self._proprio(obs)
 
     def _plan(self, values: dict[str, float], obs: dict[str, Any]) -> _Plan:
-        """Action rows (cut at, or refused over, the safety cap), their start, goal, named dims."""
+        """Action rows (cut at the safety cap), their start, the goal and the named dims."""
         if not values:
             look = " (`wait` to just look)" if self.use_wait else ""
             raise ToolError(f"set at least one action dimension{look}")
         named = set(values)
-        commanded = self._start(obs)
+        start = self._start(obs)
         if not self._mode.absolute:
-            span = self._dimensions.target(commanded, values, check_range=False)
-            rows, ticks = displacement(span, self._pacing, limit=self._max_ticks)
-            self._check_cap(ticks)
-            return _Plan(rows, commanded, None, named)
+            span = self._dimensions.target(start, values, check_range=False)
+            return _Plan(
+                displacement(span, self._pacing, limit=self._max_ticks), start, None, named
+            )
         try:
-            goal = self._dimensions.target(commanded, values, check_range=True)
+            goal = self._dimensions.target(start, values, check_range=True)
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
-        start = commanded
-        measured = self._proprio(obs)
-        if (
-            not self.end.continue_from_command
-            and self._command is not None
-            and measured.size == len(self._dimensions)
-        ):
-            # Named dimensions continue from where the arm is; unnamed ones hold their target.
-            start = commanded.copy()
-            columns = [c for c in self._dimensions.columns(named) if c in self._measured_columns]
-            start[columns] = measured[columns]
-        rows, ticks = path(start, [goal], self._dimensions, self._pacing, limit=self._max_ticks)
-        self._check_cap(ticks)
-        if self.pre_check is not None:
-            proposal = rows.copy()
-            proposal.flags.writeable = False
-            if reason := self.pre_check(proposal):
-                raise ToolError(f"pre-check rejected this motion: {reason}")
+        ticks = self._pacing.ticks(start, goal, self._dimensions)
+        rows = segment(start, goal, ticks, self._dimensions, play=min(ticks, self._max_ticks))
         return _Plan(rows, start, goal, named)
 
-    def _check_cap(self, ticks: int) -> None:
-        if ticks > self._max_ticks and self.end.refuse_over_cap:
-            raise ToolError(
-                f"this motion takes {ticks / self._rate:.1f} s at the safe speed, past the "
-                f"{self.timeout:g} s cap; split it into shorter moves"
-            )
-
     async def _play(self, plan: Callable[[dict[str, Any]], _Plan], note: str) -> Content:
-        """Plan against the live observation, play until the end rule says done, and report."""
+        """Plan against the live observation, play until settled, and report."""
         # The note stays on the tool call; an empty one is a correctable miss, not a move.
         if self.use_annotation and not note.strip():
             raise ToolError("note must say what you see and why you chose this")
@@ -515,7 +468,7 @@ class DirectControl:
                         self._command = row.copy()
                     return observed
 
-                motion = Motion(
+                motion = ending.Motion(
                     send,
                     obs,
                     pose=self._proprio,
@@ -532,10 +485,8 @@ class DirectControl:
                     await motion.step(row)
                     if motion.terminated:
                         break
-                rested = (
-                    None
-                    if goal is None
-                    else await self.end.settle(motion, rate=self._rate, max_ticks=self._max_ticks)
+                rested = goal is not None and await ending.settle(
+                    motion, rate=self._rate, max_ticks=self._max_ticks
                 )
             finally:
                 await client.close()
@@ -544,7 +495,7 @@ class DirectControl:
         extra = list(self.report_hook(report)) if self.report_hook is not None else []
         return content(report, self._cameras, extra)
 
-    def _report(self, motion: Motion, rested: bool | None, named: set[str]) -> MoveReport:
+    def _report(self, motion: ending.Motion, rested: bool, named: set[str]) -> MoveReport:
         data = motion.obs["data"]
         goal, proprio = motion.goal, motion.pose
         states: dict[str, dict[str, float]] = {}
@@ -567,7 +518,7 @@ class DirectControl:
                 shown, key=lambda gap: gap.distance / self._tolerances[gap.quantity], reverse=True
             )
             arrived = not any(gap.distance > self._tolerances[gap.quantity] for gap in arm)
-            verdict = self.end.verdict(arrived=arrived, rested=rested, terminated=motion.terminated)
+            verdict = ending.verdict(arrived=arrived, rested=rested, terminated=motion.terminated)
         fingers = None
         if goal is not None and not arm and self._fingers:
             # A gripper call has no verdict: a jam on an object must not read as success.

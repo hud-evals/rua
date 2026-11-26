@@ -1,14 +1,11 @@
 """Path and timing: how a target becomes one action row per control tick.
 
-The harness owns both in v0.2. The path is a straight line from the start through
-each waypoint, scalars lerped and rotations slerped on the shortest arc. Timing is a
-fixed designer speed: absolute scalars travel ``speed`` of their range per second,
-rotations ``speed`` of a full turn per second, and the slowest dimension of a
-segment sets its tick count. A displacement is split into equal steps that fit
-the contract's per-step box.
-
-Tools serve one waypoint per call today; ``path`` already takes a list so that
-agent-given waypoints only need a schema.
+The harness owns both in v0.2. The path is a straight line from the start to the
+target, scalars lerped and rotations slerped on the shortest arc. Timing is a fixed
+designer speed: absolute scalars travel ``speed`` of their range per second,
+rotations ``speed`` of a full turn per second, and the slowest dimension sets the
+tick count. A displacement is split into equal steps that fit the contract's
+per-step box.
 """
 
 from __future__ import annotations
@@ -21,8 +18,6 @@ import numpy as np
 from rua.environment.orientation import angular_distance, slerp
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from numpy.typing import NDArray
 
     from rua.environment.control.dimensions import Dimensions
@@ -80,13 +75,12 @@ def segment(
     ticks: int,
     dims: Dimensions,
     *,
-    play: int | None = None,
+    play: int,
 ) -> NDArray[np.float64]:
-    """The first ``play`` (default all) of ``ticks`` rows on the line from ``start`` to ``end``.
+    """The first ``play`` of ``ticks`` rows on the line from ``start`` to ``end``.
 
     A whole segment lands exactly on ``end``, free of round-trip rotation error.
     """
-    play = ticks if play is None else play
     fractions = np.linspace(1 / ticks, play / ticks, play)  # progress 0→1 per tick
     span = end - start
     turning = [
@@ -109,34 +103,7 @@ def segment(
     return rows
 
 
-def path(
-    start: NDArray[np.float64],
-    waypoints: Sequence[NDArray[np.float64]],
-    dims: Dimensions,
-    pacing: Pacing,
-    *,
-    limit: int,
-) -> tuple[NDArray[np.float64], int]:
-    """The first ``limit`` rows through every waypoint at the designer speed, and the full count.
-
-    The full count says how long the whole path takes, so a caller can refuse or cut it.
-    """
-    pieces: list[NDArray[np.float64]] = []
-    total = 0
-    for waypoint in waypoints:
-        ticks = pacing.ticks(start, waypoint, dims)
-        room = limit - total
-        if room > 0:
-            pieces.append(segment(start, waypoint, ticks, dims, play=min(ticks, room)))
-        total += ticks
-        start = waypoint
-    return (np.concatenate(pieces) if pieces else np.zeros((0, len(dims)))), total
-
-
-def displacement(
-    span: NDArray[np.float64], pacing: Pacing, *, limit: int
-) -> tuple[NDArray[np.float64], int]:
-    """The first ``limit`` equal per-tick steps of ``span`` that each fit the per-step box,
-    and how many the whole displacement takes."""
+def displacement(span: NDArray[np.float64], pacing: Pacing, *, limit: int) -> NDArray[np.float64]:
+    """The first ``limit`` equal per-tick steps of ``span`` that each fit the per-step box."""
     ticks = max(1, math.ceil(float(np.max(np.abs(span) / pacing.step))))
-    return np.repeat((span / ticks)[None], min(ticks, limit), axis=0), ticks
+    return np.repeat((span / ticks)[None], min(ticks, limit), axis=0)

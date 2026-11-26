@@ -123,12 +123,6 @@ class Dimensions:
         """The rotation blocks a call names any angle of."""
         return [b for b in self.orientations if any(self.axes[n].block is b for n in named)]
 
-    def columns(self, named: set[str]) -> list[int]:
-        """The contract columns the named dimensions write."""
-        scalar = [self.axes[n].index for n in named if self.axes[n].kind == "scalar"]
-        rotation = [c for block in self.addressed(named) for c in block.contract_columns]
-        return sorted({*scalar, *rotation})
-
     def target(
         self, base: NDArray[np.float64], values: dict[str, float], *, check_range: bool
     ) -> NDArray[np.float64]:

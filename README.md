@@ -127,20 +127,15 @@ sim = attach_gym(env, make_env, contract="contract.json")
 
 `DirectControl` refuses any other action mode when it starts. A `wait` tool holds the arm while the sim runs.
 
-Each call moves in a straight line at a fixed designer speed (`speed`, 10% of a dimension's range per second), capped at `timeout` seconds. What happens next is set by `end`:
-
-- `Arrival()` (default) holds the target until the arm settles, then reports whether it arrived. A motion past the cap is cut there. The next move starts from the commanded target.
-- `Playout()` returns as soon as the motion has played, reports how far the arm is from the target, and refuses a motion past the cap. The dimensions the next move names start from where the arm is.
+Each call moves in a straight line at a fixed designer speed (`speed`, 10% of a dimension's range per second). The call then holds the target until the arm settles, for at most 3 s, and reports whether the arm is at the target. A call that runs past `timeout` seconds is cut there. The next move starts from the commanded target, not from where the arm stopped, so it also closes any gap the last move left.
 
 ```python
 from rua.environment import DirectControl
-from rua.environment.control import Playout
 
 DirectControl(notes="x points away from the robot base.").attach(sim)
-DirectControl(end=Playout(), timeout=10.0, pre_check=lambda rows: None).attach(sim)
 ```
 
-`pre_check` vetoes a move before it plays. `report_hook` adds reply lines from the call's `MoveReport`. The parts live in `rua.environment.control`: `modes`, `dimensions`, `motion` (path and timing), `ending` (`Arrival`, `Playout`) and `report`.
+`report_hook` adds lines to each reply from the call's `MoveReport`, for example a grasp check that compares the gripper state with the commanded gripper. The parts live in `rua.environment.control`: `modes`, `dimensions`, `motion` (path and timing), `ending` (when a move ends) and `report`.
 
 ## The rua-bench eval interface
 

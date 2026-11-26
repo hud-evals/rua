@@ -19,7 +19,6 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
 from rua.environment import DirectControl
-from rua.environment.control import MoveReport, Playout
 
 from .sims import (
     Arm,
@@ -36,6 +35,8 @@ from .sims import (
 
 if TYPE_CHECKING:
     from hud import Trace
+
+    from rua.environment.control import MoveReport
 
 # The default contract: an absolute ``[x, grip]`` action, x in [0, 1].
 REACH = contract("ee_abs", [0.0, -1.0], [1.0, 1.0])
@@ -424,74 +425,25 @@ async def test_a_tick_limit_must_be_a_positive_integer(max_ticks: float) -> None
     assert "max_ticks must be a positive integer" in trace.error
 
 
-async def test_playout_returns_once_the_motion_plays_and_named_dims_continue_from_the_arm() -> None:
-    sim = Arm(REACH, follow=lag(0.25))
-
-    agent, _ = await drive(
-        sim,
-        DirectControl(end=Playout(), max_step={"grip": 2.0}),
-        move("move_to", grip=1.0),
-        move("move_to", x=0.5),
-        move("move_to", x=0.6),
-    )
-
-    actions = np.array(sim.actions)
-    # No hold after a motion: one tick for the gripper, then exactly the 50-tick interpolation.
-    np.testing.assert_allclose(actions[:51, 0], [0.0, *np.linspace(0.01, 0.5, 50)], atol=1e-9)
-    # The unnamed gripper holds its commanded 1.0, not the lagging measurement.
-    np.testing.assert_allclose(actions[1:, 1], 1.0)
-    # The lagging arm ended short of 0.5; the next x move starts from it, not from 0.5.
-    assert actions[51, 0] < 0.5
-    assert actions[-1, 0] == pytest.approx(0.6)
-    gripper, short, _ = agent.replies()
-    assert "fingers: grip=" in gripper
-    assert "Short of the target when the motion finished playing" in short
-    assert "Played 50 steps (5.0 s)." in short
-
-
 @pytest.mark.parametrize(
-    ("action_type", "low", "high", "call"),
-    [
-        ("ee_abs", [0.0, -1.0], [1.0, 1.0], move("move_to", x=0.5)),
-        ("ee_del", [-0.1, -1.0], [0.1, 1.0], move("move_by", x=0.35)),
-    ],
-    ids=["target", "displacement"],
+    ("action_type", "state_type", "named"),
+    [("ee_abs", "BASE_DEL_POSE", "BASE_DEL_POSE"), ("torque", None, "torque")],
+    ids=["state-type", "coarse-type"],
 )
-async def test_playout_refuses_a_motion_longer_than_the_cap(
-    action_type: str, low: list[float], high: list[float], call: tuple[str, dict[str, Any]]
+async def test_an_action_mode_without_a_tool_is_refused_when_the_env_starts(
+    action_type: str, state_type: str | None, named: str
 ) -> None:
-    sim = Arm(
-        contract(action_type, low, high), follow=displace if action_type == "ee_del" else None
-    )
+    sim = Arm(contract(action_type, [0.0, -1.0], [1.0, 1.0]))
+    sim.contract["features"]["action"]["state_type"] = state_type
 
-    agent, _ = await drive(sim, DirectControl(end=Playout(), timeout=0.2), call)
+    with pytest.raises(ValueError, match="direct control serves") as refused:
+        await drive(sim, DirectControl(), look())
 
-    (result,) = agent.results
-    assert result.isError
-    assert "past the 0.2 s cap; split it into shorter moves" in agent.replies()[0]
+    message = str(refused.value)
+    supported = ["EE_ABS_POSE", "EE_ABS_POS", "JOINT_ABS_POS", "EE_DEL_POSE", "EE_DEL_POS"]
+    assert all(mode in message for mode in [*supported, "ee_abs", "joint_pos", "ee_del"])
+    assert repr(named) in message
     assert sim.actions == []
-    assert "is refused" in agent.descriptions[call[0]]
-
-
-async def test_a_pre_check_vetoes_a_move_with_its_reason_before_anything_plays() -> None:
-    sim = Arm(REACH)
-    seen: list[tuple[int, ...]] = []
-
-    def table(rows: Any) -> str | None:
-        seen.append(rows.shape)
-        assert not rows.flags.writeable
-        return "the hand would pass x=0.4" if rows[:, 0].max() > 0.4 else None
-
-    agent, _ = await drive(
-        sim, DirectControl(pre_check=table), move("move_to", x=0.5), move("move_to", x=0.3)
-    )
-
-    vetoed, allowed = agent.results
-    assert vetoed.isError
-    assert "pre-check rejected this motion: the hand would pass x=0.4" in agent.replies()[0]
-    assert not allowed.isError
-    assert seen == [(50, 2), (30, 2)]
-    assert sim.actions[0].tolist() == pytest.approx([0.01, 0.0])
 
 
 async def test_a_report_hook_adds_lines_from_the_structured_report() -> None:

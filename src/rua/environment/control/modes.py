@@ -24,17 +24,14 @@ if TYPE_CHECKING:
 class Mode:
     """One way of commanding the robot: the tool that serves it and what its numbers mean."""
 
-    name: str
     tool: str
     absolute: bool  # targets the arm is driven to; else displacements, played once
     quantity: str | None  # what a plain scalar dimension measures; None: there is no target
 
 
-EE_ABS = Mode("ee_abs", "move_to", absolute=True, quantity="position")
-JOINT_ABS = Mode("joint_abs", "move_joints", absolute=True, quantity="joint")
-EE_DELTA = Mode("ee_delta", "move_by", absolute=False, quantity=None)
-
-STANDARD_MODES = (EE_ABS, JOINT_ABS)
+EE_ABS = Mode("move_to", absolute=True, quantity="position")
+JOINT_ABS = Mode("move_joints", absolute=True, quantity="joint")
+EE_DELTA = Mode("move_by", absolute=False, quantity=None)
 
 STATE_TYPES: dict[str, Mode] = {
     "EE_ABS_POSE": EE_ABS,
