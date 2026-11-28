@@ -139,6 +139,18 @@ A sim can report hidden state, such as an object's position, in `info["privilege
 
 This replaces the v0.1 contract-derived tools. `wait`, the per-call budget text and the `dims`, `speed`, `max_step`, `tolerance`, `reference` and `use_*` arguments are gone.
 
+### The agent and its image horizon
+
+`rua.agents.create_direct_agent(model, *, settings, cameras, max_turns, image_turns=10, **kwargs)` builds a HUD gateway agent (it needs `HUD_API_KEY`). Its system prompt is `overview(settings)`. The prompt covers the three tools, keyframes and `t`, units and the frame, and what a reply shows. It names no budget, no turn count and no time limit. `max_turns` caps the model's turns and stays hidden from it.
+
+The image horizon keeps the images of the `image_turns` most recent turns. A turn's images are `cameras` times the frames in `frame_history`, so the defaults with two cameras keep 60. Older images become a text stub. Every text block stays. Pass `image_turns=None` to keep every image.
+
+> **Known limitation: the image horizon is Claude only.**
+> OpenAI agents keep context server-side, so today they do NOT get the image memory limit and behave differently; fixing that needs a hud-python change.
+> `create_direct_agent` raises `ValueError` for any other agent type unless `image_turns=None`, so the difference is never silent.
+
+`examples/yam_llm.py` runs one `YamReach` episode with `create_direct_agent`, then prints `success`, `turns` and the trace id. It needs `HUD_API_KEY`.
+
 ## The rua-bench eval interface
 
 A task implements `Robot`:

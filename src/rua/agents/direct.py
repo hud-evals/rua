@@ -1,0 +1,132 @@
+"""The agent side of direct control: the system prompt and a language-model agent to match.
+
+Each tool description carries that tool's units and ranges. The prompt here is the overview.
+It names no budget, no turn count and no time limit, because the interface hides them from the
+agent.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from hud.agents import create_agent
+from hud.types import AgentType
+from hud.utils.gateway import resolve_gateway_model
+
+if TYPE_CHECKING:
+    from hud.agents import GatewayAgent
+
+    from rua.environment.control import Settings
+
+OPENAI_LIMITATION = (
+    "OpenAI agents keep context server-side, so today they do NOT get the image memory limit "
+    "and behave differently; fixing that needs a hud-python change."
+)
+
+
+def overview(settings: Settings) -> str:
+    """The system prompt for ``settings``: the tools, keyframes, units and what a reply shows."""
+    paragraphs = [
+        "You control a robot arm through tools. Each call moves the arm, then shows you the "
+        "result. `move_to` sets the hand pose in the robot's base frame. `move_by` moves the "
+        "hand by an offset from where it is when the call starts. `move_joints` sets the joint "
+        "angles. Each tool lists its dimensions, units and ranges. A call names only the "
+        "dimensions it changes, and the others hold.",
+        _path(settings),
+        "Distances are in metres and angles are in degrees. The base frame has x forward, y "
+        "left and z up. The gripper runs from 0, open, to 1, closed, and keeps its last command "
+        "when you leave it out.",
+        _reply(),
+        "A call that is refused or vetoed does not move the arm, and its reply says why. Read "
+        "the reason and plan again.",
+    ]
+    if settings.notes:
+        paragraphs.append(
+            "Give each call a short note saying what you see and why you chose it. When the "
+            "task is finished, call `done` with a short reason. Moves are refused after that."
+        )
+    if settings.hindsight:
+        paragraphs.append(
+            "After the task, call `hindsight` once to report what was difficult and what did "
+            "not work."
+        )
+    return "\n\n".join(paragraphs)
+
+
+def create_direct_agent(
+    model: str,
+    *,
+    settings: Settings,
+    cameras: int,
+    max_turns: int,
+    image_turns: int | None = 10,
+    **kwargs: Any,
+) -> GatewayAgent:
+    """A HUD gateway agent with the direct-control prompt, a turn cap and an image horizon.
+
+    ``max_turns`` caps the model's turns. The prompt never mentions it. ``image_turns`` keeps
+    the images of that many recent turns and replaces older ones with a text stub. Every text
+    block stays. A turn's images are ``cameras`` times the frames in ``settings.frame_history``.
+    Pass ``None`` to keep every image.
+
+    .. warning::
+
+       **OpenAI agents keep context server-side, so today they do NOT get the image memory
+       limit and behave differently; fixing that needs a hud-python change.** The image horizon
+       applies to Claude agents only. For any other agent type this raises ``ValueError`` unless
+       ``image_turns`` is ``None``, so the difference is never silent.
+
+    ``kwargs`` go to ``hud.agents.create_agent``. The agent needs ``HUD_API_KEY``.
+    """
+    if image_turns is not None and image_turns < 1:
+        raise ValueError("image_turns must be at least 1, or None to keep every image")
+    agent_type = _agent_type(model)
+    options: dict[str, Any] = {"system_prompt": overview(settings), "max_steps": max_turns}
+    if image_turns is not None:
+        if agent_type is not AgentType.CLAUDE:
+            raise ValueError(_unsupported(model, agent_type))
+        options["max_tool_result_images"] = image_turns * settings.images_per_reply(cameras)
+        options["thinking"] = {"type": "adaptive"}
+    return create_agent(model, **{**options, **kwargs})
+
+
+def _agent_type(model: str) -> AgentType:
+    if model in {member.value for member in AgentType}:
+        return AgentType(model)
+    return AgentType(resolve_gateway_model(model).sdk_agent_type)
+
+
+def _unsupported(model: str, agent_type: AgentType) -> str:
+    detail = (
+        OPENAI_LIMITATION
+        if agent_type is AgentType.OPENAI
+        else f"hud has no image memory limit for {agent_type.value} agents."
+    )
+    return (
+        f"image_turns applies to Claude agents only, and {model!r} is not one (agent type "
+        f"{agent_type.value}). {detail} Pass image_turns=None to build it without an image limit."
+    )
+
+
+def _path(settings: Settings) -> str:
+    if settings.path_density == "per_tick":
+        return (
+            "A call carries a list of rows. Each row is one control step, played in order. "
+            "The arm may end a call short of its target."
+        )
+    return (
+        "A call carries a list of keyframes. Each keyframe has a time `t`, in seconds from the "
+        "start of the call. The arm moves along a smooth path through every keyframe in order "
+        "and comes to rest at the last one. Repeat a pose at a later `t` to pause. Leave `t` "
+        "out and the arm takes a safe default step. You set the speed through `t`. A call that "
+        "asks for more speed than the arm can give is vetoed, and the reply names the least "
+        "time that works. The arm may end a call short of its target."
+    )
+
+
+def _reply() -> str:
+    return (
+        "Every reply shows every camera at several recent moments, oldest first and ending "
+        "with now. It also gives the measured pose and how far it is from the target. Look at "
+        "the frames and the measured pose, then choose the next call from where the arm is."
+    )

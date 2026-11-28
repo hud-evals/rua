@@ -1,0 +1,274 @@
+"""The direct-control agent: its prompt, its config, and what it sends a Claude model.
+
+A fake Anthropic client plays a fixed script of tool calls against the YAM reference sim, so the
+requests the agent builds are the real ones and no model is called.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from anthropic.types.beta import BetaMessage, BetaTextBlock, BetaToolUseBlock, BetaUsage
+from hud import Task as HudTask
+from hud.eval.run import rollout
+from hud.runtime import LocalRuntime
+
+from rua.agents import create_direct_agent, overview
+from rua.agents.direct import OPENAI_LIMITATION
+from rua.embodiments.yam import YamEmbodiment
+from rua.embodiments.yam_sim import LIFT_TASK
+from rua.environment import DirectControl
+from rua.environment.control import Settings
+
+from .sims import arm_env, filled, yam_sim
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = pytest.mark.yam
+
+CAMERAS = 2
+TURNS = 15
+SCRIPTED_MAX_TURNS = 37
+
+
+CATALOG = {"claude-test": "claude", "gpt-test": "openai"}
+
+
+@pytest.fixture(autouse=True)
+def gateway(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A signed-in gateway whose catalog holds one Claude and one OpenAI model."""
+
+    def resolve(model: str) -> SimpleNamespace:
+        return SimpleNamespace(sdk_agent_type=CATALOG[model], model_name=model)
+
+    monkeypatch.setattr("hud.agents.settings.api_key", "test-key")
+    monkeypatch.setattr("hud.agents.resolve_gateway_model", resolve)
+    monkeypatch.setattr("rua.agents.direct.resolve_gateway_model", resolve)
+
+
+class Stream:
+    """What ``client.beta.messages.stream`` returns: an empty event stream and a final message."""
+
+    def __init__(self, message: BetaMessage) -> None:
+        self.message = message
+
+    async def __aenter__(self) -> Stream:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    def __aiter__(self) -> Stream:
+        return self
+
+    async def __anext__(self) -> Any:
+        raise StopAsyncIteration
+
+    async def get_final_message(self) -> BetaMessage:
+        return self.message
+
+
+class FakeAnthropic:
+    """Calls ``move_joints`` ``TURNS`` times, then answers in text. Keeps every request."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self.stream))
+
+    def stream(self, **request: Any) -> Stream:
+        self.requests.append(copy.deepcopy(request))
+        turn = len(self.requests)
+        if turn > TURNS:
+            return Stream(self.message([BetaTextBlock(type="text", text="Done.")], "end_turn"))
+        tool = next(t for t in request["tools"] if t["name"].endswith("move_joints"))
+        side = 4.0 if turn % 2 else -4.0
+        arguments = filled(
+            tool["input_schema"],
+            {"waypoints": [{"t": 0.5, "joint1": side}], "note": f"turn {turn}"},
+        )
+        call = BetaToolUseBlock(
+            type="tool_use", id=f"call_{turn}", name=tool["name"], input=arguments
+        )
+        return Stream(self.message([call], "tool_use"))
+
+    @staticmethod
+    def message(content: list[Any], reason: str) -> BetaMessage:
+        return BetaMessage(
+            id="msg",
+            type="message",
+            role="assistant",
+            model="fake",
+            content=content,
+            stop_reason=reason,
+            usage=BetaUsage(input_tokens=1, output_tokens=1),
+        )
+
+    def images_in(self, request: dict[str, Any]) -> int:
+        return len(self.blocks(request, "image"))
+
+    def texts_in(self, request: dict[str, Any]) -> list[str]:
+        return [block["text"] for block in self.blocks(request, "text")]
+
+    @staticmethod
+    def blocks(request: dict[str, Any], kind: str) -> list[dict[str, Any]]:
+        found = []
+        for message in request["messages"]:
+            if message["role"] != "user" or not isinstance(message["content"], list):
+                continue
+            for block in message["content"]:
+                if block.get("type") != "tool_result":
+                    continue
+                found += [b for b in block["content"] if b.get("type") == kind]
+        return found
+
+
+async def play(
+    tmp_path: Path, *, image_turns: int | None = 10, settings: Settings | None = None
+) -> FakeAnthropic:
+    settings = settings or Settings()
+    fake = FakeAnthropic()
+    agent = create_direct_agent(
+        "claude-test",
+        settings=settings,
+        cameras=CAMERAS,
+        max_turns=TURNS + 5,
+        image_turns=image_turns,
+        model_client=fake,
+    )
+    control = DirectControl(YamEmbodiment(), settings=settings)
+    async with arm_env(yam_sim(tmp_path), control, LIFT_TASK) as env:
+        await rollout(HudTask(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+    return fake
+
+
+def test_a_claude_agent_keeps_the_images_of_ten_turns() -> None:
+    agent = create_direct_agent(
+        "claude-test", settings=Settings(), cameras=CAMERAS, max_turns=SCRIPTED_MAX_TURNS
+    )
+
+    assert agent.config.max_tool_result_images == 60
+    assert agent.config.max_steps == SCRIPTED_MAX_TURNS
+    assert agent.config.system_prompt == overview(Settings())
+    assert agent.config.thinking == {"type": "adaptive"}
+
+
+def test_the_image_limit_follows_the_cameras_and_the_frame_history() -> None:
+    settings = Settings(frame_history=(0.0,))
+    agent = create_direct_agent(
+        "claude-test", settings=settings, cameras=3, max_turns=5, image_turns=4
+    )
+
+    assert agent.config.max_tool_result_images == 12
+
+
+def test_no_image_horizon_leaves_the_limit_unset() -> None:
+    agent = create_direct_agent(
+        "claude-test", settings=Settings(), cameras=CAMERAS, max_turns=5, image_turns=None
+    )
+
+    assert agent.config.max_tool_result_images is None
+    assert agent.config.thinking is None
+
+
+def test_an_openai_agent_is_refused_an_image_horizon_and_told_why() -> None:
+    with pytest.raises(ValueError, match="server-side") as refused:
+        create_direct_agent("gpt-test", settings=Settings(), cameras=CAMERAS, max_turns=5)
+
+    assert OPENAI_LIMITATION in str(refused.value)
+    assert "image_turns=None" in str(refused.value)
+
+
+def test_an_openai_agent_builds_without_an_image_horizon() -> None:
+    agent = create_direct_agent(
+        "gpt-test",
+        settings=Settings(),
+        cameras=CAMERAS,
+        max_turns=5,
+        image_turns=None,
+    )
+
+    assert agent.config.max_steps == 5
+    assert agent.config.system_prompt == overview(Settings())
+
+
+def test_the_limitation_is_stated_in_the_docstring_and_the_readme() -> None:
+    from pathlib import Path  # noqa: PLC0415
+
+    readme = (Path(__file__).parents[1] / "README.md").read_text()
+
+    assert OPENAI_LIMITATION in (create_direct_agent.__doc__ or "").replace("\n       ", " ")
+    assert OPENAI_LIMITATION in readme.replace("**", "")
+
+
+def test_the_prompt_names_no_budget_and_gives_no_example() -> None:
+    for settings in (Settings(), Settings(hindsight=True, settle=True), Settings(notes=False)):
+        prompt = overview(settings)
+
+        assert str(SCRIPTED_MAX_TURNS) not in prompt
+        assert not re.search(r"budget|\bturns?\b|limit|remaining|at most", prompt, re.I)
+        assert "example" not in prompt.lower()
+        assert not re.search(r"\bmove_to\(|\{", prompt)
+
+
+def test_done_is_in_the_prompt_only_when_notes_are_on() -> None:
+    assert "`done`" in overview(Settings(notes=True))
+    assert "`done`" not in overview(Settings(notes=False))
+    assert "`hindsight`" not in overview(Settings())
+    assert "`hindsight`" in overview(Settings(hindsight=True))
+
+
+def test_the_prompt_follows_the_path_density() -> None:
+    assert "keyframe" in overview(Settings())
+    assert "keyframe" not in overview(Settings(path_density="per_tick"))
+
+
+async def test_after_ten_turns_older_images_become_stubs_and_all_text_stays(
+    tmp_path: Path,
+) -> None:
+    fake = await play(tmp_path)
+
+    last = fake.requests[TURNS]
+    assert len(fake.requests) == TURNS + 1
+    assert fake.images_in(last) == 60
+    texts = fake.texts_in(last)
+    assert sum(text.startswith("Played") for text in texts) == TURNS
+    assert sum("omitted by image-history policy" in text for text in texts) == (TURNS - 10) * 6
+    assert [fake.images_in(r) for r in fake.requests[1:11]] == [6 * n for n in range(1, 11)]
+    assert max(fake.images_in(r) for r in fake.requests) == 60
+
+
+async def test_every_earlier_reply_text_survives_in_the_last_request(tmp_path: Path) -> None:
+    fake = await play(tmp_path)
+
+    earlier = set()
+    for request in fake.requests[1:TURNS]:
+        earlier |= {t for t in fake.texts_in(request) if t.startswith("Played")}
+    assert earlier <= set(fake.texts_in(fake.requests[TURNS]))
+
+
+async def test_a_frame_history_of_one_keeps_twenty_images(tmp_path: Path) -> None:
+    fake = await play(tmp_path, settings=Settings(frame_history=(0.0,)))
+
+    assert max(fake.images_in(r) for r in fake.requests) == 20
+
+
+async def test_no_horizon_keeps_every_image(tmp_path: Path) -> None:
+    fake = await play(tmp_path, image_turns=None)
+
+    assert fake.images_in(fake.requests[TURNS]) == TURNS * 6
+
+
+async def test_the_model_is_served_the_motion_tools_and_done_and_nothing_else(
+    tmp_path: Path,
+) -> None:
+    fake = await play(tmp_path)
+
+    names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
+    assert names == {"move_to", "move_by", "move_joints", "done"}
+    served = str(fake.requests[0]["tools"]) + str(fake.requests[0]["system"])
+    assert not re.search(r"budget|\bturns?\b", served, re.I)
