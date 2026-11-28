@@ -24,6 +24,7 @@ CONSUMED = {
         "create_direct_agent",
         "overview",
     ],
+    "rua.embodiments.contract": ["ContractEmbodiment"],
     "rua.environment": [
         "DirectControl",
         "GymBridge",

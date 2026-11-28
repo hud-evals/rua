@@ -151,6 +151,47 @@ The image horizon keeps the images of the `image_turns` most recent turns. A tur
 
 `examples/yam_llm.py` runs one `YamReach` episode with `create_direct_agent`, then prints `success`, `turns` and the trace id. It needs `HUD_API_KEY`.
 
+### Migrating from direct control v0.1
+
+v0.1 derived everything from the contract inside `DirectControl(dims=..., reference=..., max_step=...)`. v0.2 splits that. `DirectControl(embodiment, settings=...)` plays calls and `Embodiment` knows the robot. A robot with no model of its own, known only by its contract, uses `rua.embodiments.contract.ContractEmbodiment`:
+
+```python
+ContractEmbodiment(
+    contract,  # the robot contract, as published
+    state=held_pose,  # v0.1's reference: observation state -> the action's layout
+    base_from_native=world_to_base,  # 4 by 4, controller world frame -> ROS base frame
+    gripper=(-1.0, 1.0),  # the controller's (open, closed) grip values
+    max_speed={"position": 0.5, "rotation": math.pi, "joint": math.pi},
+)
+```
+
+It serves `move_to` and `move_by` for `EE_ABS_POSE`, `EE_ABS_POS`, `EE_DEL_POSE` and `EE_DEL_POS` contracts, and `move_joints` for `JOINT_ABS_POS`. Any other kind is refused when it is built, and the error lists these. A delta contract plays each step of the path as the difference from the step before, and a rotation as the world-frame change. It serves one end effector.
+
+> **Known gap: no reach, collision or hand-space limit checks.** With no model of the robot, a contract embodiment checks only what the contract states (the controller's limits, and each joint's range in `move_joints`) and the speed limits it was given. It cannot veto an unreachable pose, a self-collision or a joint-limit crossing inside a hand move. A delta-only contract states no workspace, so absolute calls to it stay within 1 m of the base origin.
+
+What changes for a caller:
+
+- Delete `max_step`. Speed limits come from `max_speed` and from the agent's keyframe times.
+- Delete `timeout`. Every call is cut at `Settings.max_call_s`, 10 s by default.
+- Delete `notes`. Tool descriptions are generated, so put env facts in the task prompt.
+- Delete turn budgets from system prompts. Use `create_direct_agent` from `rua.agents`.
+- Angles are degrees in calls and the frame is the robot base frame. Pass `base_from_native` for a robot whose controller works in another frame.
+- The `wait` tool is gone. A pause is a repeated pose at a later `t`.
+- A subclass that overrode `_render` has no equivalent, since replies carry no extra feedback hook.
+
+| Env in rua-envs | v0.1 call | v0.2 |
+| --- | --- | --- |
+| `libero` | `LiberoDirectControl` subclass with a grasp line, `dims`, `reference=held_pose`, `max_step` | `DirectControl(ContractEmbodiment(contract, state=held_pose, base_from_native=<world to base>, gripper=(-1, 1), max_speed=...))`. Drop the subclass and the grasp line |
+| `robodojo` | `RoboDojoControl` subclass with `move_eef` and `give_up` | Not a v0.2 interface, because the sim plans the path. It stays on the v0.1 pin or owns its MCP server |
+| `calvin`, `simpler`, `robocasa` | `dims`, `reference`, `max_step`, `timeout`, `notes` | `ContractEmbodiment` with `dims` where v0.1 had them. The timeout becomes the standard 10 s cut |
+| `vlabench` | `reference`, `max_step`, `notes` in the world frame | `ContractEmbodiment` with a world to base transform and `gripper=(0, 0.04)` |
+| `metaworld` | `reference=held_command`, `max_step`, 12 s timeout, `notes` | `ContractEmbodiment`, `gripper=(-1, 1)` |
+| `robolab`, `assemblebench` | `max_step`, `notes`, `timeout`, joint control | `ContractEmbodiment` serving `move_joints` |
+| `embodiedswe` | `max_step`, `timeout`, `notes` | `ContractEmbodiment` for its action kind |
+| `drawing` | `SpecControl` subclass whose notes come from the served spec | `ContractEmbodiment`. The spec's notes move into the task prompt |
+
+The tests in rua-envs that construct `DirectControl` (`robocasa/test_arm.py`, `vlabench/test_direct_control.py`, `robolab/test_direct_control.py`, `embodiedswe/test_embodiedswe.py`, `libero/test_grasp_line.py`) move with their env. rua-envs pins rua at `fd8770c`, so nothing breaks until that pin moves.
+
 ## The rua-bench eval interface
 
 A task implements `Robot`:
