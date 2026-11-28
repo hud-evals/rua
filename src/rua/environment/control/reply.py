@@ -18,11 +18,18 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from rua.environment.control.frames import Frame
+    from rua.environment.control.settle import Verdict
     from rua.environment.control.spaces import Space, SpaceName, ToolName
 
 Content = list[TextContent | ImageContent]
 
 Status = Literal["played", "cut_short", "refused", "vetoed", "done"]
+
+_SETTLE = {
+    "arrived": "At the target.",
+    "short": "Stopped short; the arm is at rest.",
+    "timeout": "Settle timed out.",
+}
 
 
 @dataclass(frozen=True)
@@ -37,6 +44,7 @@ class Outcome:
     space: SpaceName | None = None
     target: NDArray[np.float64] | None = None
     limit_s: float | None = None
+    settle: Verdict | None = None
 
 
 def render(
@@ -53,6 +61,8 @@ def render(
         lines.append(f"Refused: {outcome.reason}")
     elif outcome.status == "vetoed":
         lines.append(f"Vetoed: {outcome.reason}")
+    if outcome.settle is not None:
+        lines.append(_SETTLE[outcome.settle])
     for name, space in spaces.items():
         lines.append(f"{name}: {_pose(space, measured[name])}")
     if outcome.target is not None and outcome.space is not None:
@@ -67,8 +77,9 @@ def render(
 
 
 def _caption(frame: Frame) -> str:
-    when = "now" if frame.offset_s == 0 else f"{-frame.offset_s:.1f} s ago"
-    return f"camera {frame.camera}, {when}:"
+    if frame.offset_s == 0:
+        return f"camera {frame.camera}, now:"
+    return f"camera {frame.camera} at {frame.offset_s:.2f} s:"
 
 
 def _pose(space: Space, vector: NDArray[np.float64]) -> str:

@@ -131,7 +131,9 @@ from rua.environment.control import Settings
 DirectControl(YamEmbodiment(), settings=Settings.from_env(os.environ)).attach(endpoint)
 ```
 
-`Settings` holds the ablation factors, each with one default: `path_density`, `max_call_s`, `max_keyframes`, `default_speed`, `notes` and `hindsight`. Each reads from a `RUA_DC_<NAME>` variable. `frame_history` and `settle` are accepted but only take effect once frame history lands, so a reply carries the current frame of each camera for now. `examples/yam_scripted.py` plays a JSON list of calls on the YAM reference sim (`pip install "rua[yam]"`) and writes the replies, the action rows and the images.
+`Settings` holds the ablation factors, each with one default: `path_density`, `frame_history`, `frame_unit`, `max_call_s`, `max_keyframes`, `default_speed`, `notes`, `hindsight` and `settle`. Each reads from a `RUA_DC_<NAME>` variable.
+
+Every reply carries every camera at each `frame_history` offset, oldest first and ending with now. The default offsets are 14 steps back, 7 steps back and now, labelled `camera front at -0.93 s`. An offset is a tick count, or seconds when `frame_unit` is `seconds`. A young episode pads with its oldest frame and labels it with its true age. Refusals and vetoes carry the same frames. With `settle` on, a call keeps holding its last setpoint until the arm is within tolerance (1 mm, 0.4 degrees for a wrist, 0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. The reply then says `At the target.`, `Stopped short; the arm is at rest.` or `Settle timed out.` The hold counts toward the call's 10 s cap. `examples/yam_scripted.py` plays a JSON list of calls on the YAM reference sim (`pip install "rua[yam]"`) and writes the replies, the action rows and the images.
 
 This replaces the v0.1 contract-derived tools. `wait`, the per-call budget text and the `dims`, `speed`, `max_step`, `tolerance`, `reference` and `use_*` arguments are gone.
 
