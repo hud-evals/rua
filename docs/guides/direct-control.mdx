@@ -4,23 +4,13 @@ description: "Let an LLM drive a robot: attach DirectControl to an endpoint so t
 icon: "hand-pointer"
 ---
 
-A VLA policy speaks in action chunks at the control rate. An LLM speaks in tool calls, seconds apart.
-`DirectControl` bridges the two: it reads the robot's contract and serves its action space as MCP move tools.
-Each call is a short list of keyframes. The interface plays the move on the robot and answers with the camera
-images, the arm's state, and the gap to the target.
+This guide outlines how to let an LLM drive a robot. `DirectControl` reads the robot's contract and serves its action space as MCP move tools, following [Direct Control](/interfaces/direct-control).
 
-<Warning>
-The tools follow the [Direct Control standard v0.2](/interfaces/direct-control), and the implementation is in
-progress. Tool, field, and setting names are provisional. The setup steps below are the same today, but the exact
-call and reply shapes can change. Until the implementation ships, rua 0.1.0 serves one target per call.
-</Warning>
+<Note>The tools follow standard v0.2, which is being implemented. Names are provisional, and rua 0.1.0 still serves one target per call.</Note>
 
 <Steps>
 <Step title="Write a single-env bridge">
-  Direct control drives single-env sims only. Its action feature needs a control kind (`type` or
-  `state_type`), `names`, and bounds (`limits` or `stats`). The `PointArm` bridge from
-  [Writing a bridge](/guides/writing-a-bridge#a-bridge) qualifies: its action is `"type": "ee_abs"` over
-  `["x", "y", "grip"]`.
+  Direct control drives single-env sims. The action needs a control kind, `names`, and bounds, as the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bridge#a-bridge) has.
 </Step>
 <Step title="Attach DirectControl to the endpoint">
   ```python env.py
@@ -53,11 +43,10 @@ call and reply shapes can change. Until the implementation ships, rua 0.1.0 serv
       yield await sim.result()
   ```
 
-  `sim.capabilities()` now returns two capabilities: `robot` and `control`, an `mcp` capability served over
-  loopback HTTP.
+  `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
 </Step>
 <Step title="Point a tool-calling agent at it">
-  Any agent that opens the `control` capability and calls its tools works. In a HUD agent:
+  Any agent that opens `control` and calls its tools works:
 
   ```python
   control = await run.client.open("control")
@@ -73,29 +62,4 @@ call and reply shapes can change. Until the implementation ships, rua 0.1.0 serv
 </Step>
 </Steps>
 
-## What the agent can call
-
-The standard offers three move tools, `move_to`, `move_joints`, and `move_by`, and a `done` tool that is served
-only when notes are on. A call names only the dimensions it changes, and the rest hold. For the fields, units, and
-the keyframe format, see the [reference](/reference/direct-control#tools). For why the interface is shaped this
-way, see [Direct Control](/interfaces/direct-control).
-
-## Replies, refusals, and vetoes
-
-After every call the agent gets one image per camera for each frame in the history, the measured state, and the
-gap to the target. A bad call is refused, and an unsafe plan is vetoed before it plays. Either way the robot holds
-still and the agent gets the reason. See [Refusals, vetoes, and cuts](/reference/direct-control#refusals-vetoes-and-cuts).
-
-## Settings
-
-Every setting has one default, and you change one only to vary it on purpose. The
-[settings table](/reference/direct-control#settings) lists each one: notes and `done`, hindsight, settle, frame
-history, the seconds limit per call, and the image memory. The turn budget and the sim-time limit belong to the
-environment's author, and the agent is not told either.
-
-## Telemetry
-
-Every played tick streams to the rollout's trace: state, and each camera at full frame rate, timed on the sim
-clock. This needs `HUD_API_KEY` in the environment's process.
-
-See the [Direct Control reference](/reference/direct-control) for every tool and setting.
+The agent now has move tools and replies as described in the [reference](/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.

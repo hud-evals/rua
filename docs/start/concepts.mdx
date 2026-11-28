@@ -158,12 +158,7 @@ the policy is asked again. `Adapter.chunk_size` shortens the horizon. The loop e
 
 ## Direct control
 
-`DirectControl` serves the same robot as an `mcp` capability with move tools (`move_to`, `move_joints`, and
-`move_by`). Each call carries a few keyframes, plays on the wire, and answers with the camera images, the
-arm's state, and the gap to the target. This is how an LLM drives a robot. See
-[Direct Control](/interfaces/direct-control) for how it works, and the
-[Direct control guide](/guides/direct-control) to set it up. The tools follow standard v0.2 and their names are
-provisional while the implementation lands.
+`DirectControl` serves the same robot as MCP move tools, so an LLM can drive it with keyframed moves. See [Direct Control](/interfaces/direct-control).
 
 ## Telemetry
 

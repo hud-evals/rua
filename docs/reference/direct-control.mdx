@@ -1,145 +1,56 @@
 ---
 title: "Direct Control"
-description: "Reference for the Direct Control standard v0.2: the move tools and the keyframe format, units and frame, replies, refusals and vetoes, and every setting with its default."
+description: "Reference for Direct Control standard v0.2: the move tools, keyframe fields, replies, vetoes, and settings."
 icon: "hand-pointer"
 ---
 
-This page lists the facts of the Direct Control standard (v0.2). For the reasoning, see
-[Direct Control](/interfaces/direct-control). For setup, see the [Direct control guide](/guides/direct-control).
+**Direct Control** is the standard that serves a robot's action space to an agent as move tools. The idea is in [Direct Control](/interfaces/direct-control), and the setup is in the [guide](/guides/direct-control).
 
-<Warning>
-Names in code font on this page, such as tools, fields, and settings, are provisional unless a sentence says
-otherwise. The behaviour is the standard. The Python class and its constructor arguments are documented here once
-the implementation ships. Until then, `rua.environment.DirectControl` in rua 0.1.0 behaves as the earlier standard
-(one target per call, and `null` to hold).
-</Warning>
-
-## Environment boundary
-
-The interface reaches an environment through four operations. It depends on no simulator library, and a real robot
-can sit behind them.
-
-| Operation | Meaning |
-|-----------|---------|
-| Send a command | Give the controller one setpoint in its action space. |
-| Read observations | Read the camera images and the robot's state. |
-| Read privileged state | Read the exact world state. The grader and the recorder use it. The agent never sees it. |
-| Reset | Start an episode. `reset(options)` can set the scene for a task. Options are optional. |
+<Note>Names on this page are provisional until the implementation ships. Until then, `rua.environment.DirectControl` in rua 0.1.0 serves one target per call.</Note>
 
 ## Tools
 
-All move tools take `waypoints`, a list of keyframes, and an optional `note`.
+Each tool takes `waypoints`, a list of keyframes, and an optional `note`.
 
 | Tool | Target | Keyframe fields |
 |------|--------|-----------------|
 | `move_to` | Absolute hand pose | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw`, `grip` |
-| `move_joints` | Absolute joint angles | `t`, one field per joint (names follow the robot), `grip` |
-| `move_by` | Hand pose change, relative to the pose at the start of the call | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw`, `grip` (`grip` is always an absolute 0 to 1 value) |
-| `done` | Ends the episode | `reason`: a short sentence saying why the task is done. Served only when notes are on. |
+| `move_joints` | Absolute joint angles | `t`, one field per joint, `grip` |
+| `move_by` | Hand pose change from the start of the call | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw`, `grip` (absolute) |
+| `done` | Ends the episode | `reason`. Served only when notes are on. |
 
-The standard has no `wait` tool. To pause, repeat the same pose at a later `t`.
-
-A call names only the dimensions it changes. A dimension a call or keyframe leaves out keeps its value, and in
-a keyframe list it keeps the value from the previous keyframe. A move that does not name `grip` leaves the gripper at its last command.
-
-### Frame and units
+A field a keyframe leaves out keeps its previous value, and `grip` holds its last command. There is no `wait` tool.
 
 | Quantity | Convention |
 |----------|------------|
-| Frame | Robot base. x forward, y left, z up. A two-arm robot shares one base frame. |
-| Position | Metres. |
-| Angles | Degrees in the interface, radians inside, converted at the boundary. |
-| Rotation | Roll, pitch, and yaw about the fixed base axes X, then Y, then Z. `move_by` rotations are applied in the base frame. |
-| `grip` | A number from 0 to 1. 0 is open, and 1 is closed. |
+| Frame | Robot base: x forward, y left, z up |
+| Position | Metres |
+| Angles | Degrees. Roll, pitch, and yaw about the fixed base axes X, Y, then Z |
+| `grip` | 0 open to 1 closed |
 
-Each tool's description gives that tool's own units and ranges. The system prompt gives only an overview.
+`t` is seconds from the start of the call, and speed is distance over time. The path is one smooth curve through every keyframe that rests only at the last.
 
-### Keyframes
+## Replies and vetoes
 
-| Field | Type | Meaning |
-|-------|------|---------|
-| `t` | number, optional | Seconds from the start of the call. Speed is distance divided by time. When left out, a default speed applies. |
-| dimensions | number, optional | The target for each dimension the keyframe changes. |
+A reply holds an image per camera for each frame in the history, the measured state, and the gap to the target. A move ends when its last setpoint plays, and the next one starts from the measured pose.
 
-- A call can hold one keyframe.
-- The path is one smooth curve in the tool's own space (hand space for `move_to` and `move_by`, joint space for
-  `move_joints`). It passes through every keyframe and comes to rest only at the last one.
-- A pause is the same pose repeated at a later `t`.
-- In `move_by`, every offset is relative to the pose at the start of the call, never to the previous keyframe.
-- The gripper is smoothed like any other dimension. A fast close is two keyframes close together in time.
-- A call has a maximum number of keyframes and a maximum total duration. See [Settings](#settings).
-
-```python
-move_to(
-    waypoints=[
-        {"t": 1.5, "z": 0.25},
-        {"t": 3.0, "x": 0.45, "y": 0.10},
-        {"t": 4.0, "z": 0.12, "grip": 1.0},
-    ],
-    note="carry the cup over the plate",
-)
-```
-
-## Replies
-
-Every call gets one reply.
-
-| Part | Content |
-|------|---------|
-| Images | One image per camera, for each frame in the frame history. No depth image. No camera control. |
-| Frame labels | Each past frame carries its time offset. |
-| State | The arm's measured state. |
-| Gap | The difference between the measured state and the target. |
-| Messages | The reason for a refusal or a veto. A note when a move was cut short. |
-
-The reply carries no feedback about the episode's progress. The only such messages are safety interventions.
-
-## Refusals, vetoes, and cuts
-
-| Case | What happens | What the agent gets |
-|------|--------------|---------------------|
-| Bad call, such as an unknown dimension or a value out of range | Refused. The robot holds still. | The reason. |
-| Unsafe plan: a joint limit, self-collision, or a speed limit is broken anywhere on the smoothed curve, including overshoot between keyframes | Vetoed before it plays. The robot holds still. | The reason. For a speed veto, the minimum feasible time. |
-| Move reaches the seconds limit | Interrupted at the limit. Not refused. | The reply says the move was cut short, for example "cut short at 10 s". |
-
-## Where a move ends
-
-A move ends when its last setpoint has played. The next move starts from the measured position. `move_by` offsets
-are added to the measured pose.
-
-When the settle setting is on, the interface holds the final target after the move. It stops holding when the arm
-is within tolerance, when the arm rests short of the target (a stall), or when a timeout passes.
-
-## Memory
-
-| Item | Rule |
-|------|------|
-| Text of every turn | Kept. |
-| Images | Kept for the most recent turns, 10 by default. This covers every camera and every frame in the history of those turns. Older images become text stubs. The limit works only with Claude agents today. OpenAI agents keep their context on OpenAI's side, so they see every image until a `hud-python` change lands. |
-| In-context examples | None. |
-| Memory outside the context | None. |
+| Case | Result |
+|------|--------|
+| Bad call | Refused. The arm holds, and the reply gives the reason. |
+| Joint limit, self-collision, or speed limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed veto gives the minimum feasible time. |
+| Move reaches the seconds limit | Cut short at the limit, and the reply says so. |
 
 ## Settings
 
-Every setting has one standard default. Settings exist only so researchers can vary them.
+Each setting has one default. Researchers change one to vary it.
 
-| Setting (provisional) | Default | Meaning |
-|-----------------------|---------|---------|
-| `notes` | Not fixed yet | Adds the optional `note` on each call. When on, the `done` tool is served. |
-| `hindsight` | Not fixed yet | When on, the agent reports what was difficult and what did not work. Separate from `notes`. |
-| `settle` | Off | Hold the final target until the arm is within tolerance, stalls, or times out. |
-| `settle_tolerance` | 1 mm and about 0.4 degrees | Within tolerance for position and rotation. Set by the designer, not by the agent. |
-| `settle_stall` | 1.5 s | Resting short of the target for this long counts as a stall. Set by the designer. |
-| `settle_timeout` | 3 s | The most time the hold can take. Set by the designer. |
-| `frame_history` | 14, 7, and 0 control steps ago | Past frames in every reply, at fixed spacing. At 15 Hz that is about 0.93 s, 0.47 s, and now. Set per environment. |
-| `max_call_seconds` | 10 s | Control returns to the agent at least this often. A longer move is cut short. |
-| `max_waypoints` | Not fixed yet | The most keyframes in one call. |
-| `default_speed` | Not fixed yet | The speed that applies when a keyframe leaves out `t`. |
-| `image_turns` | 10 turns | How many recent turns keep their images. The number is not final, and the limit works only with Claude agents today. |
-| Turn budget | Set by the environment's author | The number of model turns. The agent is not told. |
-| Sim-time limit | Set by the environment's author | A hard limit outside the interface. The agent is not told. |
+| Setting | Default |
+|---------|---------|
+| `frame_history` | 14, 7, and 0 control steps ago |
+| `max_call_seconds` | 10 s |
+| `image_turns` | 10 turns. Works with Claude agents only today. |
+| `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees, rests short for 1.5 s, or 3 s pass. |
+| `notes`, `hindsight` | Not fixed yet |
+| `max_waypoints`, `default_speed` | Not fixed yet. The default speed applies when `t` is left out. |
 
-## Cadence
-
-v0.2 plays one call and then gives the agent a look. A later version (v0.2.1) is planned to add a queue, where
-calls wait and then run in order. Whether the first version also has harness interrupts is not decided.
+The turn budget and the sim-time limit belong to the environment's author, and the agent is not told either.
