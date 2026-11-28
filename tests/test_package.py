@@ -30,7 +30,7 @@ CONSUMED = {
         "attach_gym",
         "wrap",
     ],
-    "rua.environment.control": ["DEFAULT_TIMEOUT_S", "Content", "DirectControl"],
+    "rua.environment.control": ["Content", "DirectControl", "Settings"],
     "rua.environment.orientation": [
         "angular_distance",
         "euler_to_xyzw",

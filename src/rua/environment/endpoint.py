@@ -250,7 +250,7 @@ class RobotEndpoint:
                 self._claims[session_id] = token
             await self._end_direct_episodes()
             for control in self._direct_controls:
-                control.begin_episode(max_ticks)
+                control.begin_episode()
             return ep
 
     async def result(self, *, token: str | None = None, **extra: Any) -> dict[str, Any]:

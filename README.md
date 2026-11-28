@@ -93,7 +93,7 @@ HUD is the only way this package talks to the HUD platform. It owns the `Environ
 `rua` adds the robot runtime on top:
 
 - `rua.agents` drives a `robot` env with a policy. `RobotAgent` runs an open-loop action-chunk queue. `Model` is the policy, with `RemoteModel` for an OpenPI policy server and `LeRobotModel` for a LeRobot policy. `Adapter` maps env spaces to policy spaces, with `OpenPIAdapter` and `LeRobotAdapter` built in. `BatchedAgent` and `BatchedModel` coalesce concurrent rollouts into one batched inference call. `DatasetWriter` records rollouts as a LeRobot v3 dataset.
-- `rua.environment` serves a sim. `RobotBridge` runs in the sim process and speaks the `openpi/0` WebSocket wire plus a JSON-RPC control channel. `RobotEndpoint` is the env server's handle on that process, spawned or remote. `GymBridge`, `wrap`, and `attach_gym` serve any gym-style env, vectorized or not. `DirectControl` exposes a robot's action space as MCP motion tools, so an LLM can drive it. `rua.environment.orientation` has the rotation helpers it uses.
+- `rua.environment` serves a sim. `RobotBridge` runs in the sim process and speaks the `openpi/0` WebSocket wire plus a JSON-RPC control channel. `RobotEndpoint` is the env server's handle on that process, spawned or remote. `GymBridge`, `wrap`, and `attach_gym` serve any gym-style env, vectorized or not. `DirectControl` serves a robot's spaces as MCP motion tools, so an LLM can drive it (see below). `rua.environment.orientation` has the rotation helpers it uses.
 - `rua.telemetry` records each run onto the HUD trace: numeric state, action chunks, and per-camera H.264 video (`TraceRecorder`, `JobRecorder`, `VideoStreamer`). Its steps carry the `hud.robot.step.v1` schema tag (`ROBOT_STEP_SCHEMA`) that the trace viewer reads.
 - `rua.capabilities` holds the `openpi/0` codec, the `RobotClient` both sides share, and `robot_capability`, which builds the `openpi/0` manifest entry.
 - `rua.interface` (re-exported from `rua`) is the rua-bench eval interface: `Robot`, `Agent`, `run` and the types they exchange.
@@ -114,6 +114,26 @@ from rua.environment import attach_gym
 env = Environment(name="libero")
 sim = attach_gym(env, make_env, contract="contract.json")
 ```
+
+## Direct control
+
+`DirectControl` lets an LLM move a robot with timed keyframes. It serves one motion tool per space the robot's `Embodiment` supports, beside the `robot` capability. `move_to` goes to absolute hand poses, `move_by` moves by offsets from the pose at the call start, and `move_joints` goes to joint angles. Each keyframe has `t` (seconds from the call start) and every dimension as a nullable number. A null keeps the previous keyframe's value, and an unnamed `grip` keeps its last command. Positions are in metres, angles in degrees, and grip runs from 0 (open) to 1 (closed). Roll, pitch and yaw are ROS RPY about the fixed base axes. `done(reason)` ends motion for the episode, and an optional `hindsight` tool collects what was hard.
+
+A call is parsed against the measured pose, checked by the embodiment (reach, joint limits, self-collision and joint speed), played tick by tick, and answered with the measured pose, the gap to the target, and the camera frames. A call the embodiment refuses or vetoes sends no action row and says why. A call plays at most 10 s and the reply says when it was cut short.
+
+```python
+import os
+
+from rua.embodiments.yam import YamEmbodiment
+from rua.environment import DirectControl
+from rua.environment.control import Settings
+
+DirectControl(YamEmbodiment(), settings=Settings.from_env(os.environ)).attach(endpoint)
+```
+
+`Settings` holds the ablation factors, each with one default: `path_density`, `max_call_s`, `max_keyframes`, `default_speed`, `notes` and `hindsight`. Each reads from a `RUA_DC_<NAME>` variable. `frame_history` and `settle` are accepted but only take effect once frame history lands, so a reply carries the current frame of each camera for now. `examples/yam_scripted.py` plays a JSON list of calls on the YAM reference sim (`pip install "rua[yam]"`) and writes the replies, the action rows and the images.
+
+This replaces the v0.1 contract-derived tools. `wait`, the per-call budget text and the `dims`, `speed`, `max_step`, `tolerance`, `reference` and `use_*` arguments are gone.
 
 ## The rua-bench eval interface
 

@@ -1,7 +1,8 @@
 """End-effector orientation for direct control.
 
-The motion tool speaks intrinsic XYZ euler (radians): roll, then pitch, then yaw.
-That is scipy ``as_euler("xyz")``, the same convention CALVIN's pybullet state uses.
+Roll, pitch and yaw are ROS RPY: rotations about the fixed X, then Y, then Z axes, composed
+as ``Rz @ Ry @ Rx``. That is scipy ``as_euler("xyz")``, lowercase, which scipy defines as
+extrinsic. The same angles read intrinsically are Z, then Y, then X.
 The contract may store a quaternion (xyzw or wxyz), an axis-angle, or that euler.
 Interpolation is always a shortest-arc slerp. Quaternion components are never lerped.
 """
@@ -92,12 +93,12 @@ def find_orientations(names: list[str]) -> list[Orientation]:
 
 
 def euler_to_xyzw(roll: float, pitch: float, yaw: float) -> NDArray[np.float64]:
-    """Intrinsic XYZ euler → unit xyzw quaternion."""
+    """ROS roll, pitch, yaw (``Rz @ Ry @ Rx``) → unit xyzw quaternion."""
     return matrix_to_xyzw(_euler_matrix(roll, pitch, yaw))
 
 
 def xyzw_to_euler(xyzw: NDArray[np.float64]) -> tuple[float, float, float]:
-    """Unit xyzw quaternion → intrinsic XYZ euler. Pitch is in [-pi/2, pi/2]."""
+    """Unit xyzw quaternion → ROS roll, pitch, yaw. Pitch is in [-pi/2, pi/2]."""
     return _matrix_to_euler(xyzw_to_matrix(xyzw))
 
 
