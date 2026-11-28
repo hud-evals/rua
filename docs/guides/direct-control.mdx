@@ -1,13 +1,19 @@
 ---
 title: "Direct Control"
-description: "Let an LLM drive a robot: serve the action space as MCP motion tools with DirectControl, and read the tool schema, motion, settle verdicts and time budget it produces."
+description: "Let an LLM drive a robot: attach DirectControl to an endpoint so the agent gets move tools, then point a tool-calling agent at it."
 icon: "hand-pointer"
 ---
 
 A VLA policy speaks in action chunks at the control rate. An LLM speaks in tool calls, seconds apart.
-`DirectControl` bridges the two: it reads the robot's contract and serves its action space as MCP motion
-tools. Each call plays a whole interpolated motion on the robot wire, waits for the arm to settle, and answers
-with the camera frames, the pose, and a verdict.
+`DirectControl` bridges the two: it reads the robot's contract and serves its action space as MCP move tools.
+Each call is a short list of keyframes. The interface plays the move on the robot and answers with the camera
+images, the arm's state, and the gap to the target.
+
+<Warning>
+The tools follow the [Direct Control standard v0.2](/interfaces/direct-control), and the implementation is in
+progress. Tool, field, and setting names are provisional. The setup steps below are the same today, but the exact
+call and reply shapes can change. Until the implementation ships, rua 0.1.0 serves one target per call.
+</Warning>
 
 <Steps>
 <Step title="Write a single-env bridge">
@@ -58,140 +64,38 @@ with the camera frames, the pose, and a verdict.
   tools = await control.list_tools()
   result = await control.call_tool(
       "move_to",
-      {"targets": {"x": 0.5, "y": None, "grip": None}, "note": "the gripper is left of the goal"},
+      {
+          "waypoints": [{"t": 2.0, "x": 0.5}],
+          "note": "the gripper is left of the goal",
+      },
   )
   ```
 </Step>
 </Steps>
 
-## The tools
+## What the agent can call
 
-The action's control kind picks the motion tool:
+The standard offers three move tools, `move_to`, `move_joints`, and `move_by`, and a `done` tool that is served
+only when notes are on. A call names only the dimensions it changes, and the rest hold. For the fields, units, and
+the keyframe format, see the [reference](/reference/direct-control#tools). For why the interface is shaped this
+way, see [Direct Control](/interfaces/direct-control).
 
-| Control kind | Tool | Motion |
-|--------------|------|--------|
-| `EE_ABS_POSE`, `EE_ABS_POS` (or `type: "ee_abs"`) | `move_to` | Absolute end-effector targets |
-| `JOINT_ABS_POS` (or `type: "joint_pos"`) | `move_joints` | Absolute joint targets |
-| `EE_DEL_POSE`, `EE_DEL_POS` (or `type: "ee_del"`) | `move_by` | End-effector displacements, for controllers that take only those (such as OSC delta) |
+## Replies, refusals, and vetoes
 
-`state_type` wins over `type` when both are set. Any other kind raises `ValueError` when the capability starts.
-[Direct Control](/interfaces/direct-control) explains why the interface has these tools and no others.
+After every call the agent gets one image per camera for each frame in the history, the measured state, and the
+gap to the target. A bad call is refused, and an unsafe plan is vetoed before it plays. Either way the robot holds
+still and the agent gets the reason. See [Refusals, vetoes, and cuts](/reference/direct-control#refusals-vetoes-and-cuts).
 
-`wait` is served too, unless `use_wait=False`: it holds the pose for `duration` sim seconds (at most 100, at
-least one tick) and returns what the cameras see.
+## Settings
 
-For `PointArm`, the tools the model sees are:
-
-```text
-move_to ['targets', 'note'] - Move to absolute targets. Null dimensions hold their commanded value. The motion is
-interpolated at a safe speed: 10% of each range per second, so a full-range move takes about 10 s. Set a
-dimension (or a whole group) to null to leave it as it is. The call returns once the arm comes to rest (at
-most 3 s after the motion plays) and reports whether it is at the target, stopped short of it, or ran out of
-time while still moving, with the camera frames and the pose. It stops at 30 s if the motion has not finished.
-Include a note saying what you see and why you chose the motion. grip 1 is closed. You have 20 seconds of
-simulated time. Time passes only while the robot moves or waits; thinking is free. When it runs out the
-episode ends and is graded as it stands.
-wait ['duration', 'note'] - Let `duration` sim seconds pass (at most 100) while the robot holds its pose, ...
-```
-
-### The `targets` schema
-
-`targets` lists every addressable dimension, each a number or `null`; `null` holds that dimension. Every
-property is required and none are extra, so the schema works with strict-mode tool calling. Each dimension's
-description gives its range.
-
-- Names of the form `group.leaf` nest under `group`, and a whole group can be `null`.
-- Names are shortened to a standard form when that keeps them distinct: `x`, `roll`, `grip`, `joint3`, under
-  `left_arm.` or `right_arm.` for `left_` / `right_` names.
-- An orientation block in an absolute end-effector action (a quaternion `qx qy qz qw`, or an `rx ry rz` /
-  `x y z` triple whose name contains `euler`, `axis_angle` or `rotvec`) is addressed as `roll`, `pitch` and
-  `yaw`: intrinsic XYZ euler in radians, slerped on the shortest arc.
-
-`dims=` restricts the tool to some dimensions; the rest hold their commanded value.
-
-### The `note`
-
-With `use_annotation=True` (the default), every call also requires `note`: what the model sees and why it
-chose the motion, so the transcript records its reasoning. An empty note is rejected with a tool error and no
-motion.
-
-## Motion
-
-- **Absolute** tools interpolate from the last commanded target (the observed pose on an episode's first call)
-  at `speed` of each dimension's range per second, and orientation at `speed` of a full turn per second. A
-  target outside the range is a tool error.
-- **Displacement** tools split the move into steps within the per-step bounds and play them at the control
-  rate.
-- `max_step={"grip": 1.0}` overrides one dimension's per-tick step, for example a binary gripper that should
-  switch in one step.
-- A call stops at `timeout` seconds (30 by default) whether or not the motion finished.
-
-## Replies and verdicts
-
-After the motion plays, an absolute call keeps holding the goal, for at most 3 s, until the arm is at rest.
-It replies with text and one PNG per `rgb` camera. These are the two replies from the run above, the first
-moving `x` and the second closing the gripper:
-
-```text
-Played 31 steps (3.1 s). Time remaining: 16.9 s.
-observation/state: x=0.5000, y=0.0000, grip=0.0000
-pose: x=0.5000, y=0.0000, grip=0.0000
-commanded: x=0.5000, y=0.0000, grip=0.0000
-off: x=0.0000, y=0.0000, grip=0.0000
-At the target. Remaining offsets: 0 mm on x.
-```
-
-```text
-Played 91 steps (9.1 s). Time remaining: 7.8 s.
-observation/state: x=0.5000, y=0.0000, grip=0.9100
-pose: x=0.5000, y=0.0000, grip=0.9100
-commanded: x=0.5000, y=0.0000, grip=1.0000
-off: x=0.0000, y=0.0000, grip=-0.0900
-fingers: grip=0.9100
-The episode has ended; stop calling tools.
-```
-
-An arm move ends with one of three verdicts: **At the target**, **Stopped short of the target; the arm is at
-rest**, or **Ran out of time before settling; the arm was still moving**. `tolerance=` sets how close counts:
-`position` in metres (default `1e-3`), and `rotation` and `joint` in radians (scaled from `position` by
-default). A gripper-only call never gets a verdict, since a gripper jammed on an object must not read as
-success; it reports finger positions instead.
-
-## Reference pose
-
-An absolute move needs to know where the arm is on its first call. By default that is the one observation
-vector exactly as wide as the action; when there isn't exactly one, starting the capability raises
-`ValueError`. Pass `reference=` to compute it yourself:
-
-```python
-DirectControl(reference=lambda data: data["observation/state"][:7])
-```
-
-A custom reference is taken not to read the gripper, so gripper offsets are left out of `off:` and the verdict.
-
-## Extra reply lines
-
-To add your own lines to a reply, pass `report_hook`. It gets the call's `MoveReport` and returns lines,
-which go after the verdict and before the episode lines:
-
-```python
-def grasp(report):
-    grip = (report.commanded or {}).get("grip", 0.0)
-    return ["a close was commanded"] if grip > 0 else []
-
-
-DirectControl(report_hook=grasp)
-```
-
-## The time budget
-
-`sim.reset(max_ticks=...)` caps the episode. The bridge enforces the cap; direct control tells the model about
-it, appending the budget in sim seconds to the tool descriptions and the time remaining to each reply. Time
-passes only while the robot moves or waits.
+Every setting has one default, and you change one only to vary it on purpose. The
+[settings table](/reference/direct-control#settings) lists each one: notes and `done`, hindsight, settle, frame
+history, the seconds limit per call, and the image memory. The turn budget and the sim-time limit belong to the
+environment's author, and the agent is not told either.
 
 ## Telemetry
 
 Every played tick streams to the rollout's trace: state, and each camera at full frame rate, timed on the sim
 clock. This needs `HUD_API_KEY` in the environment's process.
 
-See [DirectControl](/reference/direct-control) for every constructor argument.
+See the [Direct Control reference](/reference/direct-control) for every tool and setting.

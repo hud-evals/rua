@@ -1,146 +1,280 @@
 ---
 title: "Direct Control"
-description: "How an agent drives a robot one move at a time: what a controller is, the two ways to move, how a move plays out and ends, what comes back, and what the interface leaves for later."
+description: "How an agent drives a robot arm with tool calls: what it can say, how a move plays, what comes back, and what the standard leaves for later."
 icon: "hand-pointer"
 ---
 
-In direct control, the agent itself is the policy. It looks at the camera frames, decides where the arm
-goes next, and says so with one tool call. No trained policy or agent-written program sits in between. This
-page explains how the rua direct control interface (standard v0.2) works and why it is shaped this way. To
-set it up, see the [Direct control guide](/guides/direct-control).
+In direct control, the agent is the policy. It looks at the camera images, decides where the arm should go, and
+says so in a tool call. No trained robot policy and no agent-written program sits in between.
 
-<Frame caption="One move: the agent calls a tool, the tool plays a straight line to the controller one setpoint per tick, and the reply carries what the robot ended up doing.">
-  <img src="/images/interfaces/direct-control-loop.svg" alt="The agent sends a tool call to the direct control tools. The tools send one setpoint per tick to the controller, which sends motor commands to the robot. Camera frames and the pose come back to the tools, which reply to the agent with frames, pose, gap and verdict." />
-</Frame>
+This page explains how the standard (v0.2) works and why. For every tool, field, and setting, see the
+[Direct Control reference](/reference/direct-control). To wire it into an environment, see the
+[Direct control guide](/guides/direct-control).
 
-## A controller decides what you can say to a robot
+<Warning>
+This page describes the v0.2 standard. The implementation is in progress. Names marked provisional, such as
+tool, field, and setting names, can change before it ships.
+</Warning>
 
-Motors do not understand "put the hand over the cup". Something has to turn a goal into motor commands, many
-times a second. That something is the **controller**. You can treat it as a box with a fixed input. The
-interface's job is to send the box what it accepts, at the rate it expects.
+The examples use one arm on a table: a YAM with six joints and a gripper, and one or more cameras. The task is
+"put the cup on the plate".
 
-Two kinds of box are common:
+## The idea in one example
 
-- A **joint controller** takes an angle for every joint: "shoulder at 0.3 rad, elbow at 1.2 rad".
-- A **hand controller** (a Cartesian controller, such as OSC) takes a pose for the hand: "be at this point,
-  pointing this way". It works out the joint angles itself.
+The agent makes one call, such as "lift the hand, carry it over the plate, lower it, and close the gripper". The
+interface plays that move on the arm. Then it replies with the camera images and the arm's state. The agent
+looks, and decides the next call. That is the whole loop.
 
-The box you talk to decides which choices stay yours. A hand controller is convenient, but it quietly makes
-three decisions for you.
+```mermaid
+flowchart LR
+    A["<b>Agent</b><br/>looks, decides"]
+    I["<b>Interface</b><br/>checks, plays"]
+    E["<b>Environment</b><br/>controller,<br/>sim or robot"]
 
-- It picks the **posture**. A 7-joint arm such as the Franka can swing its elbow in a circle while the hand
-  stays still, and the controller picks one of those postures.
-- It picks the **path**, the way the hand travels to the target. That is usually a straight line.
-- It can pick the **timing**, how fast the hand gets there.
+    A -->|"tool call"| I
+    I -->|"setpoints"| E
+    E -->|"images, state"| I
+    I -->|"reply"| A
 
-Every controller also has a limit on **precision**, how close to the target it reliably gets. These four
-limits come up again at the end of this page.
-
-## The agent has two ways to move the robot
-
-Each robot gets one motion tool. Its contract's action type picks which one:
-
-| The action is | The tool | The agent sets |
-|---------------|----------|----------------|
-| An absolute hand pose | `move_to` | Hand position, wrist roll, pitch and yaw, and the gripper |
-| Absolute joint positions | `move_joints` | Every joint angle, and the gripper |
-
-`move_to` is the natural way to reach for things. `move_joints` gives the agent back the posture, because it
-sets every joint itself.
-
-A few controllers accept only small hand displacements, such as an OSC delta controller. For those, and only
-those, the agent gets a third tool, `move_by`, which moves the hand by an offset instead of to a point.
-Any other action type is refused when the environment starts, so every robot speaks one of these three
-forms. The reason is standardization: an agent that learns `move_to` on one robot uses the same tool on the
-next one.
-
-Each tool takes `targets`: every dimension the robot has, each a number or `null`. A `null` dimension keeps
-its last value, so "close the gripper" names only the gripper. Every call also takes a short `note` saying
-what the agent sees and why it picked this move, so the transcript records the reasoning next to the
-motion.
-
-A second tool, `wait`, holds the arm still for up to 100 seconds of sim time, or for one tick to just look.
-
-## A move is a straight line at a safe speed
-
-The agent gives the destination. The interface draws the line to it.
-
-1. The move starts at the last target the agent commanded. On an episode's first move, it starts at the
-   arm's measured pose.
-2. The interface draws a straight line to the new target. Rotations take the shortest way around.
-3. The line plays out at a fixed speed: 10% of each dimension's range per second, and 36 degrees per second
-   for rotations. A move across the full range takes about 10 seconds.
-4. The interface sends one point of the line to the controller every control tick. The controller follows
-   the points.
-
-The agent never picks the speed or the points along the way. The environment's author can change the speed,
-or let one dimension jump in a single tick, such as a gripper that is only open or closed.
-
-The simulation is paused while the agent thinks. Sim time passes only while the robot moves or waits, so a
-slow model is not penalized for thinking.
-
-## A move ends when the arm comes to rest
-
-Following the line is not the same as arriving. A real arm lags behind its setpoints, and a heavy load can
-make it sag. So after the line has played, the interface keeps holding the target and watches the arm:
-
-- When the arm is at rest within tolerance of the target, the call returns: "At the target." By default,
-  within tolerance means 1 mm for position, about 0.4 degrees for the wrist, and about 0.02 degrees per joint.
-- When the arm comes to rest short of the target for 1.5 seconds, the call returns: "Stopped short of the
-  target; the arm is at rest."
-- When the arm is still moving 3 seconds after the line finished, the call returns: "Ran out of time before
-  settling; the arm was still moving."
-
-A move that would take longer than 30 seconds is cut at 30 seconds, and the reply says where the arm got to.
-
-The next move starts from the target the agent commanded, not from where the arm sagged to. A small sag
-therefore does not build up over a long chain of moves.
-
-## Every reply says what happened
-
-The agent never has to guess whether a move worked. Every reply has:
-
-- the time the move took and the sim time left in the episode;
-- the robot's state, labelled;
-- the measured pose and the commanded target, side by side;
-- the signed offset on every dimension;
-- a one-line verdict, with the largest remaining gaps first;
-- one image per camera.
-
-```text
-Played 31 steps (3.1 s). Time remaining: 16.9 s.
-observation/state: x=0.5000, y=0.0000, grip=0.0000
-pose: x=0.5000, y=0.0000, grip=0.0000
-commanded: x=0.5000, y=0.0000, grip=0.0000
-off: x=0.0000, y=0.0000, grip=0.0000
-At the target. Remaining offsets: 0 mm on x.
+    classDef agent fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
+    classDef iface fill:#f7e3ee,stroke:#1a1511,stroke-width:1px,color:#1a1511;
+    classDef env fill:#e4efe9,stroke:#1a1511,stroke-width:1px,color:#1a1511;
+    class A agent;
+    class I iface;
+    class E env;
 ```
 
-A move that only changes the gripper reports the finger positions and no verdict. Whether a grasp worked
-depends on what is between the fingers, and the distance to "closed" cannot tell that.
+The first version of the standard has one cadence, called a step. One call plays, then the agent gets a look. A
+later version (v0.2.1) is planned to let the agent queue several calls that then run in order. The exact
+cadence is not decided yet.
 
-A bad call is refused before anything moves. Bad calls include a target out of range, an unknown dimension, a
-call that sets nothing, and an empty note. The agent gets the reason and can try again. The robot stays
-where it is.
+## Who owns what
 
-## Some limits are handled now, others later
+Four parts take part in a run, and each has one job.
 
-The four controller limits from the top of the page are where interfaces differ most. Standard v0.2 starts
-simple, with one destination per call, a fixed speed and a straight line, and leaves the richer options for
-later.
+| Part | Job |
+|------|-----|
+| Environment | The simulator and the controller, or a real robot. It is the reusable part, and the controller decides what commands it accepts. |
+| Interface | Sits on top of the controller's commands and gives the agent tools, checks, and replies. |
+| Task | An instruction and a success check. Many tasks can share one scene. |
+| Grader and recorder | Live outside the simulator. The recorder logs the observations and the exact world state at every step. The grader reads that recording. |
 
-| Limit | Now | Later |
-|-------|-----|-------|
-| Posture | `move_joints` sets every joint, so the agent picks the posture. | Both `move_to` and `move_joints` on the same robot, so the agent can switch between them. |
-| Path | One straight line per call. To go around something, the agent makes several moves. | Waypoints: the agent lists a few points, and the interface draws a smooth path through them. |
-| Timing | A fixed, safe speed that the environment's author sets. | A time for each waypoint, with plans that are too fast refused. |
-| Precision | The interface holds the target until the arm settles, and every reply reports the remaining gap. | Smaller steps near the target, for fine work. |
+The interface reaches any environment through four operations: send a command, read observations, read the
+exact world state, and reset. Reset can take options, which lets one scene serve many tasks. Supporting reset
+options is optional.
+
+A Gym-style simulator is the preferred shape, but the interface does not depend on Gym. A simulator without
+Gym and a real robot both work behind the same four operations.
+
+## The controller sets what you can say
+
+A motor does not understand "put the hand over the cup". Something has to turn a goal into motor commands many
+times a second. That something is the **controller**, and the interface talks to it.
+
+- A **joint controller** takes an angle for every joint.
+- A **hand controller** takes a pose for the hand and works out the joint angles itself.
+
+A hand controller is convenient, but it makes four choices quietly. It picks the posture, which is how the elbow
+sits. It picks the path the hand takes. It can pick the timing. And it has a limit on precision, which is how
+close to the target it reliably gets. Direct control gives the agent a say in each of these where it can. The
+[Limitations](#limitations) section covers what it cannot yet do.
+
+## Three ways to say where
+
+Every call carries a target. There are three kinds, and all three are available.
+
+| Tool | The agent says | Use it to |
+|------|----------------|-----------|
+| `move_to` | An absolute hand pose | Reach for things in the world |
+| `move_joints` | Absolute joint angles | Set the arm's posture exactly |
+| `move_by` | A change to the hand pose | Make a small correction, or drive a controller that takes only hand deltas |
+
+The gripper is one more dimension of each move tool, so one call can move the hand and close the fingers.
+
+A call names only the dimensions it changes. Everything it leaves out holds its value. "Close the gripper" names
+only `grip`. "Lift" names only `z`.
+
+All numbers use one convention, so a call means the same thing on every robot.
+
+- **Frame.** The robot's base. x points forward, y points left, and z points up. A two-arm robot uses one shared
+  base frame.
+- **Units.** Metres for positions. Degrees for angles in the interface. The interface converts to radians for
+  the controller.
+- **Rotation.** Roll, pitch, and yaw about the fixed base axes, applied in the order X, then Y, then Z. A
+  `move_by` rotation is also applied in the base frame.
+- **Gripper.** A number from 0 to 1, where 0 is open and 1 is closed.
+
+## A move is a few keyframes
+
+A call does not send one point per tick. It sends a short list of **keyframes**, the way an animator does. Each
+keyframe says where the arm should be and when. The interface fills in everything between them.
+
+<Frame caption="One call with three keyframes. The hand lifts, carries over the plate, then lowers while the gripper closes. The curve does not stop at keyframes 1 and 2.">
+  <img src="/images/interfaces/direct-control-keyframes.svg" alt="A side view of the hand following one smooth curve through three keyframes: up to a height of 0.25 metres at 1.5 seconds, across to x of 0.45 metres at 3.0 seconds, and down to 0.12 metres at 4.0 seconds. A time line below marks lift, carry over, and lower and close." />
+</Frame>
+
+```python
+# Provisional names
+move_to(
+    waypoints=[
+        {"t": 1.5, "z": 0.25},                    # lift
+        {"t": 3.0, "x": 0.45, "y": 0.10},         # carry over
+        {"t": 4.0, "z": 0.12, "grip": 1.0},       # lower and close
+    ],
+    note="carry the cup over the plate",
+)
+```
+
+A few rules make the list easy to read.
+
+- **Time is the speed.** `t` is the number of seconds from the start of the call. Speed follows from distance
+  divided by time, so the agent sets the speed by choosing the times. If a keyframe leaves out `t`, a default
+  speed applies. That default value is not fixed yet.
+- **The path is smooth.** The interface draws one smooth curve through every keyframe. The arm comes to rest only
+  at the last one. To pause in the middle, repeat the same pose at a later `t`.
+- **Leaving a dimension out keeps it.** In the example, the second keyframe leaves out `z`, so the hand stays at
+  0.25 m while it carries over.
+- **One keyframe is fine.** A single keyframe is a plain "go to this target".
+- **The gripper is a dimension too.** It is smoothed like the rest. A fast close is two keyframes close together
+  in time.
+- **`move_by` counts from the start.** Every offset is relative to the pose at the start of the call, not to the
+  previous keyframe. A second keyframe with `z: 0.10` means 0.10 m above where the hand started, not 0.10 m above
+  the first keyframe.
+- **A call has a size limit.** It holds at most a fixed number of keyframes and plays for at most a fixed
+  number of seconds. The seconds default is 10, and the keyframe count is not fixed yet.
+
+## Bad and unsafe calls are stopped
+
+The interface checks a call before it moves the arm.
+
+- **A bad call is refused.** Examples are an unknown dimension or a value outside its range. The robot holds
+  still, and the agent gets the reason.
+- **An unsafe call is vetoed.** The interface checks the whole smoothed curve, including any overshoot between
+  keyframes, against the joint limits, self-collision, and the speed limits. If any part fails, nothing plays, and
+  the agent gets the reason so it can plan again.
+- **A plan that is too fast is vetoed with a way out.** The reply includes the minimum time that would work.
+
+Illustrative reply to a call that is too fast (the wording is provisional):
+
+```text
+Vetoed: the move from keyframe 1 to keyframe 2 needs joint 2 to turn faster than its limit.
+Nothing moved. The fastest feasible time for that segment is 1.8 s, not 0.6 s.
+```
+
+A call that reaches the seconds limit is a different case. It is not refused. It plays up to the limit, then
+control returns to the agent, and the reply says the move was cut short.
+
+## What comes back
+
+After every call, the agent gets a look at the world.
+
+- **Images** from every camera. There is no depth image, and the agent cannot move or switch cameras.
+- **Past frames** at a fixed spacing, each labelled with how long ago it was taken. By default these are the
+  frames from 14, 7, and 0 control steps ago. At 15 steps per second that is about 0.93 s ago, 0.47 s ago, and
+  now. The environment's author can change the spacing.
+- **The arm's measured state**, and **the gap** between the measured state and the target.
+
+```text
+Played 4.0 s.
+state:  x=0.449  y=0.100  z=0.121  grip=0.92
+gap:    x=-0.001  y=0.000  z=+0.001  grip=-0.08
+images: front camera and wrist camera, at 14, 7, and 0 steps ago
+```
+
+A real reply lists every dimension. The reply never says whether the task is going well. The one exception is a
+safety message, such as a veto.
+
+## Where a move ends
+
+A move ends when its last setpoint has played. The interface does not wait for the arm to come to rest. A real arm
+lags behind its setpoints, so it can end a little short. The gap in the reply shows how short.
+
+The next move starts from where the arm measured at the end, not from where the last call aimed. A `move_by`
+offset is added to the measured pose. A small miss therefore does not hide, and it does not pile up in secret.
+
+An optional **settle** setting changes this. When it is on, the interface keeps holding the final target after the
+move, until the arm is within tolerance, or rests short of it, or a timeout passes. The designer fixes the numbers,
+and the agent cannot change them. By default, within tolerance means 1 mm for position and about 0.4 degrees for
+rotation, resting short means 1.5 s without progress, and the timeout is 3 s. Settle is off by default.
+
+## What the agent knows and remembers
+
+- **A short overview, then details where they matter.** The system prompt gives a high-level overview of the task
+  and the interface. Each tool's description gives that tool's units and ranges.
+- **Text is kept, old images are not.** Every turn's text stays in the context. The images from the 10 most
+  recent turns stay too, which is about 30 images when you count every camera and past frame. Images from older
+  turns shrink to short text stubs. The 10-turn horizon is the standard default, and the number is not final.
+- **No examples and no memory between runs.** The agent gets no in-context examples, and nothing carries over
+  outside its context.
+- **Budgets stay hidden.** The number of model turns is limited, and the agent is not told how many remain. A hard
+  limit on simulated time sits outside the interface.
+- **Notes are optional.** A call can carry a short `note` saying what the agent sees and why it chose the move. When
+  notes are on, the agent also gets a `done` tool. It takes a short reason that says why the task is done, such as
+  "the plate has the cup on it", and nothing about what went badly.
+- **A hindsight setting** asks the agent to report what was difficult and what did not work. Environment
+  authors use it to find problems in a simulator or a task. It is separate from notes and `done`.
+
+## One default for every setting
+
+Every setting has one standard default. Settings exist only so researchers can vary one thing at a time. The
+[reference](/reference/direct-control#settings) lists each setting with its default.
+
+## Limitations
+
+Direct control starts simple. These are the places where an agent still struggles, and what the standard does
+about each one.
+
+### Posture: the elbow
+
+A hand pose does not fix the arm's posture. Several joint settings can put the hand in the same place, and a
+hand controller picks one of them. `move_joints` gives the agent the posture back, because it sets every
+joint. The open question is whether `move_to` should also accept an optional posture hint.
+
+### Path and timing: how the hand travels
+
+Keyframes let the agent shape the path and set the speed through the times. A call has a limit on keyframes
+and on length. A plan that is too fast is vetoed, and the veto gives the minimum feasible time, so the agent
+can correct the plan on the next call.
+
+### Precision: how close the arm gets
+
+The agent sets the speed, can place more keyframes near the target, and sees the remaining gap in every reply.
+With settle off, a move ends when the setpoints end, so the arm can finish short. The agent then has to see the
+gap and correct it. Fine work, such as inserting a peg, depends on how well the agent does this.
+
+### Dynamism: things that move
+
+The agent sees snapshots, not a continuous view. Past frames at a fixed spacing give it a sense of motion, and
+the standard default uses 14, 7, and 0 control steps ago. Those steps mean different times at different control
+rates. 14 steps is 0.93 s at 15 Hz and 0.28 s at 50 Hz. How an agent can best see and act on motion is an open
+research question, and the standard treats the current default as a starting point.
+
+### Reaction: control returns at least every 10 s
+
+Control goes back to the agent at least every 10 s by default. A longer move is cut short, not refused. While a
+move plays, the agent cannot watch or interrupt it. A thing that happens mid-move, such as a light turning red,
+is seen only after the move ends or is cut short. A queue the agent can override comes with the multi-step
+cadence planned for v0.2.1. Whether the first version has interrupts is undecided.
+
+Beyond those five, v0.2 leaves several things out on purpose: depth images, camera control, feedback about the
+episode's progress, learning from earlier episodes, and the controller itself. The controller belongs to the
+environment, so it can differ from robot to robot.
+
+## Still undecided
+
+These values and choices are not fixed in v0.2. The [reference](/reference/direct-control#settings) marks them as
+provisional.
+
+- The default speed when a keyframe leaves out `t`.
+- The maximum number of keyframes in a call.
+- Whether `move_to` accepts a posture hint.
+- Whether the first version has interrupts.
+- The image horizon, now 10 turns.
+- The cadence, now one call and a look, with queued calls planned for v0.2.1.
 
 ## Where direct control sits
 
-Direct control is the lowest of three levels of robot interfaces. The agent supplies the robot's numbers
-itself. At the next level, [Code as Policy](/interfaces/code-as-policy), the agent writes a program or calls
-helpers that pick the motions. At the top, [Hierarchical Control](/interfaces/hierarchical-control), the
-agent steers a trained robot policy instead of moving the arm itself.
-
-For every constructor argument and the exact tool schema, see the [DirectControl reference](/reference/direct-control).
+Direct control is the lowest of three levels of robot interfaces. The agent supplies the robot's numbers itself.
+At the next level, [Code as Policy](/interfaces/code-as-policy), the agent writes a program or calls helpers that
+pick the motions. At the top, [Hierarchical Control](/interfaces/hierarchical-control), the agent steers a trained
+robot policy instead of moving the arm itself.
