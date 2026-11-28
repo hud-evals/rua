@@ -1,0 +1,277 @@
+"""The YAM arm from MuJoCo Menagerie as an ``Embodiment``.
+
+Kinematics, joint limits and self-collision come from the pinned MJCF. Controller rows are
+six joint position targets in radians plus the gripper actuator command in metres.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING, Any
+
+import mujoco
+import numpy as np
+
+from rua.embodiments.assets import menagerie
+from rua.environment.control import Dim, Space, Veto
+from rua.environment.control.curve import Curve, too_fast
+from rua.environment.orientation import (
+    euler_to_xyzw,
+    matrix_to_xyzw,
+    xyzw_to_euler,
+    xyzw_to_matrix,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from numpy.typing import NDArray
+
+    from rua.environment.control import SpaceName
+
+# Designer constants. The speed limits are starting values chosen for this interface, not
+# datasheet numbers. The hand point and the workspace box are measured from the pinned MJCF.
+HAND_SPEED_M_S = 0.5
+WRIST_SPEED_RAD_S = math.pi
+JOINT_SPEED_RAD_S = math.pi
+GRIP_SPEED_PER_S = 2.0
+WORKSPACE_X = (-0.6, 0.6)
+WORKSPACE_Y = (-0.6, 0.6)
+WORKSPACE_Z = (0.0, 0.8)
+
+# Centre between the fingertips, in the tcp_site frame (mean of the six tip spheres per finger).
+HAND_POINT_IN_TCP = np.array([0.044, 0.0, 0.130])
+# The hand frame is the tcp_site frame turned 180 degrees about z, so a straight-down grasp that
+# the arm reaches naturally reads roll=180, pitch=0, yaw=0.
+HAND_FROM_TCP = np.diag([-1.0, -1.0, 1.0])
+
+GRIPPER_OPEN_M = 0.0375
+GRIPPER_CTRL_OPEN = 0.041
+ARM_JOINTS = 6
+STATE_KEY = "observation/state"
+
+_IK_ITERATIONS = 100
+_IK_DAMPING = 1e-4
+_POSITION_TOLERANCE = 1e-5
+_ROTATION_TOLERANCE = 1e-4
+_GRIPPER_BODIES = (
+    "link_6",
+    "link_left_finger",
+    "lf_rot",
+    "lf_down",
+    "link_right_finger",
+    "rf_rot",
+    "rf_down",
+)
+
+
+class YamEmbodiment:
+    """One YAM arm commanded in ``hand`` (x y z roll pitch yaw grip) and ``joints`` spaces."""
+
+    def __init__(self) -> None:
+        self._model = mujoco.MjModel.from_xml_path(str(menagerie("i2rt_yam") / "yam.xml"))
+        self._data = mujoco.MjData(self._model)
+        self._site = self._model.site("tcp_site").id
+        self._body = int(self._model.site_bodyid[self._site])
+        self._low = self._model.jnt_range[:ARM_JOINTS, 0].copy()
+        self._high = self._model.jnt_range[:ARM_JOINTS, 1].copy()
+        self._jac_p = np.zeros((3, self._model.nv))
+        self._jac_r = np.zeros((3, self._model.nv))
+        self._gripper = {self._model.body(name).id for name in _GRIPPER_BODIES}
+        self._spaces = self._build_spaces()
+        self._arm_joints = Space("joints", self._spaces["joints"].dims[:ARM_JOINTS])
+
+    @property
+    def joint_limits(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        return self._low, self._high
+
+    def spaces(self) -> Mapping[SpaceName, Space]:
+        return self._spaces
+
+    def measure(self, state: Mapping[str, NDArray[Any]]) -> Mapping[SpaceName, NDArray[np.float64]]:
+        vector = np.asarray(state[STATE_KEY], dtype=np.float64).reshape(-1)
+        q = vector[:ARM_JOINTS]
+        grip = 1.0 - float(np.clip(vector[ARM_JOINTS] / GRIPPER_OPEN_M, 0.0, 1.0))
+        position, rotation = self.hand_pose(q)
+        rpy = xyzw_to_euler(matrix_to_xyzw(rotation))
+        return {
+            "hand": np.array([*position, *rpy, grip]),
+            "joints": np.array([*q, grip]),
+        }
+
+    def hand_pose(self, q: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Hand point and hand-frame rotation in the robot base frame, which is ROS-aligned."""
+        self._kinematics(q)
+        tcp_rotation = self._data.site_xmat[self._site].reshape(3, 3).copy()
+        position = self._data.site_xpos[self._site] + tcp_rotation @ HAND_POINT_IN_TCP
+        return np.array(position), tcp_rotation @ HAND_FROM_TCP
+
+    def realize(
+        self,
+        space: SpaceName,
+        curve: Curve,
+        measured: Mapping[SpaceName, NDArray[np.float64]],
+    ) -> NDArray[np.float64] | Veto:
+        start = measured["joints"][:ARM_JOINTS]
+        if space == "joints":
+            joints = np.array(curve.poses[:, :ARM_JOINTS])
+            veto = self._limits(joints, curve.times)
+        else:
+            solved = self._inverse(curve, start)
+            if isinstance(solved, Veto):
+                return solved
+            joints, veto = solved, None
+        if veto is None:
+            veto = self._collisions(joints, curve.times)
+        if veto is None and space == "hand":
+            veto = self._joint_speed(joints, start, curve)
+        if veto is not None:
+            return veto
+        commands = GRIPPER_CTRL_OPEN * (1.0 - np.clip(curve.poses[:, ARM_JOINTS], 0.0, 1.0))
+        return np.column_stack([joints, commands])
+
+    def _build_spaces(self) -> dict[SpaceName, Space]:
+        grip = Dim("grip", "1", 0.0, 1.0, GRIP_SPEED_PER_S, relative=False)
+        hand = Space(
+            "hand",
+            (
+                Dim("x", "m", *WORKSPACE_X, HAND_SPEED_M_S),
+                Dim("y", "m", *WORKSPACE_Y, HAND_SPEED_M_S),
+                Dim("z", "m", *WORKSPACE_Z, HAND_SPEED_M_S),
+                Dim("roll", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
+                Dim("pitch", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
+                Dim("yaw", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
+                grip,
+            ),
+        )
+        joints = Space(
+            "joints",
+            (
+                *(
+                    Dim(f"joint{i + 1}", "rad", float(lo), float(hi), JOINT_SPEED_RAD_S)
+                    for i, (lo, hi) in enumerate(zip(self._low, self._high, strict=True))
+                ),
+                grip,
+            ),
+        )
+        return {"hand": hand, "joints": joints}
+
+    def _kinematics(self, q: NDArray[np.float64]) -> None:
+        self._data.qpos[:ARM_JOINTS] = q
+        mujoco.mj_kinematics(self._model, self._data)
+        mujoco.mj_comPos(self._model, self._data)
+
+    def _limits(self, joints: NDArray[np.float64], times: NDArray[np.float64]) -> Veto | None:
+        outside = (joints < self._low - 1e-9) | (joints > self._high + 1e-9)
+        if not outside.any():
+            return None
+        tick, joint = np.argwhere(outside)[0]
+        return self._limit_veto(int(joint), float(joints[tick, joint]), float(times[tick]))
+
+    def _limit_veto(self, joint: int, value: float, time: float) -> Veto:
+        low, high = np.degrees(self._low[joint]), np.degrees(self._high[joint])
+        return Veto(
+            f"joint{joint + 1} would reach {math.degrees(value):.1f} degrees at t={time:.2f} s, "
+            f"outside its limits of {low:.1f} to {high:.1f} degrees."
+        )
+
+    def _collisions(self, joints: NDArray[np.float64], times: NDArray[np.float64]) -> Veto | None:
+        model, data = self._model, self._data
+        for q, time in zip(joints, times, strict=True):
+            data.qpos[:ARM_JOINTS] = q
+            mujoco.mj_kinematics(model, data)
+            mujoco.mj_collision(model, data)
+            for contact in data.contact[: data.ncon]:
+                first, second = model.geom_bodyid[contact.geom1], model.geom_bodyid[contact.geom2]
+                if self._ignored(int(first), int(second)):
+                    continue
+                return Veto(
+                    f"self-collision between {model.body(first).name} and "
+                    f"{model.body(second).name} at t={time:.2f} s."
+                )
+        return None
+
+    def _ignored(self, first: int, second: int) -> bool:
+        if first == 0 or second == 0:
+            return True
+        if first in self._gripper and second in self._gripper:
+            return True
+        parents = self._model.body_parentid
+        return bool(parents[first] == second or parents[second] == first)
+
+    def _joint_speed(
+        self, joints: NDArray[np.float64], start: NDArray[np.float64], curve: Curve
+    ) -> Veto | None:
+        steps = np.abs(np.diff(np.vstack([start, joints]), axis=0))
+        peaks = steps.max(axis=0) / float(curve.times[0])
+        return too_fast(Curve(curve.times, joints, peaks, curve.duration), self._arm_joints)
+
+    def _inverse(self, curve: Curve, seed: NDArray[np.float64]) -> NDArray[np.float64] | Veto:
+        rows = np.empty((len(curve.times), ARM_JOINTS))
+        q = np.array(seed)
+        for i, (pose, time) in enumerate(zip(curve.poses, curve.times, strict=True)):
+            rotation = xyzw_to_matrix(euler_to_xyzw(*pose[3:6]))
+            solution = self._solve(pose[:3], rotation, q, clip=True)
+            if solution is None:
+                return self._unreachable(pose, rotation, q, float(time))
+            rows[i] = q = solution
+        return rows
+
+    def _unreachable(
+        self,
+        pose: NDArray[np.float64],
+        rotation: NDArray[np.float64],
+        seed: NDArray[np.float64],
+        time: float,
+    ) -> Veto:
+        free = self._solve(pose[:3], rotation, seed, clip=False)
+        if free is not None:
+            joint = int(np.argmax(np.maximum(self._low - free, free - self._high)))
+            return self._limit_veto(joint, float(free[joint]), time)
+        return Veto(
+            f"the hand cannot reach x={pose[0]:.3f} y={pose[1]:.3f} z={pose[2]:.3f} with that "
+            f"orientation at t={time:.2f} s. It is out of reach."
+        )
+
+    def _solve(
+        self,
+        position: NDArray[np.float64],
+        rotation: NDArray[np.float64],
+        seed: NDArray[np.float64],
+        *,
+        clip: bool,
+    ) -> NDArray[np.float64] | None:
+        """Damped least squares on the hand point and the hand-frame rotation."""
+        target = rotation @ HAND_FROM_TCP.T
+        q = np.array(seed)
+        for _ in range(_IK_ITERATIONS):
+            self._kinematics(q)
+            tcp_rotation = self._data.site_xmat[self._site].reshape(3, 3)
+            point = self._data.site_xpos[self._site] + tcp_rotation @ HAND_POINT_IN_TCP
+            position_error = position - point
+            rotation_error = _rotation_error(target, tcp_rotation)
+            if (
+                np.linalg.norm(position_error) < _POSITION_TOLERANCE
+                and np.linalg.norm(rotation_error) < _ROTATION_TOLERANCE
+            ):
+                return q
+            mujoco.mj_jac(self._model, self._data, self._jac_p, self._jac_r, point, self._body)
+            jacobian = np.vstack([self._jac_p[:, :ARM_JOINTS], self._jac_r[:, :ARM_JOINTS]])
+            error = np.concatenate([position_error, rotation_error])
+            step = jacobian.T @ np.linalg.solve(
+                jacobian @ jacobian.T + _IK_DAMPING * np.eye(6), error
+            )
+            q = q + step
+            if clip:
+                q = np.clip(q, self._low, self._high)
+        return None
+
+
+def _rotation_error(
+    target: NDArray[np.float64], current: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    quaternion = np.zeros(4)
+    mujoco.mju_mat2Quat(quaternion, (target @ current.T).reshape(-1))
+    error = np.zeros(3)
+    mujoco.mju_quat2Vel(error, quaternion, 1.0)
+    return error
