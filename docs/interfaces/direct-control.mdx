@@ -92,7 +92,7 @@ Every call carries a target. There are three kinds, and all three are available.
 The gripper is one more dimension of each move tool, so one call can move the hand and close the fingers.
 
 A call names only the dimensions it changes. Everything it leaves out holds its value. "Close the gripper" names
-only `grip`. "Lift" names only `z`.
+only `grip`. "Lift" names only `z`. A move that does not name `grip` leaves the gripper at its last command.
 
 All numbers use one convention, so a call means the same thing on every robot.
 
@@ -131,7 +131,7 @@ A few rules make the list easy to read.
   divided by time, so the agent sets the speed by choosing the times. If a keyframe leaves out `t`, a default
   speed applies. That default value is not fixed yet.
 - **The path is smooth.** The interface draws one smooth curve through every keyframe. The arm comes to rest only
-  at the last one. To pause in the middle, repeat the same pose at a later `t`.
+  at the last one. To pause in the middle, repeat the same pose at a later `t`. There is no `wait` tool.
 - **Leaving a dimension out keeps it.** In the example, the second keyframe leaves out `z`, so the hand stays at
   0.25 m while it carries over.
 - **One keyframe is fine.** A single keyframe is a plain "go to this target".
@@ -203,7 +203,8 @@ rotation, resting short means 1.5 s without progress, and the timeout is 3 s. Se
   and the interface. Each tool's description gives that tool's units and ranges.
 - **Text is kept, old images are not.** Every turn's text stays in the context. The images from the 10 most
   recent turns stay too, which is about 30 images when you count every camera and past frame. Images from older
-  turns shrink to short text stubs. The 10-turn horizon is the standard default, and the number is not final.
+  turns shrink to short text stubs. The 10-turn horizon is the standard default, and the number is not final. The limit does not
+  apply to every agent yet. See [Image memory](#image-memory-works-with-claude-agents-only).
 - **No examples and no memory between runs.** The agent gets no in-context examples, and nothing carries over
   outside its context.
 - **Budgets stay hidden.** The number of model turns is limited, and the agent is not told how many remain. A hard
@@ -222,7 +223,7 @@ Every setting has one standard default. Settings exist only so researchers can v
 ## Limitations
 
 Direct control starts simple. These are the places where an agent still struggles, and what the standard does
-about each one.
+about each one. The last one is a gap in the tooling around the standard, not in the standard.
 
 ### Posture: the elbow
 
@@ -256,7 +257,17 @@ move plays, the agent cannot watch or interrupt it. A thing that happens mid-mov
 is seen only after the move ends or is cut short. A queue the agent can override comes with the multi-step
 cadence planned for v0.2.1. Whether the first version has interrupts is undecided.
 
-Beyond those five, v0.2 leaves several things out on purpose: depth images, camera control, feedback about the
+### Image memory works with Claude agents only
+
+<Warning>
+**The image limit works only with Claude agents today.** The standard keeps images from the last 10 turns. A
+Claude agent follows that rule. An OpenAI agent does not, because OpenAI keeps its conversation on its own servers
+and rua cannot remove old images from it. So an OpenAI agent sees every image of the episode, and it behaves
+differently from a Claude agent on the same task. Do not compare or pool the two. This stays true until a change
+to `hud-python` lands.
+</Warning>
+
+Beyond these limits, v0.2 leaves several things out on purpose: depth images, camera control, feedback about the
 episode's progress, learning from earlier episodes, and the controller itself. The controller belongs to the
 environment, so it can differ from robot to robot.
 

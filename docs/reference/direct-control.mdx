@@ -34,11 +34,13 @@ All move tools take `waypoints`, a list of keyframes, and an optional `note`.
 |------|--------|-----------------|
 | `move_to` | Absolute hand pose | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw`, `grip` |
 | `move_joints` | Absolute joint angles | `t`, one field per joint (names follow the robot), `grip` |
-| `move_by` | Hand pose change, relative to the pose at the start of the call | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw` (gripper handling on `move_by` is not fixed yet) |
+| `move_by` | Hand pose change, relative to the pose at the start of the call | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw`, `grip` (`grip` is always an absolute 0 to 1 value) |
 | `done` | Ends the episode | `reason`: a short sentence saying why the task is done. Served only when notes are on. |
 
+The standard has no `wait` tool. To pause, repeat the same pose at a later `t`.
+
 A call names only the dimensions it changes. A dimension a call or keyframe leaves out keeps its value, and in
-a keyframe list it keeps the value from the previous keyframe.
+a keyframe list it keeps the value from the previous keyframe. A move that does not name `grip` leaves the gripper at its last command.
 
 ### Frame and units
 
@@ -113,7 +115,7 @@ is within tolerance, when the arm rests short of the target (a stall), or when a
 | Item | Rule |
 |------|------|
 | Text of every turn | Kept. |
-| Images | Kept for the most recent turns, 10 by default. This covers every camera and every frame in the history of those turns. Older images become text stubs. |
+| Images | Kept for the most recent turns, 10 by default. This covers every camera and every frame in the history of those turns. Older images become text stubs. The limit works only with Claude agents today. OpenAI agents keep their context on OpenAI's side, so they see every image until a `hud-python` change lands. |
 | In-context examples | None. |
 | Memory outside the context | None. |
 
@@ -133,7 +135,7 @@ Every setting has one standard default. Settings exist only so researchers can v
 | `max_call_seconds` | 10 s | Control returns to the agent at least this often. A longer move is cut short. |
 | `max_waypoints` | Not fixed yet | The most keyframes in one call. |
 | `default_speed` | Not fixed yet | The speed that applies when a keyframe leaves out `t`. |
-| `image_turns` | 10 turns | How many recent turns keep their images. The number is not final. |
+| `image_turns` | 10 turns | How many recent turns keep their images. The number is not final, and the limit works only with Claude agents today. |
 | Turn budget | Set by the environment's author | The number of model turns. The agent is not told. |
 | Sim-time limit | Set by the environment's author | A hard limit outside the interface. The agent is not told. |
 
