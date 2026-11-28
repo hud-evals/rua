@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
-from hud import Task
+from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from PIL import Image
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
     from hud import Trace
 
-    from rua.environment.control import Settings
+    from rua.environment.control import Settings, Task
 
 
 class Logged(YamReach):
@@ -63,6 +63,7 @@ class Logged(YamReach):
 class World:
     env: Logged | None = None
     embodiment: YamEmbodiment | None = None
+    control: DirectControl | None = None
 
     @property
     def actions(self) -> list[np.ndarray]:
@@ -80,6 +81,8 @@ async def drive(
     tmp_path: Path,
     *calls: tuple[str, dict[str, Any]] | Callable[[], None],
     settings: Settings | None = None,
+    task: Task | None = None,
+    cube_xy: list[float] | None = None,
     **build: Any,
 ) -> tuple[ScriptedLLM, Trace]:
     def make() -> Logged:
@@ -87,9 +90,12 @@ async def drive(
         return world.env
 
     agent = ScriptedLLM(*calls)
-    control = DirectControl(YamEmbodiment(), settings=settings)
-    async with arm_env(yam_sim(tmp_path, make), control) as env:
-        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+    control = world.control = DirectControl(YamEmbodiment(), settings=settings)
+    async with arm_env(yam_sim(tmp_path, make), control, task) as env:
+        args = {"cube_xy": cube_xy} if cube_xy else {}
+        trace = await rollout(
+            HudTask(env="arm", id="reach", args=args), agent, runtime=LocalRuntime(env)
+        )
     return agent, trace
 
 

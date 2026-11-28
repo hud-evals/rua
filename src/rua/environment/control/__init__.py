@@ -7,6 +7,7 @@ from .direct import DirectControl
 from .embodiment import Embodiment
 from .frames import Frame
 from .keyframes import Call, Refusal, parse
+from .recording import Recording, Task, Tick, grade
 from .reply import Content, Outcome, render
 from .settings import Settings
 from .spaces import TOOLS, Dim, Space, SpaceName, ToolName
@@ -21,12 +22,16 @@ __all__ = [
     "Embodiment",
     "Frame",
     "Outcome",
+    "Recording",
     "Refusal",
     "Settings",
     "Space",
     "SpaceName",
+    "Task",
+    "Tick",
     "ToolName",
     "Veto",
+    "grade",
     "parse",
     "render",
     "through",

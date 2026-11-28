@@ -22,6 +22,7 @@ from hud.agents.base import Agent
 from hud.runtime import LocalRuntime
 
 from rua.environment import DirectControl, GymBridge, RobotBridge, RobotEndpoint
+from rua.environment.control import grade
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -32,6 +33,8 @@ if TYPE_CHECKING:
     from hud.runtime import Provider
     from hud.types import ToolResult
     from numpy.typing import NDArray
+
+    from rua.environment.control import Task
 
 
 @asynccontextmanager
@@ -247,15 +250,23 @@ def move(
 
 
 @asynccontextmanager
-async def arm_env(sim: RobotBridge, control: DirectControl) -> AsyncGenerator[Environment]:
-    """``sim`` with direct control attached, as the ``arm`` env whose ``reach`` the sim grades."""
+async def arm_env(
+    sim: RobotBridge, control: DirectControl, task: Task | None = None
+) -> AsyncGenerator[Environment]:
+    """``sim`` with direct control attached, as the ``arm`` env whose ``reach`` is graded.
+
+    The sim grades it, unless ``task`` is given: then the recording grades it.
+    """
     async with sim_env(sim, "arm", control=control) as (env, endpoint):
 
         @env.template()
-        async def reach(max_ticks: int | None = None) -> AsyncGenerator[Any, Any]:
-            ep = await endpoint.reset(max_ticks=max_ticks)
-            yield {"prompt": ep["prompt"]}
-            yield await endpoint.result()
+        async def reach(
+            max_ticks: int | None = None, cube_xy: list[float] | None = None
+        ) -> AsyncGenerator[Any, Any]:
+            options = {"max_ticks": max_ticks, "cube_xy": cube_xy}
+            ep = await endpoint.reset(**{k: v for k, v in options.items() if v is not None})
+            yield {"prompt": task.instruction if task else ep["prompt"]}
+            yield grade(task, control.recording) if task else await endpoint.result()
 
         yield env
 
@@ -380,6 +391,23 @@ class PlainEnv:
         pass
 
 
+class HiddenEnv(PlainEnv):
+    """``PlainEnv`` that reports the step count as hidden state in ``info["privileged"]``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.steps = 0
+
+    def reset(self, seed: int | None = None, options: dict[str, Any] | None = None) -> Any:
+        self.steps = 0
+        return self.observation(), {"privileged": {"count": np.array([0.0, 7.0])}}
+
+    def step(self, action: NDArray[Any]) -> tuple[Any, ...]:
+        self.steps += 1
+        info = {"privileged": {"count": np.array([float(self.steps), 7.0])}}
+        return self.observation(), 0.5, False, False, info
+
+
 class VectorEnv:
     """``num_envs`` envs stepped together, exposing the per-env ``single_action_space``."""
 
@@ -409,6 +437,10 @@ class VectorEnv:
 
 def plain_env() -> PlainEnv:
     return PlainEnv()
+
+
+def hidden_env() -> HiddenEnv:
+    return HiddenEnv()
 
 
 def vector_env(**build: Any) -> VectorEnv:

@@ -154,12 +154,21 @@ def action_dim_of(env: Any, *, batched: bool) -> int:
     return int(np.prod(shape)) if shape else 1
 
 
+def privileged_of(info: Any) -> dict[str, Any]:
+    """The env's hidden state from ``info["privileged"]``, as ``privileged/<name>`` arrays."""
+    hidden = info.get("privileged") if isinstance(info, dict) else None
+    if not isinstance(hidden, dict):
+        return {}
+    return {f"privileged/{name}": to_numpy(value) for name, value in hidden.items()}
+
+
 def load_or_write_contract(
     path: str | Path | None,
     state: dict[str, Any],
     frames: dict[str, Any],
     action_dim: int,
     fps: int,
+    privileged: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Load the contract file if present, else derive a minimal one from a sample and write it.
 
@@ -173,6 +182,12 @@ def load_or_write_contract(
         leaf = name.split("/")[-1]
         features[name] = {
             "role": "observation",
+            "names": [f"{leaf}_{i}" for i in range(int(np.asarray(vec).size))],
+        }
+    for name, vec in (privileged or {}).items():
+        leaf = name.split("/")[-1]
+        features[name] = {
+            "role": "privileged",
             "names": [f"{leaf}_{i}" for i in range(int(np.asarray(vec).size))],
         }
     features["action"] = {"role": "action", "names": [f"act_{i}" for i in range(action_dim)]}
@@ -234,6 +249,7 @@ class GymBridge(RobotBridge):
         self._acc_reward: NDArray[Any] = np.zeros(1)
         self._step_reward: NDArray[Any] = np.zeros(1)  # last env.step reward (RL wire sibling)
         self._seen_success = False  # any env-reported success signal this episode
+        self._privileged: dict[str, Any] = {}  # hidden state of the latest observation
 
     @property
     def _unwrapped(self) -> Any:
@@ -261,6 +277,7 @@ class GymBridge(RobotBridge):
             frames,
             action_dim_of(self.env, batched=self.batched),
             self._fps or detect_fps(self.env),
+            {name: value[0] if self.batched else value for name, value in self._privileged.items()},
         )
         if not existed and self._contract_path is not None:
             print(f"[env] wrote {self._contract_path} (edit names to relabel plots)", flush=True)
@@ -309,8 +326,9 @@ class GymBridge(RobotBridge):
             self.batched = n is not None
             self.num_envs = n or 1
         seed = episodic.pop("seed", None)
-        obs, _ = self.env.reset(seed=seed, options=episodic or None)
+        obs, info = self.env.reset(seed=seed, options=episodic or None)
         self._obs = obs  # the first frame an agent sees on connect/reset
+        self._privileged = privileged_of(info)
         self._is_torch = "torch" in type(_first_leaf(obs)).__module__
         self._done = np.zeros(self.num_envs, dtype=bool)
         self._success = np.zeros(self.num_envs, dtype=bool)
@@ -379,6 +397,7 @@ class GymBridge(RobotBridge):
             to_numpy(truncated)
         ).astype(bool)
         self._obs = _with_final_obs(obs, info, done)
+        self._privileged = privileged_of(info)
         # Per-step reward for the RL wire (get_observation attaches it as a sibling).
         self._step_reward = np.atleast_1d(to_numpy(reward)).astype(np.float32)
         self._acc_reward += self._step_reward * ~self._done
@@ -408,7 +427,7 @@ class GymBridge(RobotBridge):
         if self.env is None or self._obs is None:
             return None
         state, frames = split_observation(self._obs, batched=self.batched)
-        data = {k: to_numpy(v) for k, v in {**state, **frames}.items()}
+        data = {k: to_numpy(v) for k, v in {**state, **frames, **self._privileged}.items()}
         # Last env.step reward rides along for RL collection (client lifts it
         # out of "data" to a top-level sibling, like "terminated").
         data["reward"] = self._step_reward

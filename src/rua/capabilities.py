@@ -101,8 +101,11 @@ class RobotClient(CapabilityClient):
             seed = unpackb(first)
         return cls(cap, ws, seed=seed)
 
-    async def get_observation(self) -> dict[str, Any]:
+    async def get_observation(self, *, privileged: bool = False) -> dict[str, Any]:
         """Await the latest observation: ``{"data": {name: ndarray}, "terminated": bool}``.
+
+        Features the contract marks ``"role": "privileged"`` are the env's hidden state. They
+        stay out of ``data`` unless ``privileged`` is set, so a policy never sees them.
 
         A per-step ``"reward"`` and, from realtime bridges, ``"meta"`` ride alongside.
         Raises on an env error frame, and once the connection has ended.
@@ -118,6 +121,10 @@ class RobotClient(CapabilityClient):
         terminated = msg.pop("terminated", False)
         meta = msg.pop("meta", None)
         reward = msg.pop("reward", None)
+        if not privileged:
+            for name, feature in self.contract.get("features", {}).items():
+                if feature.get("role") == "privileged":
+                    msg.pop(name, None)
         out: dict[str, Any] = {"data": msg, "terminated": terminated}
         if reward is not None:
             out["reward"] = reward
