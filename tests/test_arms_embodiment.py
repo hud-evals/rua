@@ -18,11 +18,15 @@ from hud.runtime import LocalRuntime
 from rua.embodiments.arms import Arms, contract_arms
 from rua.embodiments.contract import ContractEmbodiment
 from rua.environment import DirectControl
+from rua.environment.control import Dim, Space
+from rua.environment.control.curve import Curve
 from rua.environment.control.settle import _tolerance
 
 from .sims import Arm, ScriptedLLM, arm_env, contract, displace, move
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from rua.environment.control import Embodiment
 
 SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
@@ -244,6 +248,44 @@ def test_arm_columns_must_cover_the_action_once() -> None:
 
     with pytest.raises(ValueError, match="must cover"):
         Arms({"left": arm, "right": arm}, columns={"left": [0], "right": [0]})
+
+
+class ModelledArm:
+    """An arm with a model: like ``YamEmbodiment``, a hand move reads the measured joints."""
+
+    def __init__(self, column: int) -> None:
+        self.column = column
+        self.seen: dict[str, np.ndarray] = {}
+
+    def spaces(self) -> dict[str, Space]:
+        return {
+            "hand": Space("hand", (Dim("x", "m", -1.0, 1.0, 1.0),)),
+            "joints": Space("joints", (Dim("joint1", "rad", -3.0, 3.0, 3.0),)),
+        }
+
+    def measure(self, state: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+        value = np.asarray(state["observation/state"], dtype=np.float64)[
+            self.column : self.column + 1
+        ]
+        return {"hand": value, "joints": value * 10}
+
+    def realize(self, space: str, curve: Curve, measured: Mapping[str, np.ndarray]) -> np.ndarray:
+        self.seen = dict(measured)
+        return curve.poses + measured["joints"][0]
+
+
+def test_each_modelled_arm_sees_its_own_measured_pose_in_every_space() -> None:
+    left, right = ModelledArm(0), ModelledArm(1)
+    arms = Arms({"left": left, "right": right}, columns={"left": [0], "right": [1]})
+    measured = arms.measure({"observation/state": np.array([0.1, 0.2])})
+    poses = np.array([[0.3, 0.4]])
+    curve = Curve(np.array([0.1]), poses, np.zeros(2), 0.1)
+
+    rows = arms.realize("hand", curve, measured)
+
+    np.testing.assert_allclose(rows, [[0.3 + 1.0, 0.4 + 2.0]])
+    np.testing.assert_allclose(right.seen["joints"], [2.0])
+    np.testing.assert_allclose(right.seen["hand"], [0.2])
 
 
 def test_a_prefixed_joint_settles_to_the_joint_tolerance() -> None:

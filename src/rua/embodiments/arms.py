@@ -72,13 +72,11 @@ class Arms:
         measured: Mapping[SpaceName, NDArray[np.float64]],
     ) -> NDArray[np.float64] | Veto:
         rows = np.zeros((len(curve.times), self._width))
-        at = 0
         for name, arm in self._arms.items():
-            width = len(arm.spaces()[space].dims)
-            part = slice(at, at + width)
-            at += width
+            part = self._slice(name, space)
             own = Curve(curve.times, curve.poses[:, part], curve.peak_speeds[part], curve.duration)
-            result = arm.realize(space, own, {space: measured[space][part]})
+            seen = {served: measured[served][self._slice(name, served)] for served in measured}
+            result = arm.realize(space, own, seen)
             if isinstance(result, Veto):
                 return Veto(f"{name} arm: {result.reason}", result.min_duration_s)
             result = np.asarray(result, dtype=np.float64)
@@ -89,6 +87,16 @@ class Arms:
                 )
             rows[:, self._columns[name]] = result
         return rows
+
+    def _slice(self, arm: str, space: SpaceName) -> slice:
+        """Where ``arm``'s dimensions sit in the joined ``space``."""
+        at = 0
+        for name, embodiment in self._arms.items():
+            width = len(embodiment.spaces()[space].dims)
+            if name == arm:
+                return slice(at, at + width)
+            at += width
+        raise KeyError(arm)
 
     def _join(self) -> dict[SpaceName, Space]:
         served = [set(arm.spaces()) for arm in self._arms.values()]
