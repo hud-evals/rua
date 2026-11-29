@@ -25,7 +25,7 @@ async def reach(goal: float = 0.5, seed: int = 0):
     yield await sim.result()
 ```
 
-`attach_gym` returns the [`RobotEndpoint`](/reference/environment#robotendpoint) and registers its lifecycle on
+`attach_gym` returns the [`RobotEndpoint`](/rua/reference/environment#robotendpoint) and registers its lifecycle on
 the environment: the sim process starts in `@env.initialize` and publishes its capabilities, stops in
 `@env.shutdown`, and a task that ends without calling `sim.result()` has its slot freed in
 `@env.task_teardown`. Nothing runs until the environment serves.
@@ -187,4 +187,4 @@ same-step autoreset), the sim serves that frame for the finished rows instead of
 
 `bridge=` swaps in a `GymBridge` subclass by source path, for a sim process that serves more than the robot
 wire. Every capability the bridge returns from `capabilities()` is published next to `robot`, such as an MCP
-tool server running in the sim process. See [Writing a bridge](/guides/writing-a-bridge).
+tool server running in the sim process. See [Writing a bridge](/rua/guides/writing-a-bridge).

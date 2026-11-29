@@ -1,0 +1,58 @@
+---
+title: "Direct Control"
+description: "Reference for Direct Control standard v0.2: the move tools, keyframe fields, replies, vetoes, and settings."
+icon: "hand-pointer"
+---
+
+**Direct Control** is the standard that serves a robot's action space to an agent as move tools. The idea is in [Direct Control](/rua/interfaces/direct-control), and the setup is in the [guide](/rua/guides/direct-control).
+
+## Tools
+
+Each tool takes `waypoints`, a list of keyframes, and an optional `note`.
+
+| Tool | Target | Keyframe fields |
+|------|--------|-----------------|
+| `move_to` | Absolute hand pose | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw`, `grip` |
+| `move_joints` | Absolute joint angles | `t`, one field per joint, `grip` |
+| `move_by` | Hand pose change from the start of the call | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw`, `grip` (absolute) |
+| `done` | Ends the episode | `reason`. Served only when notes are on. |
+
+A field a keyframe leaves out keeps its previous value, and `grip` holds its last command. There is no `wait` tool.
+
+| Quantity | Convention |
+|----------|------------|
+| Frame | Robot base: x forward, y left, z up |
+| Position | Metres |
+| Angles | Degrees. Roll, pitch, and yaw about the fixed base axes X, Y, then Z |
+| `grip` | 0 open to 1 closed |
+
+`t` is seconds from the start of the call, and speed is distance over time. The path is one smooth curve through every keyframe that rests only at the last.
+
+## Replies and vetoes
+
+A reply holds an image per camera for each frame in the history, the measured state, and the gap to the target. A move ends when its last setpoint plays, and the next one starts from the measured pose.
+
+| Case | Result |
+|------|--------|
+| Bad call | Refused. The arm holds, and the reply gives the reason. |
+| Joint limit, self-collision, or speed limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed veto gives the minimum feasible time. |
+| Move reaches the seconds limit | Cut short at the limit, and the reply says so. |
+
+## Settings
+
+`rua.environment.control.Settings` holds the tunable factors. Each has one default, and `Settings.from_env(os.environ)` reads a `RUA_DC_<NAME>` variable for each.
+
+| Setting | Default |
+|---------|---------|
+| `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
+| `frame_history` | `(-14, -7, 0)`: 14, 7, and 0 control steps ago. `frame_unit` is `steps`, or `seconds`. |
+| `max_call_s` | 10 s |
+| `max_keyframes` | 20 |
+| `default_speed` | 0.1: a tenth of a dimension's range per second. It sets the time when `t` is left out. |
+| `notes` | On. A keyframe call takes a `note`, and the `done` tool is served. |
+| `hindsight` | Off. When on, `done` also asks what was hard and what did not work. |
+| `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees, rests short for 1.5 s, or 3 s pass. |
+
+`image_turns` is not a setting. It is an argument of `rua.agents.create_direct_agent`, which keeps the images of the last 10 turns by default and works with Claude agents only today.
+
+The turn budget and the sim-time limit belong to the environment's author, and the agent is not told either.

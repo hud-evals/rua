@@ -46,7 +46,7 @@ A feature's name is the key its arrays travel under on the wire, such as `observ
 | `shape` | list of ints | The feature's shape. `hold_action` uses the action's; `DatasetWriter` fills a missing one from the first frame. |
 | `stats` | object | Normalization statistics. Direct control reads `stats.min` / `stats.max` as the action's bounds when `limits` is absent. |
 | `limits` | object | `min` / `max` action bounds for direct control; wins over `stats`. |
-| `state_type` | string | The action's exact control kind for direct control (`EE_ABS_POSE`, `EE_ABS_POS`, `JOINT_ABS_POS`, `EE_DEL_POSE`, `EE_DEL_POS`, `BASE_DEL_POSE`); wins over `type`. |
+| `state_type` | string | The action's exact control kind for direct control (`EE_ABS_POSE`, `EE_ABS_POS`, `JOINT_ABS_POS`, `EE_DEL_POSE`, `EE_DEL_POS`); wins over `type`. |
 | `order` | string | `"start-end"` element range of a wire key that this feature labels; see below. |
 
 ## How each component reads it

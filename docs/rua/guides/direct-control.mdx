@@ -1,0 +1,68 @@
+---
+title: "Direct Control"
+description: "Let an LLM drive a robot: attach DirectControl to an endpoint so the agent gets move tools, then point a tool-calling agent at it."
+icon: "hand-pointer"
+---
+
+This guide outlines how to let an LLM drive a robot. `DirectControl` reads the robot's contract and serves its action space as MCP move tools, following [Direct Control](/rua/interfaces/direct-control).
+
+<Steps>
+<Step title="Write a single-env bridge">
+  Direct control drives single-env sims. The action needs a control kind, `names`, and bounds, as the `PointArm` bridge in [Writing a bridge](/rua/guides/writing-a-bridge#a-bridge) has.
+</Step>
+<Step title="Attach DirectControl to the endpoint">
+  ```python env.py
+  import math
+
+  from hud import Environment
+
+  from rua.embodiments.contract import ContractEmbodiment
+  from rua.environment import DirectControl, RobotEndpoint
+  from sim import CONTRACT, PointArm
+
+  env = Environment(name="arm")
+  sim = RobotEndpoint(PointArm).attach(env)
+  speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
+  embodiment = ContractEmbodiment(CONTRACT, gripper=(0.0, 1.0), max_speed=speeds)
+  DirectControl(embodiment).attach(sim)
+
+
+  @env.initialize
+  async def up() -> None:
+      await sim.start()
+      for capability in await sim.capabilities():
+          env.add_capability(capability)
+
+
+  @env.shutdown
+  async def down() -> None:
+      await sim.stop()
+
+
+  @env.template()
+  async def reach(max_ticks: int | None = 200):
+      ep = await sim.reset(max_ticks=max_ticks)
+      yield {"prompt": ep["prompt"]}
+      yield await sim.result()
+  ```
+
+  `ContractEmbodiment` builds the move tools from the contract alone, so it has no model of the arm's reach or collisions. It checks the contract's limits and the speeds you give it. A robot with its own embodiment, such as `YamEmbodiment`, can veto more. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
+</Step>
+<Step title="Point a tool-calling agent at it">
+  Any agent that opens `control` and calls its tools works:
+
+  ```python
+  control = await run.client.open("control")
+  tools = await control.list_tools()
+  result = await control.call_tool(
+      "move_to",
+      {
+          "waypoints": [{"t": 2.0, "x": 0.5}],
+          "note": "the gripper is left of the goal",
+      },
+  )
+  ```
+</Step>
+</Steps>
+
+The agent now has move tools and replies as described in the [reference](/rua/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.

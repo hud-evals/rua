@@ -5,7 +5,7 @@ icon: "robot"
 ---
 
 `rua.agents` drives a `robot` environment with a policy. The guide is
-[Running a policy](/guides/running-a-policy).
+[Running a policy](/rua/guides/running-a-policy).
 
 ```python
 from rua.agents import (
@@ -42,7 +42,7 @@ Drives one episode of a `robot` env with an open-loop chunk queue. Subclasses se
 
 On each run the agent binds the capability whose protocol is `openpi/0`, connects with the episode's token from
 `run.bindings[<capability name>]["token"]` when the template set one, and records to the trace with a
-[`TraceRecorder`](/reference/telemetry#tracerecorder) built from the contract.
+[`TraceRecorder`](/rua/reference/telemetry#tracerecorder) built from the contract.
 
 ## `Model`
 

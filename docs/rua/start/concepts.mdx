@@ -62,7 +62,7 @@ a JSON-RPC link the environment uses to reset and grade episodes. When it serves
 calling thread becomes the sim thread and runs every hook, so a simulator that must own the main thread works.
 
 `GymBridge` is a ready-made bridge for any gym-style env, and `attach_gym` is the one-line way to use it. See
-[Serving a gym env](/guides/serving-a-gym-env) and [Writing a bridge](/guides/writing-a-bridge).
+[Serving a gym env](/rua/guides/serving-a-gym-env) and [Writing a bridge](/rua/guides/writing-a-bridge).
 
 ## The endpoint
 
@@ -96,7 +96,7 @@ the agent learns its spaces from it, and telemetry labels plots with it.
 
 Each feature has a `role`: `"observation"` or `"action"`. Observation features whose `type` is an image type
 (`rgb`, `bgr`, `gray`, `depth`) are cameras; the rest are state. There is one action feature. Every field rua
-reads is listed in the [Contract reference](/reference/contract).
+reads is listed in the [Contract reference](/rua/reference/contract).
 
 ## Slots and tokens
 
@@ -128,7 +128,7 @@ never sees it.
 
 The robot capability speaks `openpi/0`: msgpack frames over a WebSocket, with numpy arrays encoded by
 openpi's codec. Unlike openpi, the **env is the server** and the agent dials in. The full frame sequence is in
-the [Capabilities reference](/reference/capabilities#the-wire).
+the [Capabilities reference](/rua/reference/capabilities#the-wire).
 
 Importing `rua` registers `RobotClient` as HUD's client for `openpi/0`, so `run.client.open("robot")` in any
 agent returns one.
@@ -154,14 +154,11 @@ flowchart LR
 
 The policy is asked for a **chunk** of `T` actions, which plays out **open-loop**, one action per tick, before
 the policy is asked again. `Adapter.chunk_size` shortens the horizon. The loop ends when the observation says
-`terminated`, or after `max_steps` ticks. See [Running a policy](/guides/running-a-policy).
+`terminated`, or after `max_steps` ticks. See [Running a policy](/rua/guides/running-a-policy).
 
 ## Direct control
 
-`DirectControl` serves the same robot as an `mcp` capability with motion tools (`move_to`, `move_joints`,
-`move_by` or `walk_by`, plus `wait`), picked from the action's control kind. Each tool call plays a whole
-interpolated motion on the wire and answers with the camera frames and the pose it ended on. This is how an
-LLM drives a robot. See [Direct control](/guides/direct-control).
+`DirectControl` serves the same robot as MCP move tools, so an LLM can drive it with keyframed moves. See [Direct Control](/rua/interfaces/direct-control).
 
 ## Telemetry
 
@@ -173,10 +170,10 @@ Every run records onto its HUD trace as **robot steps**, tagged with the schema 
 
 `RobotAgent` and `DirectControl` record automatically. `wrap` records any gym env you step yourself, with no
 HUD environment at all. Reporting needs `HUD_API_KEY`; without it, recording is a no-op. See
-[Recording traces](/guides/recording-traces).
+[Recording traces](/rua/guides/recording-traces).
 
 ## The rua-bench interface
 
 Separate from all of the above, `rua` re-exports a minimal, synchronous eval interface for rua-bench tasks:
 a `Robot` with `tools`, `reset` and `step`, an `Agent` with `act`, and `run` to play one episode. It does not
-use HUD, the wire or the contract. See [The rua-bench interface](/guides/eval-interface).
+use HUD, the wire or the contract. See [The rua-bench interface](/rua/guides/eval-interface).
