@@ -54,12 +54,14 @@ class Arms:
             raise ValueError(f"the arms' columns {taken} must cover 0 to {len(taken) - 1} once")
         self._width = len(taken)
         self._spaces = self._join()
+        self._measured: dict[str, dict[SpaceName, NDArray[np.float64]]] = {}
 
     def spaces(self) -> Mapping[SpaceName, Space]:
         return self._spaces
 
     def measure(self, state: Mapping[str, NDArray[Any]]) -> Mapping[SpaceName, NDArray[np.float64]]:
-        each = [arm.measure(state) for arm in self._arms.values()]
+        self._measured = {name: dict(arm.measure(state)) for name, arm in self._arms.items()}
+        each = list(self._measured.values())
         return {
             name: np.concatenate([np.asarray(m[name], dtype=np.float64) for m in each])
             for name in self._spaces
@@ -75,7 +77,11 @@ class Arms:
         for name, arm in self._arms.items():
             part = self._slice(name, space)
             own = Curve(curve.times, curve.poses[:, part], curve.peak_speeds[part], curve.duration)
-            seen = {served: measured[served][self._slice(name, served)] for served in measured}
+            # An arm may serve spaces the others do not and read them here, as YAM reads joints.
+            seen = dict(self._measured.get(name, {}))
+            seen.update(
+                {s: measured[s][self._slice(name, s)] for s in measured if s in self._spaces}
+            )
             result = arm.realize(space, own, seen)
             if isinstance(result, Veto):
                 return Veto(f"{name} arm: {result.reason}", result.min_duration_s)

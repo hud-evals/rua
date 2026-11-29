@@ -288,6 +288,30 @@ def test_each_modelled_arm_sees_its_own_measured_pose_in_every_space() -> None:
     np.testing.assert_allclose(right.seen["hand"], [0.2])
 
 
+class HandOnlyArm(ModelledArm):
+    def spaces(self) -> dict[str, Space]:
+        return {"hand": super().spaces()["hand"]}
+
+    def measure(self, state: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+        return {"hand": super().measure(state)["hand"]}
+
+    def realize(self, space: str, curve: Curve, measured: Mapping[str, np.ndarray]) -> np.ndarray:
+        return curve.poses
+
+
+def test_a_modelled_arm_beside_a_hand_only_arm_still_sees_its_joints() -> None:
+    left, right = HandOnlyArm(0), ModelledArm(1)
+    arms = Arms({"left": left, "right": right}, columns={"left": [0], "right": [1]})
+    measured = arms.measure({"observation/state": np.array([0.1, 0.2])})
+    curve = Curve(np.array([0.1]), np.array([[0.3, 0.4]]), np.zeros(2), 0.1)
+
+    rows = arms.realize("hand", curve, measured)
+
+    assert list(arms.spaces()) == ["hand"]
+    np.testing.assert_allclose(rows, [[0.3, 0.4 + 2.0]])
+    np.testing.assert_allclose(right.seen["joints"], [2.0])
+
+
 def test_a_prefixed_joint_settles_to_the_joint_tolerance() -> None:
     assert _tolerance("rad", "left.joint1") == _tolerance("rad", "joint1")
     assert _tolerance("rad", "left.joint1") != _tolerance("rad", "left.yaw")
