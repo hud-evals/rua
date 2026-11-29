@@ -23,13 +23,6 @@ if TYPE_CHECKING:
 
 Content = list[TextContent | ImageContent]
 
-# Base64 bytes of all images in one reply. The client rejects an SSE event over 1 MiB (mcp 2.3.0,
-# fastmcp 4.2), so this leaves room for the text and the JSON-RPC envelope.
-IMAGE_BUDGET_BYTES = 768 * 1024
-_JPEG_QUALITY = 85
-_SHRINK = 0.85
-_MIN_SCALE = 0.1
-
 Status = Literal["played", "cut_short", "refused", "vetoed", "done"]
 
 _SETTLE = {
@@ -77,10 +70,9 @@ def render(
         lines.append(f"target ({outcome.tool}): {_pose(space, outcome.target)}")
         lines.append(f"gap: {_gap(space, outcome.target, measured[outcome.space])}")
     content: Content = [TextContent(type="text", text="\n".join(lines))]
-    images = _encode(frames)
-    for frame, (data, mime_type) in zip(frames, images, strict=True):
+    for frame in frames:
         content.append(TextContent(type="text", text=_caption(frame)))
-        content.append(ImageContent(type="image", data=data, mime_type=mime_type))
+        content.append(ImageContent(type="image", data=_png(frame.pixels), mime_type="image/png"))
     return content
 
 
@@ -127,38 +119,3 @@ def _png(pixels: Any) -> str:
     buffer = io.BytesIO()
     Image.fromarray(np.asarray(pixels, dtype=np.uint8)).save(buffer, format="PNG")
     return base64.b64encode(buffer.getvalue()).decode()
-
-
-def _jpeg(image: Image.Image) -> str:
-    buffer = io.BytesIO()
-    image.save(buffer, format="JPEG", quality=_JPEG_QUALITY)
-    return base64.b64encode(buffer.getvalue()).decode()
-
-
-def _encode(frames: Sequence[Frame], budget: int = IMAGE_BUDGET_BYTES) -> list[tuple[str, str]]:
-    """``(base64, mime type)`` per frame, every frame kept, in order.
-
-    Lossless PNG while the frames fit ``budget`` together. Past it, JPEG at full size, then JPEG
-    shrunk by one factor for all frames (so cameras stay comparable) until they fit; the MCP
-    client drops any event over 1 MiB, and a reply is one event.
-    """
-    if not frames:
-        return []
-    pngs = [(_png(f.pixels), "image/png") for f in frames]
-    if sum(len(data) for data, _ in pngs) <= budget:
-        return pngs
-    sources = [Image.fromarray(np.asarray(f.pixels, dtype=np.uint8)).convert("RGB") for f in frames]
-    scale = 1.0
-    while True:
-        shown = [_scaled(image, scale) for image in sources]
-        jpegs = [(_jpeg(image), "image/jpeg") for image in shown]
-        if sum(len(data) for data, _ in jpegs) <= budget or scale <= _MIN_SCALE:
-            return jpegs
-        scale *= _SHRINK
-
-
-def _scaled(image: Image.Image, scale: float) -> Image.Image:
-    if scale >= 1.0:
-        return image
-    size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
-    return image.resize(size, Image.Resampling.LANCZOS)
