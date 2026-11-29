@@ -1,20 +1,16 @@
 ---
 title: "Direct Control"
-description: "Let an LLM drive a robot: serve the action space as MCP motion tools with DirectControl, and read the tool schema, motion, settle verdicts and time budget it produces."
+description: "Let an LLM drive a robot: attach DirectControl to an endpoint so the agent gets move tools, then point a tool-calling agent at it."
 icon: "hand-pointer"
 ---
 
-A VLA policy speaks in action chunks at the control rate. An LLM speaks in tool calls, seconds apart.
-`DirectControl` bridges the two: it reads the robot's contract and serves its action space as MCP motion
-tools. Each call plays a whole interpolated motion on the robot wire, waits for the arm to settle, and answers
-with the camera frames, the pose, and a verdict.
+This guide outlines how to let an LLM drive a robot. `DirectControl` reads the robot's contract and serves its action space as MCP move tools, following [Direct Control](/interfaces/direct-control).
+
+<Note>The tools follow standard v0.2, which is being implemented. Names are provisional, and rua 0.1.0 still serves one target per call.</Note>
 
 <Steps>
 <Step title="Write a single-env bridge">
-  Direct control drives single-env sims only. Its action feature needs a control kind (`type` or
-  `state_type`), `names`, and bounds (`limits` or `stats`). The `PointArm` bridge from
-  [Writing a bridge](/guides/writing-a-bridge#a-bridge) qualifies: its action is `"type": "ee_abs"` over
-  `["x", "y", "grip"]`.
+  Direct control drives single-env sims. The action needs a control kind, `names`, and bounds, as the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bridge#a-bridge) has.
 </Step>
 <Step title="Attach DirectControl to the endpoint">
   ```python env.py
@@ -47,137 +43,23 @@ with the camera frames, the pose, and a verdict.
       yield await sim.result()
   ```
 
-  `sim.capabilities()` now returns two capabilities: `robot` and `control`, an `mcp` capability served over
-  loopback HTTP.
+  `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
 </Step>
 <Step title="Point a tool-calling agent at it">
-  Any agent that opens the `control` capability and calls its tools works. In a HUD agent:
+  Any agent that opens `control` and calls its tools works:
 
   ```python
   control = await run.client.open("control")
   tools = await control.list_tools()
   result = await control.call_tool(
       "move_to",
-      {"targets": {"x": 0.5, "y": None, "grip": None}, "note": "the gripper is left of the goal"},
+      {
+          "waypoints": [{"t": 2.0, "x": 0.5}],
+          "note": "the gripper is left of the goal",
+      },
   )
   ```
 </Step>
 </Steps>
 
-## The tools
-
-The action's control kind picks the motion tool:
-
-| Control kind | Tool | Motion |
-|--------------|------|--------|
-| `EE_ABS_POSE`, `EE_ABS_POS` (or `type: "ee_abs"`) | `move_to` | Absolute end-effector targets |
-| `JOINT_ABS_POS` (or `type: "joint_pos"`) | `move_joints` | Absolute joint targets |
-| `EE_DEL_POSE`, `EE_DEL_POS` (or `type: "ee_del"`) | `move_by` | End-effector displacements |
-| `BASE_DEL_POSE` | `walk_by` | Base displacements |
-
-`state_type` wins over `type` when both are set. Any other kind raises `ValueError` when the capability starts.
-
-`wait` is served too, unless `use_wait=False`: it holds the pose for `duration` sim seconds (at most 100, at
-least one tick) and returns what the cameras see.
-
-For `PointArm`, the tools the model sees are:
-
-```text
-move_to ['targets', 'note'] - Move to absolute targets. Null dimensions hold their commanded value. The motion is
-interpolated at a safe speed: 10% of each range per second, so a full-range move takes about 10 s. Set a
-dimension (or a whole group) to null to leave it as it is. The call returns once the arm comes to rest (at
-most 3 s after the motion plays) and reports whether it is at the target, stopped short of it, or ran out of
-time while still moving, with the camera frames and the pose. It stops at 30 s if the motion has not finished.
-Include a note saying what you see and why you chose the motion. grip 1 is closed. You have 20 seconds of
-simulated time. Time passes only while the robot moves or waits; thinking is free. When it runs out the
-episode ends and is graded as it stands.
-wait ['duration', 'note'] - Let `duration` sim seconds pass (at most 100) while the robot holds its pose, ...
-```
-
-### The `targets` schema
-
-`targets` lists every addressable dimension, each a number or `null`; `null` holds that dimension. Every
-property is required and none are extra, so the schema works with strict-mode tool calling. Each dimension's
-description gives its range.
-
-- Names of the form `group.leaf` nest under `group`, and a whole group can be `null`.
-- Names are shortened to a standard form when that keeps them distinct: `x`, `roll`, `grip`, `joint3`, under
-  `left_arm.` or `right_arm.` for `left_` / `right_` names.
-- An orientation block in an absolute end-effector action (a quaternion `qx qy qz qw`, or an `rx ry rz` /
-  `x y z` triple whose name contains `euler`, `axis_angle` or `rotvec`) is addressed as `roll`, `pitch` and
-  `yaw`: intrinsic XYZ euler in radians, slerped on the shortest arc.
-
-`dims=` restricts the tool to some dimensions; the rest hold their commanded value.
-
-### The `note`
-
-With `use_annotation=True` (the default), every call also requires `note`: what the model sees and why it
-chose the motion, so the transcript records its reasoning. An empty note is rejected with a tool error and no
-motion.
-
-## Motion
-
-- **Absolute** tools interpolate from the last commanded target (the observed pose on an episode's first call)
-  at `speed` of each dimension's range per second, and orientation at `speed` of a full turn per second. A
-  target outside the range is a tool error.
-- **Displacement** tools split the move into steps within the per-step bounds and play them at the control
-  rate.
-- `max_step={"grip": 1.0}` overrides one dimension's per-tick step, for example a binary gripper that should
-  switch in one step.
-- A call stops at `timeout` seconds (30 by default) whether or not the motion finished.
-
-## Replies and verdicts
-
-After the motion plays, an absolute call keeps holding the goal, for at most 3 s, until the arm is at rest.
-It replies with text and one PNG per `rgb` camera. These are the two replies from the run above, the first
-moving `x` and the second closing the gripper:
-
-```text
-Played 31 steps (3.1 s). Time remaining: 16.9 s.
-observation/state: x=0.5000, y=0.0000, grip=0.0000
-pose: x=0.5000, y=0.0000, grip=0.0000
-commanded: x=0.5000, y=0.0000, grip=0.0000
-off: x=0.0000, y=0.0000, grip=0.0000
-At the target. Remaining offsets: 0 mm on x.
-```
-
-```text
-Played 91 steps (9.1 s). Time remaining: 7.8 s.
-observation/state: x=0.5000, y=0.0000, grip=0.9100
-pose: x=0.5000, y=0.0000, grip=0.9100
-commanded: x=0.5000, y=0.0000, grip=1.0000
-off: x=0.0000, y=0.0000, grip=-0.0900
-fingers: grip=0.9100
-The episode has ended; stop calling tools.
-```
-
-An arm move ends with one of three verdicts: **At the target**, **Stopped short of the target; the arm is at
-rest**, or **Ran out of time before settling; the arm was still moving**. `tolerance=` sets how close counts:
-`position` in metres (default `1e-3`), and `rotation` and `joint` in radians (scaled from `position` by
-default). A gripper-only call never gets a verdict, since a gripper jammed on an object must not read as
-success; it reports finger positions instead.
-
-## Reference pose
-
-An absolute move needs to know where the arm is on its first call. By default that is the one observation
-vector exactly as wide as the action; when there isn't exactly one, starting the capability raises
-`ValueError`. Pass `reference=` to compute it yourself:
-
-```python
-DirectControl(reference=lambda data: data["observation/state"][:7])
-```
-
-A custom reference is taken not to read the gripper, so gripper offsets are left out of `off:` and the verdict.
-
-## The time budget
-
-`sim.reset(max_ticks=...)` caps the episode. The bridge enforces the cap; direct control tells the model about
-it, appending the budget in sim seconds to the tool descriptions and the time remaining to each reply. Time
-passes only while the robot moves or waits.
-
-## Telemetry
-
-Every played tick streams to the rollout's trace: state, and each camera at full frame rate, timed on the sim
-clock. This needs `HUD_API_KEY` in the environment's process.
-
-See [DirectControl](/reference/direct-control) for every constructor argument.
+The agent now has move tools and replies as described in the [reference](/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.
