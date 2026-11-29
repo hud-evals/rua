@@ -4,7 +4,7 @@ description: "Reference for rua.telemetry: TraceRecorder, JobRecorder, the video
 icon: "chart-line"
 ---
 
-`rua.telemetry` records robot runs onto HUD traces. The guide is [Recording traces](/rua/guides/recording-traces).
+`rua.telemetry` records robot runs onto HUD traces. The guide is [Recording traces](/guides/recording-traces).
 
 ```python
 from rua.telemetry.recorder import JobRecorder, TraceRecorder, to_numpy
@@ -40,7 +40,7 @@ Streams one trace's robot telemetry. The trace's lifecycle stays with the caller
 | `trace_id` / `run` | One is required. With `run`, steps are recorded through it and land on `run.trace`; with `trace_id`, they are emitted directly, from any thread. |
 | `fps` | Video frame rate, and the sim clock's tick length. |
 | `prompt` | With `trace_id` only, emitted as an opening user step. |
-| `obs_space` | Contract observation features, used to label state (see [labels with `order`](/rua/reference/contract#labels-with-order)). |
+| `obs_space` | Contract observation features, used to label state (see [labels with `order`](/reference/contract#labels-with-order)). |
 | `action_names` | Labels for each action dimension on inference steps. |
 | `state_names` | Fallback labels per state key, used without `obs_space`. |
 | `sim_clock` | Stamp each observation at `tick / fps` after the first, so the viewer's clock follows the video. |

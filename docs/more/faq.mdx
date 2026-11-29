@@ -8,8 +8,8 @@ icon: "circle-question"
   <Accordion title="Why install from git instead of PyPI?">
     rua 0.1.0 depends on `hud` at a pinned git commit, because no `hud` release ships the APIs it needs yet, and
     PyPI rejects packages with direct git dependencies. Install rua from its git repository, pinned to a tag or
-    commit, as in the [Quickstart](/rua/start/quickstart#1-install). The `rua` 0.0.1 on PyPI is an earlier release that
-    contains only the [eval interface](/rua/guides/eval-interface).
+    commit, as in the [Quickstart](/start/quickstart#1-install). The `rua` 0.0.1 on PyPI is an earlier release that
+    contains only the [eval interface](/guides/eval-interface).
   </Accordion>
 
   <Accordion title="Which Python versions are supported?">
@@ -19,12 +19,12 @@ icon: "circle-question"
   <Accordion title="Do I need a HUD API key?">
     Not to run anything. Rollouts, bridges, agents and direct control all work locally without one. Traces are
     uploaded only when HUD reporting is on: set `HUD_API_KEY` and leave `HUD_TELEMETRY_ENABLED` unset or true.
-    See [Recording traces](/rua/guides/recording-traces).
+    See [Recording traces](/guides/recording-traces).
   </Accordion>
 
   <Accordion title="Do I need a GPU?">
     rua itself doesn't. Whether you need one depends on your simulator and your policy; the
-    [Quickstart](/rua/start/quickstart) runs on a CPU.
+    [Quickstart](/start/quickstart) runs on a CPU.
   </Accordion>
 
   <Accordion title="How do I install LeRobot for dataset recording?">
@@ -50,25 +50,25 @@ icon: "circle-question"
 
   <Accordion title="Can I run a RobotAgent with the hud eval CLI?">
     No. `hud eval` builds only its built-in agent types, so run a `RobotAgent` from Python with
-    `hud.eval.run.rollout` or `Taskset.run`, as in [Running a policy](/rua/guides/running-a-policy).
+    `hud.eval.run.rollout` or `Taskset.run`, as in [Running a policy](/guides/running-a-policy).
   </Accordion>
 
   <Accordion title="Where does contract.json come from?">
     `attach_gym` and `wrap` derive one the first time and write it to `contract.json` in the working directory,
     with generic labels such as `act_0`. Edit the names to relabel plots; an existing file always wins. Pass an
     absolute path as `contract=` to keep it beside your code, or `contract=None` to keep it in memory. See
-    [Contract](/rua/reference/contract).
+    [Contract](/reference/contract).
   </Accordion>
 
   <Accordion title="Why does my vectorized taskset run several sims?">
     Each rollout of a plain `LocalRuntime` gets its own env server, and so its own sim. Wrap the runtime in
     `Shared(..., width=N)` so up to `N` rollouts share one placement and claim slots of one sim, as in
-    [Serving a gym env](/rua/guides/serving-a-gym-env#vectorized-envs).
+    [Serving a gym env](/guides/serving-a-gym-env#vectorized-envs).
   </Accordion>
 
   <Accordion title="Can a sim run on another machine?">
-    Yes: run a [sim program](/rua/reference/cli) there and attach with `RobotEndpoint.remote(host, port)`. The bridge
+    Yes: run a [sim program](/reference/cli) there and attach with `RobotEndpoint.remote(host, port)`. The bridge
     publishes its robot WebSocket as `127.0.0.1`, so the agent must reach that address, for example through an SSH
-    tunnel or by running on the same host. See [Writing a bridge](/rua/guides/writing-a-bridge#running-it).
+    tunnel or by running on the same host. See [Writing a bridge](/guides/writing-a-bridge#running-it).
   </Accordion>
 </AccordionGroup>
