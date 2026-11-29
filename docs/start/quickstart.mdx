@@ -23,7 +23,7 @@ pip install rua
 
 <Note>
 These pages describe rua 0.2.0 and later. The `rua` 0.0.1 release on PyPI holds only the
-[eval interface](/rua/guides/eval-interface). To try an unreleased commit, install
+[eval interface](/guides/eval-interface). To try an unreleased commit, install
 `"rua @ git+https://github.com/hud-evals/rua.git@<sha>"`.
 </Note>
 
@@ -179,21 +179,21 @@ With a `HUD_API_KEY` set, the same run also streams its state, action chunks and
 [hud.ai](https://hud.ai).
 
 `contract.json` is yours to edit. Rename `state_0` to `x` and `act_0` to `dx`, and those labels appear on the
-trace's plots. An existing contract file always wins over the probe. See [Contract](/rua/reference/contract).
+trace's plots. An existing contract file always wins over the probe. See [Contract](/reference/contract).
 
 ## Next steps
 
 <CardGroup cols={2}>
-<Card title="Concepts" icon="compass" href="/rua/start/concepts">
+<Card title="Concepts" icon="compass" href="/start/concepts">
   The sim process, the wire, slots and the agent loop.
 </Card>
-<Card title="Serving a gym env" icon="cube" href="/rua/guides/serving-a-gym-env">
+<Card title="Serving a gym env" icon="cube" href="/guides/serving-a-gym-env">
   Build args, vectorized envs, and contract files.
 </Card>
-<Card title="Running a policy" icon="robot" href="/rua/guides/running-a-policy">
+<Card title="Running a policy" icon="robot" href="/guides/running-a-policy">
   OpenPI and LeRobot policies, batching, and datasets.
 </Card>
-<Card title="Direct control" icon="hand-pointer" href="/rua/guides/direct-control">
+<Card title="Direct control" icon="hand-pointer" href="/guides/direct-control">
   Let an LLM drive the robot through MCP tools.
 </Card>
 </CardGroup>
