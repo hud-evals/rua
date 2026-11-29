@@ -165,7 +165,7 @@ raises `TypeError`. If Omniverse Kit is loaded, the sim thread also pumps its ap
 
 ## Episodes and the barrier
 
-The base class runs the [slot protocol](/rua/start/concepts#slots-and-tokens) for you:
+The base class runs the [slot protocol](/start/concepts#slots-and-tokens) for you:
 
 - The first claim when every slot is free calls your `reset` once for the whole batch.
 - Each tick, `step` runs once every live, claimed slot has sent an action.
