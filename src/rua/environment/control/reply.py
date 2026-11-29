@@ -1,0 +1,110 @@
+"""What the agent reads back after a call: one text block, then the camera frames."""
+
+from __future__ import annotations
+
+import base64
+import io
+import math
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Literal
+
+import numpy as np
+from mcp.types import ImageContent, TextContent
+from PIL import Image
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
+    from numpy.typing import NDArray
+
+    from rua.environment.control.frames import Frame
+    from rua.environment.control.spaces import Space, SpaceName, ToolName
+
+Content = list[TextContent | ImageContent]
+
+Status = Literal["played", "cut_short", "refused", "vetoed", "done"]
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """How one call ended. ``target`` is the last keyframe, absolute, in the call's space."""
+
+    status: Status
+    played_ticks: int
+    seconds: float
+    reason: str | None = None
+    tool: ToolName | None = None
+    space: SpaceName | None = None
+    target: NDArray[np.float64] | None = None
+    limit_s: float | None = None
+
+
+def render(
+    outcome: Outcome,
+    measured: Mapping[SpaceName, NDArray[np.float64]],
+    frames: Sequence[Frame],
+    spaces: Mapping[SpaceName, Space],
+) -> Content:
+    """The reply. The trace viewer reads its first line, ``Played N steps (X s).``"""
+    lines = [f"Played {outcome.played_ticks} steps ({outcome.seconds:.1f} s)."]
+    if outcome.status == "cut_short":
+        lines.append(f"Cut short at {outcome.limit_s:.1f} s.")
+    elif outcome.status == "refused":
+        lines.append(f"Refused: {outcome.reason}")
+    elif outcome.status == "vetoed":
+        lines.append(f"Vetoed: {outcome.reason}")
+    for name, space in spaces.items():
+        lines.append(f"{name}: {_pose(space, measured[name])}")
+    if outcome.target is not None and outcome.space is not None:
+        space = spaces[outcome.space]
+        lines.append(f"target ({outcome.tool}): {_pose(space, outcome.target)}")
+        lines.append(f"gap: {_gap(space, outcome.target, measured[outcome.space])}")
+    content: Content = [TextContent(type="text", text="\n".join(lines))]
+    for frame in frames:
+        content.append(TextContent(type="text", text=_caption(frame)))
+        content.append(ImageContent(type="image", data=_png(frame.pixels), mime_type="image/png"))
+    return content
+
+
+def _caption(frame: Frame) -> str:
+    when = "now" if frame.offset_s == 0 else f"{-frame.offset_s:.1f} s ago"
+    return f"camera {frame.camera}, {when}:"
+
+
+def _pose(space: Space, vector: NDArray[np.float64]) -> str:
+    parts = []
+    for dim, value in zip(space.dims, vector, strict=True):
+        if dim.is_angle:
+            shown = _signed(math.degrees(_wrap(float(value))), 1)
+        else:
+            shown = _signed(float(value), 2 if dim.unit == "1" else 4)
+        parts.append(f"{dim.name}={shown}")
+    return " ".join(parts)
+
+
+def _gap(space: Space, target: NDArray[np.float64], measured: NDArray[np.float64]) -> str:
+    parts = []
+    for dim, goal, now in zip(space.dims, target, measured, strict=True):
+        if dim.is_angle:
+            shown = _signed(math.degrees(_wrap(float(goal - now))), 1)
+        else:
+            shown = _signed(float(goal - now), 2 if dim.unit == "1" else 4)
+        parts.append(f"{dim.name}={shown}")
+    return " ".join(parts)
+
+
+def _signed(value: float, places: int) -> str:
+    """Fixed decimals, never ``-0.0000``."""
+    return f"{round(value, places) + 0.0:.{places}f}"
+
+
+def _wrap(angle: float) -> float:
+    """``angle`` in (-pi, pi], so a half turn reads 180 on both sides."""
+    wrapped = (angle + math.pi) % (2 * math.pi) - math.pi
+    return math.pi if wrapped <= -math.pi + 1e-9 else wrapped
+
+
+def _png(pixels: Any) -> str:
+    buffer = io.BytesIO()
+    Image.fromarray(np.asarray(pixels, dtype=np.uint8)).save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode()

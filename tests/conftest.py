@@ -183,3 +183,20 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
                 available[mark] = check()
             if not available[mark]:
                 item.add_marker(pytest.mark.skip(reason=reason))
+
+
+# The suite points HOME at a temp dir. The asset cache and the X authority file must keep
+# resolving against the real one, so a download happens once per machine and not once per test.
+ASSET_DIR = os.environ.get("RUA_ASSET_DIR") or str(Path.home() / ".cache" / "rua")
+XAUTHORITY = os.environ.get("XAUTHORITY") or str(Path.home() / ".Xauthority")
+
+
+@pytest.fixture(autouse=True)
+def real_machine_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RUA_ASSET_DIR", ASSET_DIR)
+    if Path(XAUTHORITY).exists():
+        monkeypatch.setenv("XAUTHORITY", XAUTHORITY)
+
+
+# The YAM sim needs the optional ``yam`` extra.
+collect_ignore = [] if importlib.util.find_spec("mujoco") else ["test_direct_control.py"]

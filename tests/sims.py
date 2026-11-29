@@ -11,6 +11,7 @@ verdict is about. ``ScriptedLLM`` stands in for a tool-calling model.
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 
@@ -20,10 +21,11 @@ from hud import Environment
 from hud.agents.base import Agent
 from hud.runtime import LocalRuntime
 
-from rua.environment import DirectControl, RobotBridge, RobotEndpoint
+from rua.environment import DirectControl, GymBridge, RobotBridge, RobotEndpoint
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
+    from pathlib import Path
 
     from hud import Run
     from hud.capabilities import MCPClient
@@ -185,26 +187,14 @@ def reached(state: NDArray[np.float64]) -> bool:
     return bool(state[0] >= 0.5 and state[1] >= 0.9)
 
 
-class Sparse(dict[str, Any]):
-    """The dimensions a scripted call sets, by dotted name; the model nulls the rest."""
-
-
-def nulled(schema: dict[str, Any], values: Sparse) -> dict[str, Any]:
-    """``values`` laid out as the schema's ``targets``: every dimension listed, unset ones null."""
-    targets: dict[str, Any] = {}
-    for key, prop in schema["properties"].items():
-        if "anyOf" in prop:
-            leaves = {leaf: values.get(f"{key}.{leaf}") for leaf in prop["anyOf"][0]["properties"]}
-            targets[key] = leaves if any(v is not None for v in leaves.values()) else None
-        else:
-            targets[key] = values.get(key)
-    return targets
-
-
 class ScriptedLLM(Agent):
-    """Stands in for a tool-calling LLM: plays fixed MCP calls, keeps their results."""
+    """Stands in for a tool-calling LLM: plays fixed MCP calls, keeps their results.
 
-    def __init__(self, *calls: tuple[str, dict[str, Any]]) -> None:
+    A call lists only the keyframe dimensions it sets. The schema's other properties go in as
+    null, as a strict-mode model sends them. A bare function runs between calls.
+    """
+
+    def __init__(self, *calls: tuple[str, dict[str, Any]] | Callable[[], None]) -> None:
         super().__init__()
         self.calls = calls
         self.tools: set[str] = set()
@@ -218,16 +208,12 @@ class ScriptedLLM(Agent):
         self.tools = {tool.name for tool in listed}
         self.schemas = {tool.name: tool.inputSchema for tool in listed}
         self.descriptions = {tool.name: tool.description or "" for tool in listed}
-        for name, arguments in self.calls:
-            properties = self.schemas[name]["properties"]
-            if isinstance(arguments.get("targets"), Sparse):
-                arguments = {
-                    **arguments,
-                    "targets": nulled(properties["targets"], arguments["targets"]),
-                }
-            if "note" not in properties:
-                arguments = {k: v for k, v in arguments.items() if k != "note"}
-            self.results.append(await client.call_tool(name, arguments))
+        for call in self.calls:
+            if callable(call):
+                call()
+                continue
+            name, arguments = call
+            self.results.append(await client.call_tool(name, filled(self.schemas[name], arguments)))
         run.trace.content = "done"
 
     def replies(self) -> list[str]:
@@ -237,13 +223,27 @@ class ScriptedLLM(Agent):
             for result in self.results
         ]
 
+    def images(self) -> list[int]:
+        """How many images each result carries."""
+        return [sum(block.type == "image" for block in result.content) for result in self.results]
 
-def move(tool: str, **values: float) -> tuple[str, dict[str, Any]]:
-    return tool, {"targets": Sparse(values), "note": "move toward the goal"}
+
+def filled(schema: dict[str, Any], arguments: dict[str, Any]) -> dict[str, Any]:
+    """``arguments`` with every property the schema lists, unset ones null."""
+    properties = schema["properties"]
+    full = {name: arguments.get(name) for name in properties}
+    if "waypoints" in arguments:
+        keys = properties["waypoints"]["items"]["properties"]
+        full["waypoints"] = [
+            {key: waypoint.get(key) for key in keys} for waypoint in arguments["waypoints"]
+        ]
+    return full
 
 
-def look(duration: float | None = None) -> tuple[str, dict[str, Any]]:
-    return "wait", {"duration": duration, "note": "look"}
+def move(
+    tool: str, *waypoints: dict[str, float], note: str | None = "moving"
+) -> tuple[str, dict[str, Any]]:
+    return tool, {"waypoints": list(waypoints), "note": note}
 
 
 @asynccontextmanager
@@ -414,3 +414,18 @@ def plain_env() -> PlainEnv:
 def vector_env(**build: Any) -> VectorEnv:
     """A factory taking its build args as ``**kwargs``, like many registry wrappers."""
     return VectorEnv(int(build["num_envs"]))
+
+
+def yam_sim(
+    directory: Path,
+    make: Callable[[], Any] | None = None,
+    *,
+    bridge: type[GymBridge] = GymBridge,
+    **build: Any,
+) -> GymBridge:
+    """``YamReach`` (or what ``make`` builds) as a gym bridge with the YAM wire contract."""
+    from rua.embodiments.yam_sim import YamReach, yam_contract  # noqa: PLC0415
+
+    path = directory / "contract.json"
+    path.write_text(json.dumps(yam_contract()))
+    return bridge(make or (lambda: YamReach(**build)), contract=path)

@@ -11,6 +11,7 @@ import asyncio
 import base64
 import io
 import itertools
+import re
 import threading
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -24,12 +25,15 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from mcp.shared.exceptions import MCPError
 
-from rua.environment import DirectControl, wrap
+from rua.embodiments.yam import YamEmbodiment
+from rua.environment import DirectControl, GymBridge, wrap
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
-from .sims import Arm, ScriptedLLM, arm_env, contract, move, reached
+from .sims import ScriptedLLM, arm_env, filled, move, yam_sim
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from hud import Run, Trace
     from hud.capabilities import MCPClient
     from hud.types import ToolResult
@@ -114,11 +118,18 @@ def test_a_wrapped_vectorized_sim_reports_each_episode_as_its_own_trace(
     assert observations == {"trace-0": 1, "trace-1": 2, "trace-2": 1}
 
 
-def frames_in(segments: list[dict[str, Any]]) -> int:
-    """How many frames the recorded MP4 segments decode to."""
-    mp4 = b"".join(base64.b64decode(segment["segment"]["data"]) for segment in segments)
-    with av.open(io.BytesIO(mp4), mode="r") as container:
-        return sum(1 for _ in container.decode(video=0))
+def frames_in(segments: list[dict[str, Any]]) -> dict[str, int]:
+    """How many frames each camera's recorded MP4 segments decode to."""
+    counts: dict[str, int] = {}
+    for camera in sorted({segment["camera"] for segment in segments}):
+        mp4 = b"".join(
+            base64.b64decode(segment["segment"]["data"])
+            for segment in segments
+            if segment["camera"] == camera
+        )
+        with av.open(io.BytesIO(mp4), mode="r") as container:
+            counts[camera] = sum(1 for _ in container.decode(video=0))
+    return counts
 
 
 def recorded(trace: Trace) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -130,32 +141,55 @@ def recorded(trace: Trace) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     )
 
 
-@pytest.mark.parametrize(("control_rate", "tick_seconds"), [(10, 0.1), (0.4, 1.0)])
 async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per_camera(
-    control_rate: float, tick_seconds: float
+    tmp_path: Path,
 ) -> None:
-    sim = Arm(contract("ee_abs", [0.0, -1.0], [1.0, 1.0], rate=control_rate), done=reached)
-    agent = ScriptedLLM(move("move_to", x=0.3), move("move_to", x=0.5))
+    sim = yam_sim(tmp_path)
+    agent = ScriptedLLM(
+        move("move_joints", {"t": 1.0, "joint1": 20}),
+        move("move_joints", {"t": 1.0, "joint1": -20}),
+    )
 
-    async with arm_env(sim, DirectControl()) as env:
+    async with arm_env(sim, DirectControl(YamEmbodiment())) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     observations, segments = recorded(trace)
     starts = [datetime.fromisoformat(obs["started_at"]) for obs in observations]
-    assert {segment["camera"] for segment in segments} == {"observation/image"}
+    ticks = 2 * 15
     # The opening scene, then one observation and one frame per tick of both moves:
     # the recording keeps every frame however far the encoder falls behind.
-    assert frames_in(segments) == 1 + len(sim.actions)
-    assert [obs["tick"] for obs in observations] == list(range(1 + len(sim.actions)))
+    assert frames_in(segments) == {"observation/front": 1 + ticks, "observation/wrist": 1 + ticks}
+    assert [obs["tick"] for obs in observations] == list(range(1 + ticks))
     assert observations[-1]["state"]
     # The viewer's clock is the stamps' span: the video's length, not the calls' latency.
     assert [(b - a).total_seconds() for a, b in itertools.pairwise(starts)] == pytest.approx(
-        [tick_seconds] * len(sim.actions)
+        [1 / 15] * ticks, abs=1e-5
     )
+    # Each call's first line places it on the video.
+    assert all(reply.startswith("Played 15 steps") for reply in agent.replies())
+
+
+async def test_a_reply_line_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) -> None:
+    sim = yam_sim(tmp_path)
+    agent = ScriptedLLM(
+        move("move_joints", {"t": 1.0, "joint1": 20}),
+        move("move_joints", {"t": 2.0, "joint1": -20}),
+    )
+
+    async with arm_env(sim, DirectControl(YamEmbodiment())) as env:
+        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    played = [
+        int(re.match(r"Played (\d+) steps", reply)[1])  # type: ignore[index]
+        for reply in agent.replies()
+    ]
+    observations, _ = recorded(trace)
+    assert played == [15, 30]
+    assert len(observations) == 1 + sum(played)
 
 
 class AbandonsMidMove(Agent):
-    """Starts a move to ``x=0.5``, then fails once ``moving`` is set, leaving the move playing.
+    """Starts a long move, then fails once ``moving`` is set, leaving the move playing.
 
     The call stays open until the rollout closes its client, after grading has ended the episode.
     """
@@ -167,35 +201,40 @@ class AbandonsMidMove(Agent):
 
     async def __call__(self, run: Run) -> None:
         client = cast("MCPClient", await run.client.open("control"))
-        targets = {"targets": {"x": 0.5, "grip": None}, "note": "move toward the goal"}
-        self.playing = asyncio.create_task(client.call_tool("move_to", targets))
+        schema = next(t for t in await client.list_tools() if t.name == "move_joints").inputSchema
+        arguments = filled(schema, {"waypoints": [{"t": 10.0, "joint1": 40}], "note": "go"})
+        self.playing = asyncio.create_task(client.call_tool("move_joints", arguments))
         assert await asyncio.to_thread(self.moving.wait, 30)
         raise RuntimeError("the agent gave up")
 
 
-class StallsAfterThreeTicks(Arm):
-    """An arm that stops reporting observations after its third tick, so a move stalls there.
-
-    The sim plays a whole move in well under a second, so without the stall a move can finish
-    before grading ends the episode.
-    """
-
-    def get_observation(self) -> tuple[dict[str, NDArray[Any]], NDArray[Any]] | None:
-        return None if len(self.actions) >= 3 else super().get_observation()
-
-
-async def test_ending_the_episode_mid_move_ends_the_recording_with_the_ticks_played() -> None:
+async def test_ending_the_episode_mid_move_ends_the_recording_with_the_ticks_played(
+    tmp_path: Path,
+) -> None:
     moving = threading.Event()
 
-    def announcing(arm: Arm, target: NDArray[np.float64]) -> NDArray[np.float64]:
-        if len(arm.actions) >= 3:
-            moving.set()
-        return target
+    class StallsAfterThreeTicks(GymBridge):
+        """A bridge that stops reporting observations after its third tick, so a move stalls.
 
-    sim = StallsAfterThreeTicks(contract("ee_abs", [0.0, -1.0], [1.0, 1.0]), follow=announcing)
+        The sim plays a whole move in a second or so, so without the stall a move can finish
+        before grading ends the episode.
+        """
+
+        stepped = 0
+
+        def step(self, action: NDArray[Any]) -> Any:
+            self.stepped += 1
+            if self.stepped >= 3:
+                moving.set()
+            return super().step(action)
+
+        def get_observation(self) -> Any:
+            return None if self.stepped >= 3 else super().get_observation()
+
+    sim = yam_sim(tmp_path, bridge=StallsAfterThreeTicks)
     agent = AbandonsMidMove(moving)
 
-    async with arm_env(sim, DirectControl(speed=0.001)) as env:
+    async with arm_env(sim, DirectControl(YamEmbodiment())) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     # The move was still playing when the episode ended: its call ended with the client.
@@ -208,20 +247,22 @@ async def test_ending_the_episode_mid_move_ends_the_recording_with_the_ticks_pla
     # The opening scene and the ticks played until the episode ended, in order. Ticks
     # the sim plays after that are not recorded.
     assert ticks == list(range(len(ticks)))
-    assert 3 <= len(ticks) <= 1 + len(sim.actions)
-    assert frames_in(segments) == len(ticks)
+    assert 3 <= len(ticks) <= 1 + sim.stepped
+    assert set(frames_in(segments).values()) == {len(ticks)}
 
 
-async def test_a_camera_the_encoder_cannot_encode_costs_the_video_not_the_rollout() -> None:
+async def test_a_camera_the_encoder_cannot_encode_costs_the_video_not_the_rollout(
+    tmp_path: Path,
+) -> None:
     # A 1x1 frame is a valid image for the model but crops to nothing for H.264,
     # so the encoder dies on the first frame while the move keeps streaming ticks.
-    sim = Arm(contract("ee_abs", [0.0, -1.0], [1.0, 1.0]), done=reached, side=1)
-    agent = ScriptedLLM(move("move_to", x=0.5), move("move_to", grip=1.0))
+    sim = yam_sim(tmp_path, image_size=1)
+    agent = ScriptedLLM(move("move_joints", {"t": 1.0, "joint1": 10}))
 
-    async with arm_env(sim, DirectControl(max_step={"grip": 2.0})) as env:
+    async with arm_env(sim, DirectControl(YamEmbodiment())) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     observations, segments = recorded(trace)
-    assert trace.reward == 1.0
-    assert [obs["tick"] for obs in observations] == list(range(1 + len(sim.actions)))
+    assert agent.replies()[0].startswith("Played 15 steps")
+    assert [obs["tick"] for obs in observations] == list(range(1 + 15))
     assert segments == []

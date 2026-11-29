@@ -113,6 +113,7 @@ known-first-party = ["rua", "tests"]
 # Imports inside functions: optional extras and provider SDKs load where they are used.
 "src/rua/environment/gym.py" = ["PLC0415"]
 "src/rua/agents/**" = ["T201"]
+"examples/**" = ["T201", "INP001", "ASYNC240"]
 
 [tool.ruff.format]
 docstring-code-format = true
