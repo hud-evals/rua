@@ -21,13 +21,14 @@ SPEED_MARGIN = 1.01
 class Curve:
     """Setpoints at ticks ``k / rate`` for ``k = 1..N``, in the tool's own space.
 
-    ``velocities`` are the curve's own speeds at those ticks, so a veto sees the true peak and
-    not the smaller average over a tick. ``duration`` is the call's last keyframe time.
+    ``peak_speeds`` are the largest speeds per dimension along the whole curve, so a veto sees
+    the true peak and not the smaller average over a tick. ``duration`` is the call's last
+    keyframe time.
     """
 
     times: NDArray[np.float64]
     poses: NDArray[np.float64]
-    velocities: NDArray[np.float64]
+    peak_speeds: NDArray[np.float64]
     duration: float
 
 
@@ -44,20 +45,21 @@ def through(call: Call, start: NDArray[np.float64], rate: float, density: str) -
     if density == "per_tick":
         ticks = np.arange(1, len(call.times) + 1) / rate
         poses = np.array(call.targets, dtype=np.float64)
-        velocities = np.diff(np.vstack([start, poses]), axis=0) * rate
-        return Curve(ticks, poses, velocities, float(ticks[-1]))
+        peaks = np.abs(np.diff(np.vstack([start, poses]), axis=0)).max(axis=0) * rate
+        return Curve(ticks, poses, peaks, float(ticks[-1]))
     knots = np.concatenate([[0.0], call.times])
     values = np.vstack([start, call.targets])
     count = math.ceil(call.times[-1] * rate - 1e-9)
     ticks = np.arange(1, count + 1) / rate
-    poses, velocities = _hermite(knots, values, np.minimum(ticks, knots[-1]))
+    slopes = _slopes(knots, values)
+    poses = _hermite(knots, values, slopes, np.minimum(ticks, knots[-1]))
     poses[-1] = call.targets[-1]
-    return Curve(ticks, poses, velocities, float(knots[-1]))
+    return Curve(ticks, poses, _peak_speeds(knots, values, slopes), float(knots[-1]))
 
 
 def too_fast(curve: Curve, space: Space) -> Veto | None:
     """Veto the curve when any dimension's peak per-tick speed passes its limit."""
-    speeds = np.abs(curve.velocities)
+    speeds = np.broadcast_to(curve.peak_speeds, (1, len(curve.peak_speeds)))
     limits = np.array([dim.max_speed for dim in space.dims])
     ratios = speeds.max(axis=0) / limits
     worst = int(ratios.argmax())
@@ -91,25 +93,37 @@ def _slopes(knots: NDArray[np.float64], values: NDArray[np.float64]) -> NDArray[
 
 
 def _hermite(
-    knots: NDArray[np.float64], values: NDArray[np.float64], at: NDArray[np.float64]
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    slopes = _slopes(knots, values)
+    knots: NDArray[np.float64],
+    values: NDArray[np.float64],
+    slopes: NDArray[np.float64],
+    at: NDArray[np.float64],
+) -> NDArray[np.float64]:
     k = np.clip(np.searchsorted(knots, at, side="right") - 1, 0, len(knots) - 2)
     h = (knots[k + 1] - knots[k])[:, None]
     u = ((at - knots[k]) / h[:, 0])[:, None]
     u2, u3 = u * u, u * u * u
-    y0, y1, m0, m1 = values[k], values[k + 1], slopes[k], slopes[k + 1]
+    y0, y1, m0, m1 = values[k], values[k + 1], slopes[:-1][k], slopes[1:][k]
     poses = (
         (2 * u3 - 3 * u2 + 1) * y0
         + (u3 - 2 * u2 + u) * h * m0
         + (-2 * u3 + 3 * u2) * y1
         + (u3 - u2) * h * m1
     )
-    velocities = (
-        (6 * u2 - 6 * u) * y0
-        + (3 * u2 - 4 * u + 1) * h * m0
-        + (-6 * u2 + 6 * u) * y1
-        + (3 * u2 - 2 * u) * h * m1
-    ) / h
-    flat = y0 == y1
-    return np.where(flat, y0, poses), np.where(flat, 0.0, velocities)
+    return np.where(y0 == y1, y0, poses)
+
+
+def _peak_speeds(
+    knots: NDArray[np.float64], values: NDArray[np.float64], slopes: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Largest ``|dy/dt|`` per dimension. Each segment's speed is a quadratic in ``u``."""
+    h = np.diff(knots)[:, None]
+    y0, y1, m0, m1 = values[:-1], values[1:], slopes[:-1], slopes[1:]
+    a = 6 * (y0 - y1) + 3 * h * (m0 + m1)
+    b = -6 * (y0 - y1) - h * (4 * m0 + 2 * m1)
+    c = h * m0
+    ends = np.maximum(np.abs(c), np.abs(a + b + c)) / h
+    with np.errstate(divide="ignore", invalid="ignore"):
+        peak_at = np.where(a != 0, -b / (2 * a), 0.0)
+    inside = (peak_at > 0) & (peak_at < 1)
+    middle = np.where(inside, np.abs(a * peak_at**2 + b * peak_at + c) / h, 0.0)
+    return np.maximum(ends, middle).max(axis=0)

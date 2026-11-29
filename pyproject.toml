@@ -34,6 +34,9 @@ dependencies = [
     "pydantic>=2.10,<3",
 ]
 
+[project.optional-dependencies]
+yam = ["mujoco>=3.2,<5"]
+
 [project.urls]
 Homepage = "https://github.com/hud-evals/rua"
 Repository = "https://github.com/hud-evals/rua"
@@ -45,6 +48,7 @@ dev = [
     "pytest>=8.1.1",
     "pytest-asyncio",
     "pytest-timeout",
+    "mujoco>=3.2,<5",
 ]
 
 [build-system]
@@ -125,4 +129,5 @@ timeout = 120
 markers = [
     "e2e: needs something outside the test process; runs only when selected with -m",
     "lerobot: needs the lerobot[dataset] package",
+    "yam: needs mujoco and the pinned Menagerie assets",
 ]
