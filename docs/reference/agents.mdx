@@ -30,7 +30,7 @@ Drives one episode of a `robot` env with an open-loop chunk queue. Subclasses se
 |-----------|------|---------|-------------|
 | `model` | `Model \| None` | `None` | The policy. Required; `__call__` raises `RuntimeError` without it. |
 | `adapter` | `Adapter \| None` | `None` | Space translation. `None` passes the raw observation to the model and its chunk to the env. |
-| `max_steps` | `ClassVar[int]` | `520` | Control ticks before the episode is cut off. |
+| `max_steps` | `ClassVar[int \| None]` | `None` | Control ticks before the episode is cut off. `None` sets no cap, so the observation's `terminated` ends the episode. |
 | `log_every` | `ClassVar[int]` | `20` | Print a progress line every this many steps; `0` turns it off. |
 | `save` | `bool` | `False` | Also record a LeRobot v3 dataset with [`DatasetWriter`](#datasetwriter). |
 | `robot_protocol` | `ClassVar[str]` | `"openpi/0"` | The capability protocol the agent binds. |

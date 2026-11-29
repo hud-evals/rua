@@ -154,7 +154,7 @@ flowchart LR
 
 The policy is asked for a **chunk** of `T` actions, which plays out **open-loop**, one action per tick, before
 the policy is asked again. `Adapter.chunk_size` shortens the horizon. The loop ends when the observation says
-`terminated`, or after `max_steps` ticks. See [Running a policy](/guides/running-a-policy).
+`terminated`, or after `max_steps` ticks if you set a cap. See [Running a policy](/guides/running-a-policy).
 
 ## Direct control
 

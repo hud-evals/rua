@@ -37,6 +37,7 @@ A reply holds an image per camera for each frame in the history, the measured st
 | Bad call | Refused. The arm holds, and the reply gives the reason. |
 | Joint limit, self-collision, or speed limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed veto gives the minimum feasible time. |
 | Move reaches the seconds limit | Cut short at the limit, and the reply says so. |
+| The episode ends | The call that ends it plays up to that tick and says the episode ended. Any later call plays nothing, and its reply says the episode has ended. |
 
 ## Settings
 
@@ -55,4 +56,4 @@ A reply holds an image per camera for each frame in the history, the measured st
 
 `image_turns` is not a setting. It is an argument of `rua.agents.create_direct_agent`, which keeps the images of the last 10 turns by default and works with Claude agents only today.
 
-The turn budget and the sim-time limit belong to the environment's author, and the agent is not told either.
+An episode has no limit of rua's own. If a benchmark's standard implementation has a time limit, the environment states it in the task prompt, since rua cannot know it. `max_turns` caps the model's turns, and the agent is not told it.

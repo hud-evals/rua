@@ -23,7 +23,10 @@ if TYPE_CHECKING:
 
 Content = list[TextContent | ImageContent]
 
-Status = Literal["played", "cut_short", "refused", "vetoed", "done"]
+Status = Literal["played", "cut_short", "refused", "vetoed", "done", "ended"]
+
+_ENDED_BEFORE = "The episode has ended. No more moves play."
+_ENDED_DURING = "The episode ended during this move. No more moves play."
 
 _SETTLE = {
     "arrived": "At the target.",
@@ -53,9 +56,18 @@ def render(
     frames: Sequence[Frame],
     spaces: Mapping[SpaceName, Space],
 ) -> Content:
-    """The reply. The trace viewer reads its first line, ``Played N steps (X s).``"""
-    lines = [f"Played {outcome.played_ticks} steps ({outcome.seconds:.1f} s)."]
-    if outcome.status == "cut_short":
+    """The reply. The trace viewer reads its first line, ``Played N steps (X s).``
+
+    A call that finds the episode already over plays nothing, so it says the episode ended
+    instead. A call that ends it keeps the played line and adds that the episode ended.
+    """
+    if outcome.status == "ended" and outcome.played_ticks == 0:
+        lines = [_ENDED_BEFORE]
+    else:
+        lines = [f"Played {outcome.played_ticks} steps ({outcome.seconds:.1f} s)."]
+    if outcome.status == "ended" and outcome.played_ticks > 0:
+        lines.append(_ENDED_DURING)
+    elif outcome.status == "cut_short":
         lines.append(f"Cut short at {outcome.limit_s:.1f} s.")
     elif outcome.status == "refused":
         lines.append(f"Refused: {outcome.reason}")

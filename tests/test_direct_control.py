@@ -211,7 +211,7 @@ async def test_an_unnamed_grip_holds_its_last_command(world: World, tmp_path: Pa
     assert line(agent.replies()[1], "target (move_to)")["grip"] == pytest.approx(1.0)
 
 
-async def test_after_the_sim_ends_the_episode_a_call_plays_nothing_and_does_not_say_why(
+async def test_the_call_that_ends_the_episode_says_so_and_later_calls_play_nothing(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(
@@ -224,8 +224,9 @@ async def test_after_the_sim_ends_the_episode_a_call_plays_nothing_and_does_not_
 
     first, after = agent.replies()
     assert first.startswith("Played 10 steps")
-    assert after.startswith("Played 0 steps (0.0 s).")
-    assert not re.search(r"episode|ended|over|time", after, re.I)
+    assert "The episode ended during this move." in first
+    assert after.startswith("The episode has ended. No more moves play.")
+    assert "Played" not in after
     assert len(world.actions) == 10
 
 

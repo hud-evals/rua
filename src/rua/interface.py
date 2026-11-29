@@ -98,18 +98,18 @@ class ScriptedAgent:
         return next(self._actions, None)
 
 
-def run(agent: Agent, robot: Robot, max_steps: int = 50) -> Trajectory:
+def run(agent: Agent, robot: Robot, max_steps: int | None = None) -> Trajectory:
     """Run one episode.
 
     The episode ends when the robot reports done, the agent returns None, or
-    max_steps is reached. Raises ValueError if the agent calls a tool the
-    robot does not offer.
+    max_steps is reached. By default there is no step cap. Raises ValueError if the agent
+    calls a tool the robot does not offer.
     """
     tools = tuple(robot.tools())
     names = {t.name for t in tools}
     start = observation = robot.reset()
     steps: list[Step] = []
-    while not observation.done and len(steps) < max_steps:
+    while not observation.done and (max_steps is None or len(steps) < max_steps):
         action = agent.act(observation, tools)
         if action is None:
             break

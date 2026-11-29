@@ -13,7 +13,7 @@ from rua.agents import RobotAgent
 
 
 class MyAgent(RobotAgent):
-    max_steps = 300  # control ticks before the episode is cut off (default 520)
+    max_steps = 300  # control ticks before the episode is cut off (default: no cap)
 
     def __init__(self) -> None:
         super().__init__()
@@ -37,8 +37,8 @@ Each tick, the agent:
 5. Waits for the next observation. A per-step `reward` on it is summed on the agent's trace recorder, but
    nothing reports that sum: the trace's reward is always the template's grade.
 
-The loop ends on `should_stop`, or after `max_steps` ticks (the class attribute, or the `max_steps` argument
-of `__call__`). Override `should_stop` to end episodes on your own condition:
+The loop ends on `should_stop`, or after `max_steps` ticks when one is set (the class attribute, or the
+`max_steps` argument of `__call__`; there is no cap by default). Override `should_stop` to end episodes on your own condition:
 
 ```python
 import numpy as np

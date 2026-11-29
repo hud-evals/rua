@@ -304,9 +304,11 @@ class DirectControl:
         cut = not ended and (len(rows) > played or (watch is not None and verdict is None))
         if played and grip_at is not None:
             self._episode.grip = float(grip_at[min(played, len(grip_at)) - 1])
+        if not played and ended and outcome.status == "played":
+            outcome = Outcome("ended", 0, 0.0)
         if played:
             outcome = Outcome(
-                "cut_short" if cut else "played",
+                "ended" if ended else "cut_short" if cut else "played",
                 played,
                 played / self._rate,
                 tool=tool,

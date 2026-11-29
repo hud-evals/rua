@@ -230,7 +230,7 @@ len(trajectory.steps)  # 2
 trajectory.last.text  # "x=3.0"
 ```
 
-An episode ends when the robot reports `done`, the agent returns `None`, or `max_steps` is reached. `run` raises `ValueError` if the agent calls a tool the robot does not offer.
+An episode ends when the robot reports `done`, the agent returns `None`, or `max_steps` is reached (no cap by default). `run` raises `ValueError` if the agent calls a tool the robot does not offer.
 
 Each trajectory becomes one rua-bench `Episode`:
 

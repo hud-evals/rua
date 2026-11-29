@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections import deque
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -29,8 +30,8 @@ class RobotAgent(Agent):
     """
 
     robot_protocol: ClassVar[str] = ROBOT_PROTOCOL
-    # Control ticks before the episode is cut off.
-    max_steps: ClassVar[int] = 520
+    # Control ticks before the episode is cut off. None: no cap; the robot's ``terminated`` ends it.
+    max_steps: ClassVar[int | None] = None
     # How often (in steps) to print a step-progress line. 0 = off.
     log_every: ClassVar[int] = 20
     # Also record a LeRobot v3 dataset of every (obs, action) pair; telemetry streams regardless.
@@ -39,7 +40,7 @@ class RobotAgent(Agent):
     model: Model | None = None
     adapter: Adapter | None = None
 
-    def should_stop(self, obs: dict[str, Any], *, step: int, max_steps: int) -> bool:
+    def should_stop(self, obs: dict[str, Any], *, step: int, max_steps: int | None) -> bool:
         """Whether to end the episode before acting on ``obs``.
 
         The default stops on ``obs['terminated']``.
@@ -47,7 +48,7 @@ class RobotAgent(Agent):
         return bool(np.asarray(obs["terminated"]).reshape(-1)[0])
 
     async def __call__(self, run: Run, *, max_steps: int | None = None) -> None:
-        """Run one episode; ``max_steps`` overrides the class's control-tick cap."""
+        """Run one episode; ``max_steps`` overrides the class's control-tick cap (None: no cap)."""
         if self.model is None:
             raise RuntimeError(f"{type(self).__name__} must set self.model in __init__")
         prompt = run.prompt
@@ -106,7 +107,7 @@ class RobotAgent(Agent):
         recorder: TraceRecorder,
         writer: Any,
         *,
-        max_steps: int,
+        max_steps: int | None,
     ) -> None:
         """Open-loop chunk queue: ainfer refills, then execute one action per tick."""
         model = self.model
@@ -114,7 +115,7 @@ class RobotAgent(Agent):
         adapter = self.adapter
         chunk: deque[ActionArray] = deque()
 
-        for step in range(max_steps):
+        for step in itertools.count() if max_steps is None else range(max_steps):
             # Record every frame, including the terminal one.
             recorder.record_observation(obs["data"], tick=step)
             # Stop before acting, including on a pre-terminated first observation.
@@ -141,7 +142,7 @@ class RobotAgent(Agent):
             await robot.send_action(action)
 
             if self.log_every and step % self.log_every == 0:
-                print(f"[agent] step {step}/{max_steps}", flush=True)
+                print(f"[agent] step {step}/{max_steps or '-'}", flush=True)
             obs = await robot.get_observation()
             if (reward := obs.get("reward")) is not None:
                 recorder.add_reward(reward)
