@@ -1,0 +1,129 @@
+---
+title: "Telemetry"
+description: "Reference for rua.telemetry: TraceRecorder, JobRecorder, the video streamer and encoder, and the hud.robot.step.v1 observation, inference and video step schemas."
+icon: "chart-line"
+---
+
+`rua.telemetry` records robot runs onto HUD traces. The guide is [Recording traces](/guides/recording-traces).
+
+```python
+from rua.telemetry.recorder import JobRecorder, TraceRecorder, to_numpy
+from rua.telemetry.steps import ROBOT_STEP_SCHEMA, RobotStepSource
+from rua.telemetry.video import SegmentEncoder, VideoStreamer
+```
+
+The `rua.telemetry` package itself exports nothing; import from the submodules.
+
+Steps reach the platform only when HUD reporting is on: `HUD_API_KEY` set and `HUD_TELEMETRY_ENABLED` not false.
+
+## `TraceRecorder`
+
+```python
+TraceRecorder(
+    *,
+    trace_id: str | None = None,
+    run: hud.Run | None = None,
+    fps: int = 10,
+    prompt: str | None = None,
+    obs_space: dict[str, Any] | None = None,
+    action_names: list[str] | None = None,
+    state_names: dict[str, list[str]] | None = None,
+    sim_clock: bool = False,
+    keep_every_video_frame: bool = False,
+)
+```
+
+Streams one trace's robot telemetry. The trace's lifecycle stays with the caller.
+
+| Argument | Description |
+|----------|-------------|
+| `trace_id` / `run` | One is required. With `run`, steps are recorded through it and land on `run.trace`; with `trace_id`, they are emitted directly, from any thread. |
+| `fps` | Video frame rate, and the sim clock's tick length. |
+| `prompt` | With `trace_id` only, emitted as an opening user step. |
+| `obs_space` | Contract observation features, used to label state (see [labels with `order`](/reference/contract#labels-with-order)). |
+| `action_names` | Labels for each action dimension on inference steps. |
+| `state_names` | Fallback labels per state key, used without `obs_space`. |
+| `sim_clock` | Stamp each observation at `tick / fps` after the first, so the viewer's clock follows the video. |
+| `keep_every_video_frame` | Block on the encoder instead of dropping frames, so video frame N is tick N. |
+
+| Method | Description |
+|--------|-------------|
+| `record_observation(data, *, tick)` | One tick: arrays of rank 2 or more go to video (`HxWxC` with 1, 3 or 4 channels); flat numeric vectors become labelled state. Without `obs_space`, vectors over 512 elements are skipped. |
+| `record_inference(chunk, *, tick)` | One `[T, A]` chunk; a single action is a length-1 chunk. |
+| `add_reward(reward)` | Add to the `reward` attribute. |
+| `close()` | Flush the video tails. Idempotent. |
+
+## `JobRecorder`
+
+```python
+JobRecorder(
+    name: str,
+    num_envs: int,
+    *,
+    record_indices: list[int] | None = None,
+    fps: int = 10,
+    seed: int | None = None,
+    group_id: str | None = None,
+    model: str | None = None,
+    job_id: str | None = None,
+    prompt: str | None = None,
+    action_names: list[str] | None = None,
+    state_names: dict[str, list[str]] | None = None,
+)
+```
+
+Records a vectorized env as one job of per-episode traces. Constructing it reports the job to the platform.
+
+| Argument | Description |
+|----------|-------------|
+| `name` | The job's name. |
+| `num_envs` | Slot count. |
+| `record_indices` | Slots that get traces; default the first `min(num_envs, 4)`. Out-of-range indices are dropped. |
+| `seed` | When set, trace ids are deterministic (UUIDv5 of job, slot, episode and seed), so re-uploads are idempotent. |
+| `group_id`, `model` | Reported on each trace. |
+| `job_id` | Record into an existing job. Must be a UUID, else `ValueError`. |
+| `prompt`, `action_names`, `state_names` | Passed to each trace's `TraceRecorder`. |
+
+| Member | Description |
+|--------|-------------|
+| `record(*, obs=None, frames=None, action=None, reward=None, done=None, success=None)` | One batched step. `done[i]` closes slot `i`'s trace (after recording its action, but not that step's post-reset observation) with reward `success[i]` when given, else the summed reward. |
+| `close_slots()` | Close every open trace. |
+| `close()` | `close_slots()`, then flush all telemetry. Also the context manager's exit. |
+| `extra_metadata` | Dict merged into each newly opened trace's metadata. |
+| `job_url` | Property: the job's page, `<HUD web URL>/jobs/<job_id>`. |
+
+Each trace's metadata holds `env_index`, `episode_index`, `seed`, and `success` when known.
+
+## `to_numpy`
+
+```python
+to_numpy(x: Any) -> numpy.ndarray
+```
+
+Coerces a torch tensor (detached, moved to CPU), an array or a scalar to a numpy array, without importing torch.
+
+## Video
+
+`VideoStreamer(*, fps, trace_id, keep_every_frame=False)` runs one `SegmentEncoder` thread per camera and emits a
+`VideoSegmentStep` for every segment. `record(obs)` submits each `HxWxC` frame in `obs["data"]` with 1, 3 or 4
+channels; `finalize()` flushes every camera's tail. It needs PyAV (`av`), a rua dependency.
+
+`SegmentEncoder(camera, on_segment, *, fps, segment_seconds=2.0, crf=23, max_queued_frames=16, keep_every_frame=False)`
+encodes one camera to H.264 in fragmented MP4 (CMAF). Segment 0 is the init segment; each later one is a
+fragment of about `segment_seconds`. Frames are converted to RGB, with odd sides cropped to even. Under
+backpressure, `submit` drops frames unless `keep_every_frame`.
+
+## Step schemas
+
+Every robot step is a `hud.types.Step` subclass with `schema_tag = ROBOT_STEP_SCHEMA = "hud.robot.step.v1"`,
+which the HUD trace viewer dispatches on. `RobotStepSource` is
+`Literal["observation", "inference", "video_segment"]`.
+
+| Step | `source` | Fields |
+|------|----------|--------|
+| `ObservationStep` | `observation` | `tick: int`, `state: dict[str, StateFeature]`, `images: dict[str, ImageContent]` (camera frames travel as video instead) |
+| `InferenceStep` | `inference` | `tick: int`, `chunk: list[list[float]]`, `chunk_length: int`, `names: list[str]` |
+| `VideoSegmentStep` | `video_segment` | `camera: str`, `index: int` (0 is the init segment), `fps: int`, `segment: {"type": "video", "data": <base64 MP4>, "mimeType": "video/mp4"}` |
+
+`StateFeature` is `{names: list[str], values: list[float]}`. `ObservationStep.from_obs(obs, *, tick=0, obs_space=None)`
+builds an observation step from a raw `{"data": ...}` observation.

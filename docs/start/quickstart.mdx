@@ -1,0 +1,199 @@
+---
+title: "Quickstart"
+description: "Install rua, serve a tiny gym-style simulator as a HUD environment, and drive it with a scripted policy to a graded reward."
+icon: "bolt"
+---
+
+This page builds the smallest complete robot rollout: a one-dimensional simulator, a HUD environment that
+serves it, and a scripted policy that drives it to a reward. Everything runs locally, with no API key and no
+GPU.
+
+## 1. Install
+
+rua needs Python 3.11 or 3.12.
+
+<CodeGroup>
+```bash uv
+uv pip install "rua @ git+https://github.com/hud-evals/rua.git@<tag-or-sha>"
+```
+```bash pip
+pip install "rua @ git+https://github.com/hud-evals/rua.git@<tag-or-sha>"
+```
+</CodeGroup>
+
+<Warning>
+Install from Git for now. The `rua` package on PyPI is still `0.0.1`, which holds only the
+[eval interface](/guides/eval-interface) and none of the robotics on these pages. rua also pins `hud` to a
+Git commit until a hud release ships the APIs it needs.
+</Warning>
+
+## 2. Write a simulator
+
+Any object with gym's `reset` / `step` / `close` methods works. This one is a point on a line that must
+reach a goal. Save it as `sim.py`:
+
+```python sim.py
+import numpy as np
+from gymnasium import spaces
+
+
+class Reach1D:
+    """A point on a line that must reach a goal position."""
+
+    metadata = {"render_fps": 10}
+    action_space = spaces.Box(-0.1, 0.1, shape=(1,), dtype=np.float32)
+    task_description = "move the point to the goal"
+
+    def __init__(self, goal: float = 0.5) -> None:
+        self.goal = goal
+
+    def reset(self, seed=None, options=None):
+        self.x = 0.0
+        return self._obs(), {}
+
+    def step(self, action):
+        self.x += float(np.clip(action[0], -0.1, 0.1))
+        reached = abs(self.x - self.goal) < 0.01
+        return self._obs(), -abs(self.x - self.goal), reached, False, {"success": reached}
+
+    def close(self) -> None:
+        pass
+
+    def _obs(self):
+        return {"state": np.array([self.x, self.goal], dtype=np.float32)}
+
+
+def make_env(goal: float = 0.5) -> Reach1D:
+    return Reach1D(goal)
+```
+
+`make_env` is the factory rua calls to build the env. It must be defined at module level, because rua
+re-imports it by path in a separate sim process.
+
+## 3. Declare the environment
+
+`attach_gym` serves the factory as a HUD environment's `robot` capability. The task template resets the sim,
+hands the agent the sim's instruction as its prompt, and returns the sim's grade. Save it as `env.py`:
+
+```python env.py
+from hud import Environment
+
+from rua.environment import attach_gym
+from sim import make_env
+
+env = Environment(name="reach")
+sim = attach_gym(env, make_env)
+
+
+@env.template()
+async def reach(goal: float = 0.5, seed: int = 0):
+    """One episode: the sim's instruction is the prompt, the sim's grade is the reward."""
+    ep = await sim.reset(goal=goal, seed=seed)
+    yield {"prompt": ep["prompt"]}
+    yield await sim.result()
+```
+
+## 4. Write a policy
+
+A `RobotAgent` runs the control loop. You give it a `Model`, which turns a batch of observations into a chunk
+of actions, and an `Adapter`, which shapes the env's observation for the model. Save it as `run.py`:
+
+```python run.py
+import asyncio
+
+import numpy as np
+from hud import Task
+from hud.eval.run import rollout
+from hud.runtime import LocalRuntime
+
+from rua.agents import Adapter, Model, RobotAgent
+
+
+class StateAdapter(Adapter):
+    """Hands the policy the state vector and nothing else."""
+
+    def adapt_observation(self, obs, prompt):
+        return np.asarray(obs["data"][self.state_key])[None]  # [1, 2]: a batch of one
+
+
+class GoToGoal(Model):
+    """A scripted policy: a 5-step chunk that closes the gap to the goal."""
+
+    def infer(self, batch):
+        x, goal = batch[0]
+        step = np.clip((goal - x) / 5, -0.1, 0.1)
+        return np.full((1, 5, 1), step, dtype=np.float32)  # [N, T, A]
+
+
+class ReachAgent(RobotAgent):
+    max_steps = 100
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.model = GoToGoal()
+        self.adapter = StateAdapter()
+
+
+async def main() -> None:
+    task = Task(env="reach", id="reach", args={"goal": 0.5})
+    trace = await rollout(task, ReachAgent(), runtime=LocalRuntime("env.py"))
+    print(f"prompt={trace.prompt_text!r} reward={trace.reward}")
+
+
+asyncio.run(main())
+```
+
+## 5. Run it
+
+```bash
+python run.py
+```
+
+```text
+[env] no contract found; building env to probe observation/action structure
+[env] wrote contract.json (edit names to relabel plots)
+[env] robot listening on ws://127.0.0.1:34473
+[agent] episode started: 'move the point to the goal'
+[agent] step 0/100
+[agent] stopped at step 5
+[env] result: success=True total_reward=-1.000
+prompt='move the point to the goal' reward=1.0
+```
+
+The reward is `1.0` because the sim reported `success` in its `info`. When a sim never reports success, the
+grade falls back to the accumulated reward. Each spawn also prints a harmless `RuntimeWarning` from `runpy`
+about `rua.environment.gym`, left out of the output above.
+
+## What just happened
+
+1. `LocalRuntime` loaded `env.py`. `attach_gym` started the sim in its own process, which built the env once
+   to probe its observation and action shapes, and wrote what it found to `contract.json`.
+2. The `reach` template called `sim.reset(...)`. The sim reset itself and returned its `task_description` as
+   the prompt.
+3. `ReachAgent` connected to the `robot` capability over the `openpi/0` WebSocket wire. It asked the model for
+   a 5-action chunk, played it one action per tick, then asked again.
+4. When the sim reported the episode terminated, the agent stopped and the template returned
+   `sim.result()`: `{"score": 1.0, "success": True, "total_reward": -1.0}`. `score` became the reward.
+
+With a `HUD_API_KEY` set, the same run also streams its state, action chunks and camera video to a trace on
+[hud.ai](https://hud.ai).
+
+`contract.json` is yours to edit. Rename `state_0` to `x` and `act_0` to `dx`, and those labels appear on the
+trace's plots. An existing contract file always wins over the probe. See [Contract](/reference/contract).
+
+## Next steps
+
+<CardGroup cols={2}>
+<Card title="Concepts" icon="compass" href="/start/concepts">
+  The sim process, the wire, slots and the agent loop.
+</Card>
+<Card title="Serving a gym env" icon="cube" href="/guides/serving-a-gym-env">
+  Build args, vectorized envs, and contract files.
+</Card>
+<Card title="Running a policy" icon="robot" href="/guides/running-a-policy">
+  OpenPI and LeRobot policies, batching, and datasets.
+</Card>
+<Card title="Direct control" icon="hand-pointer" href="/guides/direct-control">
+  Let an LLM drive the robot through MCP tools.
+</Card>
+</CardGroup>

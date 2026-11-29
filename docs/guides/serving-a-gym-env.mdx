@@ -1,0 +1,190 @@
+---
+title: "Serving a Gym Env"
+description: "Serve any gym-style simulator as a HUD robot environment with attach_gym: targets, build and episodic args, contract files, grading, and vectorized envs."
+icon: "cube"
+---
+
+`attach_gym` turns any gym-style env into a HUD environment's `robot` capability. It needs nothing from the
+env beyond `reset`, `step` and `close`: rua probes the observation and action shapes, derives a contract, runs
+the env in its own sim process, and grades each episode from what the env reports.
+
+```python env.py
+from hud import Environment
+
+from rua.environment import attach_gym
+from sim import make_env
+
+env = Environment(name="reach")
+sim = attach_gym(env, make_env)
+
+
+@env.template()
+async def reach(goal: float = 0.5, seed: int = 0):
+    ep = await sim.reset(goal=goal, seed=seed)
+    yield {"prompt": ep["prompt"]}
+    yield await sim.result()
+```
+
+`attach_gym` returns the [`RobotEndpoint`](/reference/environment#robotendpoint) and registers its lifecycle on
+the environment: the sim process starts in `@env.initialize` and publishes its capabilities, stops in
+`@env.shutdown`, and a task that ends without calling `sim.result()` has its slot freed in
+`@env.task_teardown`. Nothing runs until the environment serves.
+
+## Choosing a target
+
+The second argument says how the sim process builds the env. Only text crosses into that process, so each
+kind is reduced to something it can rebuild:
+
+| Target | Example | Crosses as |
+|--------|---------|------------|
+| A module-level factory | `attach_gym(env, make_env)` | Its source path, `sim.py:make_env` |
+| A gymnasium registry id | `attach_gym(env, "CartPole-v1")` | The id |
+| A constructed registry env | `attach_gym(env, gym.make("CartPole-v1"))` | Its `EnvSpec` as JSON; the instance is closed |
+
+A lambda, a nested function, or an env that wasn't made from the registry raises `ValueError`.
+
+## Build args and episodic args
+
+Each key the template passes to `sim.reset(...)` is one of two kinds:
+
+- **Build args** are the factory's own parameters (`goal` in the quickstart). When one changes, the sim closes
+  the env and builds a new one. For a registry target, the only build arg is `num_envs`.
+- **Episodic args** are everything else. `seed` goes to `env.reset(seed=...)`, and the rest go to
+  `env.reset(options={...})`.
+
+Extra keyword arguments to `attach_gym` are defaults that fill in task args a task leaves out. A factory
+that takes `**kwargs` treats those defaults as build args too.
+
+```python
+sim = attach_gym(env, make_env, num_envs=8, robot="panda")
+```
+
+A factory parameter with no default, and no `attach_gym` default either, raises at start: the sim must build
+the env once to derive the contract, and nothing could supply that value yet. Give it a default, pass it to
+`attach_gym`, or pre-write the contract file.
+
+## The prompt
+
+`sim.reset(...)` returns the env's instruction as the prompt. The sim looks for a non-empty string at
+`unwrapped.cfg.task_description`, `unwrapped.cfg.instruction`, `unwrapped.task_description` or
+`unwrapped.instruction`, in that order. Without one, the prompt lists the task args (`goal=0.5, seed=0`), or
+reads `run the task` when there are none.
+
+## Observations and actions
+
+The sim flattens a nested dict observation into slash-separated keys (`{"obs": {"cam": ...}}` becomes
+`obs/cam`) and sorts each leaf by shape:
+
+| Leaf | Becomes |
+|------|---------|
+| Channel-last image: rank 3 (rank 4 when batched), last dim 1, 3 or 4 | A camera |
+| Numeric, rank 1 or less (rank 2 or less when batched) | State |
+| Anything else | Dropped |
+
+A non-dict observation becomes a single state feature named `obs`. The last step's reward also rides along
+as a `reward` entry, which `RobotClient` lifts out next to `terminated`.
+
+Actions arrive as flat float32 rows. The sim reshapes each to the env's `action_space.shape`, casts to the
+space's dtype when that is an integer type, and converts to a torch tensor on the env's `device` when the env
+returned torch observations.
+
+## The contract file
+
+`contract` defaults to `"contract.json"`, resolved against the sim process's working directory. When the file
+exists, the sim loads it and skips the probe. When it doesn't, the sim builds the env once, derives a minimal
+contract from a sample observation, and writes it there:
+
+```json contract.json
+{
+  "control_rate": 10,
+  "features": {
+    "state": {"role": "observation", "names": ["state_0", "state_1"]},
+    "action": {"role": "action", "names": ["act_0"]}
+  }
+}
+```
+
+Edit `names` to relabel the trace's plots; the file always wins over the probe. Pass an absolute path to keep
+it next to your env, or `contract=None` to derive it in memory without writing.
+
+```python
+from pathlib import Path
+
+sim = attach_gym(env, make_env, contract=str(Path(__file__).parent / "contract.json"))
+```
+
+The control rate comes from `fps=` when given, then the contract's `control_rate`, then the env's
+`metadata["render_fps"]`, then Isaac's `step_dt`, and defaults to 10 Hz.
+
+## Grading
+
+`sim.result()` returns one dict per episode:
+
+```python
+{"score": 1.0, "success": True, "total_reward": -1.0}
+```
+
+- `success` is whether the env reported success when the episode finished. The sim reads the first of
+  `info["success"]`, `info["is_success"]` or `info["task_success"]` that is set, and falls back to an Isaac Lab
+  env's `termination_manager.get_term("success")`.
+- `total_reward` sums the env's rewards until the episode finished.
+- `score` is `success` as `1.0` or `0.0` when the env has reported a success signal this episode, and
+  `total_reward` otherwise.
+
+With `max_ticks`, the dict also carries `max_ticks`, and `"ended_by": "max_ticks"` when the cap ended it.
+Extra keyword arguments to `sim.result(...)` are merged in.
+
+## Vectorized envs
+
+An env that exposes `num_envs` (or is a gymnasium `VectorEnv`) is **batched**: every array carries a leading
+`[N]` dimension, and the sim serves one slot per env. Pass `num_envs` as a default:
+
+```python env.py
+from hud import Environment
+
+from rua.environment import attach_gym
+from sim import make_env
+
+env = Environment(name="reach-vec")
+sim = attach_gym(env, make_env, num_envs=2)
+
+
+@env.template()
+async def reach(goal: float = 0.5):
+    ep = await sim.reset(goal=goal)
+    yield {"prompt": ep["prompt"], "bindings": {"robot": {"token": ep["token"]}}}
+    yield await sim.result(token=ep["token"])
+```
+
+Two things change from the single-env template:
+
+- The **token** goes to the agent through `bindings`, so its connection drives its own slot, and to
+  `sim.result(token=...)`, so the right slot is graded.
+- Concurrent episodes must share **one environment placement** to share the sim. Run them with HUD's
+  `Shared` runtime, at most `num_envs` wide:
+
+```python
+from hud import Task, Taskset
+from hud.runtime import LocalRuntime, Shared
+
+job = await Taskset("reach-vec", [Task(env="reach-vec", id="reach")]).run(
+    ReachAgent(),
+    runtime=Shared(LocalRuntime("env.py"), width=2),
+    group=2,
+    max_concurrent=2,
+)
+print([trace.reward for trace in job.traces])  # [1.0, 1.0]
+```
+
+All slots in a batch share one reset, so concurrent claims must pass identical task args; a claim with
+different args raises `ValueError`. When no slot can be claimed, `sim.reset` retries until one can; a freed
+slot only becomes claimable again once every slot in the batch is free.
+
+When an env reports a finished episode's last frame in `info["final_obs"]` (Isaac Lab, or gymnasium's
+same-step autoreset), the sim serves that frame for the finished rows instead of the post-reset one.
+
+## Serving more than the wire
+
+`bridge=` swaps in a `GymBridge` subclass by source path, for a sim process that serves more than the robot
+wire. Every capability the bridge returns from `capabilities()` is published next to `robot`, such as an MCP
+tool server running in the sim process. See [Writing a bridge](/guides/writing-a-bridge).

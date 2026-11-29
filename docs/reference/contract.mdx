@@ -1,0 +1,87 @@
+---
+title: "Contract"
+description: "Reference for the robot contract: the env's self-description published in the robot capability, with every field rua reads and which component reads it."
+icon: "file-contract"
+---
+
+The **contract** is a JSON object an env publishes as `params["contract"]` of its `robot` capability. rua
+passes it through verbatim; each component reads only the fields it needs. There is no schema validation: a
+missing field falls back to the defaults below, or raises where noted.
+
+```json
+{
+  "robot_type": "point_arm",
+  "control_rate": 10,
+  "features": {
+    "observation/image": {"role": "observation", "type": "rgb"},
+    "observation/state": {"role": "observation", "names": ["x", "y", "grip"]},
+    "action": {
+      "role": "action",
+      "type": "ee_abs",
+      "names": ["x", "y", "grip"],
+      "stats": {"min": [-1.0, -1.0, 0.0], "max": [1.0, 1.0, 1.0]}
+    }
+  }
+}
+```
+
+## Top-level fields
+
+| Field | Type | Read by | Meaning |
+|-------|------|---------|---------|
+| `control_rate` | number | `RobotClient.get_control_rate` (rounded, at least 1, default 10), `DirectControl` (required), `GymBridge`, `wrap` | Control ticks per second. Sets video and plot timing and direct control's pacing. |
+| `robot_type` | string | `DatasetWriter` | Names the LeRobot dataset; defaults to `robot`. |
+| `features` | object | everything | Feature name to feature object, in order. |
+
+## Feature fields
+
+A feature's name is the key its arrays travel under on the wire, such as `observation/state`.
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `role` | `"observation"` \| `"action"` | Required. Exactly one feature should be the action; components take the first. |
+| `type` | string | For observations, `rgb`, `bgr`, `gray` or `depth` marks a camera. For the action, a coarse control kind for direct control: `ee_abs`, `joint_pos` or `ee_del`. |
+| `names` | list of strings | Per-element labels. Labels the trace's plots, sizes derived hold actions, names direct-control dimensions, and names LeRobot dataset columns. |
+| `dtype` | string | `"image"` also marks a camera for `DatasetWriter`; `"string"` observations are left out of datasets. Otherwise the dataset dtype, default `float32`. |
+| `shape` | list of ints | The feature's shape. `hold_action` uses the action's; `DatasetWriter` fills a missing one from the first frame. |
+| `stats` | object | Normalization statistics. Direct control reads `stats.min` / `stats.max` as the action's bounds when `limits` is absent. |
+| `limits` | object | `min` / `max` action bounds for direct control; wins over `stats`. |
+| `state_type` | string | The action's exact control kind for direct control (`EE_ABS_POSE`, `EE_ABS_POS`, `JOINT_ABS_POS`, `EE_DEL_POSE`, `EE_DEL_POS`, `BASE_DEL_POSE`); wins over `type`. |
+| `order` | string | `"start-end"` element range of a wire key that this feature labels; see below. |
+
+## How each component reads it
+
+| Component | Reads |
+|-----------|-------|
+| `RobotClient.spaces()` | Splits `features` by `role` into `(action_feature, {name: observation_feature})`. |
+| `Adapter.bind` | Cameras: observation features whose `type` is an image type, in order. State: the first other observation feature. |
+| `DirectControl` | The action's `state_type` / `type`, `names`, `limits` / `stats`; `control_rate`; `rgb` cameras; state `names`. |
+| `DatasetWriter` | Every feature's `role`, `type`, `dtype`, `shape`, `names`; `robot_type`. |
+| `TraceRecorder` | Observation features' `names` and `order`, and the action's `names`, to label plots. |
+| `RobotBridge.hold_action` | The action's `shape`, else the length of its `names`. |
+
+## Derived contracts
+
+`attach_gym` and `wrap` write a minimal contract when none exists: `control_rate`, one `"type": "rgb"` feature
+per camera, one feature per state vector with `names` of the form `<leaf>_<i>`, and an `action` feature with
+`names` `act_0` to `act_<A-1>`. They carry no `dtype`, `shape` or `stats`. Edit the file to relabel; an existing
+file always wins.
+
+## Labels with `order`
+
+The trace recorder labels a flat state vector from the contract. When several features whose names contain the
+wire key as a dotted segment declare `order` ranges that together tile the vector, each becomes its own labelled
+group on the trace. Otherwise, a feature named exactly like the key whose `names` match the vector's length labels
+it whole, and failing that the vector is unlabelled.
+
+```json
+{
+  "state.eef_pos": {"role": "observation", "order": "0-2", "names": ["x", "y", "z"]},
+  "state.gripper": {"role": "observation", "order": "3-3", "names": ["grip"]}
+}
+```
+
+<Note>
+Cameras can be marked two ways: `"type": "rgb"` (what derived contracts and adapters use) or `"dtype": "image"`
+(which only `DatasetWriter` also accepts). Direct control returns only `rgb` cameras as images.
+</Note>

@@ -1,0 +1,148 @@
+---
+title: "Direct Control"
+description: "Reference for DirectControl: constructor arguments, control kinds, the served tools and their schema, episode lifecycle, and the orientation helpers it uses."
+icon: "hand-pointer"
+---
+
+`DirectControl` serves a `robot` capability's action space as MCP motion tools. The guide is
+[Direct control](/guides/direct-control).
+
+```python
+from rua.environment import DirectControl
+```
+
+## Constructor
+
+```python
+DirectControl(
+    *,
+    robot="robot",
+    name="control",
+    dims=None,
+    speed=0.1,
+    max_step=None,
+    tolerance=None,
+    timeout=30.0,
+    reference=None,
+    notes="",
+    use_annotation=True,
+    use_wait=True,
+)
+```
+
+<ParamField path="robot" type="str" default="robot">
+  Name of the robot capability to drive.
+</ParamField>
+
+<ParamField path="name" type="str" default="control">
+  Name of the `mcp` capability it publishes, and of its FastMCP server.
+</ParamField>
+
+<ParamField path="dims" type="list[str] | None" default="None">
+  The dimensions a call may address, by tool name, native action name, or any contract column of a rotation
+  block. The rest hold their commanded value. `None` addresses all. An unknown name raises `ValueError` on start.
+</ParamField>
+
+<ParamField path="speed" type="float" default="0.1">
+  Absolute moves travel this fraction of each dimension's range per second, and orientation this fraction of a
+  full turn per second.
+</ParamField>
+
+<ParamField path="max_step" type="dict[str, float] | None" default="None">
+  Per-tick step override, by action name.
+</ParamField>
+
+<ParamField path="tolerance" type="dict[str, float] | None" default="None">
+  How close counts as at the target, by quantity: `position` in metres (default `1e-3`), `rotation` and
+  `joint` in radians (default `position / 0.15` and `position / 2.5`). Picks the verdict only. Other keys raise
+  `ValueError`.
+</ParamField>
+
+<ParamField path="timeout" type="float" default="30.0">
+  Safety cap on one call, in seconds. Must be positive and finite.
+</ParamField>
+
+<ParamField path="reference" type="Callable[[dict[str, ndarray]], ndarray] | None" default="None">
+  Maps observation data to the current action-space vector, where an episode's first absolute move starts.
+  Default: the one observation vector exactly as wide as the action. A custom reference is taken not to read the
+  gripper.
+</ParamField>
+
+<ParamField path="notes" type="str" default="">
+  Embodiment facts the model needs (frames, units, gripper polarity), appended to the motion tool's description.
+</ParamField>
+
+<ParamField path="use_annotation" type="bool" default="True">
+  Require a non-empty `note` on every call.
+</ParamField>
+
+<ParamField path="use_wait" type="bool" default="True">
+  Serve the `wait` tool.
+</ParamField>
+
+## Methods
+
+| Method | Description |
+|--------|-------------|
+| `attach(endpoint) -> DirectControl` | Register with a `RobotEndpoint`, which then starts it from `capabilities()`, opens and closes its episodes on `reset` / `result`, and stops it on `stop()`. |
+| `await start(robot) -> Capability` | Read `robot`'s contract, serve the tools over loopback HTTP on a free port, and return `Capability.mcp(name=name, url="http://127.0.0.1:<port>/mcp")`. Idempotent. |
+| `await stop()` | End the episode and stop serving. |
+| `begin_episode(max_ticks)` | Start an episode with a tick budget (`None`: unlimited), shown in the tool descriptions. |
+| `await end_episode()` | Clear the last commanded target and elapsed time, and close the episode's trace recorder. |
+| `await move(targets, note="")` | The motion tool's body. |
+| `await wait(duration, note="")` | The `wait` tool's body. |
+
+## Control kinds
+
+The action feature's `state_type`, or else its `type` mapped through the coarse kinds, picks the tool:
+
+| `state_type` | `type` | Tool | Absolute | Tolerance quantity |
+|--------------|--------|------|----------|--------------------|
+| `EE_ABS_POSE` | `ee_abs` | `move_to` | yes | `position` |
+| `EE_ABS_POS` | | `move_to` | yes | `position` |
+| `JOINT_ABS_POS` | `joint_pos` | `move_joints` | yes | `joint` |
+| `EE_DEL_POSE` | `ee_del` | `move_by` | no | |
+| `EE_DEL_POS` | | `move_by` | no | |
+| `BASE_DEL_POSE` | | `walk_by` | no | |
+
+`rua.environment.control.CONTROL_KINDS` holds the first and third columns. In an absolute kind, a dimension
+whose name contains `grip` uses the `grip` quantity, which never decides the verdict.
+
+The contract must also give the action `names` and bounds (`limits`, else `stats`, each with `min` and `max`),
+and a `control_rate`. Cameras are the observation features with `type: "rgb"`.
+
+## Tool schema
+
+Both tools take a strict-mode object schema: every property required, no extras.
+
+| Tool | Properties |
+|------|------------|
+| motion tool | `targets`: an object with one `number \| null` per addressable dimension (groups nest as objects or `null`); `note`: string, when annotating. |
+| `wait` | `duration`: `number \| null`, sim seconds within `[0, 100]`, `null` meaning 0; `note`: string, when annotating. |
+
+Arguments are validated against the schema before the call runs; a violation is a tool error. A call that sets no
+dimension is a tool error. Each call returns MCP content: one text block, then a `camera <name>:` text block and
+a PNG image block per camera.
+
+`rua.environment.control.DEFAULT_TIMEOUT_S` is `30.0`, and `Content` is the return type,
+`list[TextContent | ImageContent]`.
+
+## Orientation helpers
+
+`rua.environment.orientation` holds the rotation math direct control uses. Quaternions are `[x, y, z, w]`, and
+euler angles are intrinsic XYZ in radians.
+
+| Function | Description |
+|----------|-------------|
+| `find_orientations(names) -> list[Orientation]` | The contiguous quaternion (`qx qy qz qw`) and euler / axis-angle (`rx ry rz` or `x y z`) blocks in an action's names. |
+| `euler_to_xyzw(roll, pitch, yaw)` / `xyzw_to_euler(xyzw)` | Euler to quaternion and back; pitch comes back in `[-pi/2, pi/2]`. |
+| `rotvec_to_xyzw(rotvec)` / `xyzw_to_rotvec(xyzw)` | Axis-angle to quaternion and back. |
+| `matrix_to_xyzw(rotation)` / `xyzw_to_matrix(xyzw)` | 3x3 rotation matrix to quaternion and back. |
+| `slerp(start, end, fraction)` | Shortest-arc spherical interpolation. |
+| `angular_distance(start, end) -> float` | Angle between two quaternions, in radians. |
+| `wrap_angle(angle)` | Angles mapped into `[-pi, pi)`. |
+| `euler_columns(names) -> list[int]` | Columns of `names` that hold euler angles. |
+
+An `Orientation` records one block's `kind` (`"quat"`, `"axis_angle"` or `"euler"`), its `columns`, and the
+`roll` / `pitch` / `yaw` tool names; `read(vector)` returns the block as a unit quaternion and
+`write(vector, xyzw)` stores one back.

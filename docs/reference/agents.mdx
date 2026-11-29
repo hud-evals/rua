@@ -1,0 +1,180 @@
+---
+title: "Agents"
+description: "Reference for rua.agents: RobotAgent, Model, Adapter, the OpenPI and LeRobot models and adapters, BatchedAgent, BatchedModel, and DatasetWriter."
+icon: "robot"
+---
+
+`rua.agents` drives a `robot` environment with a policy. The guide is
+[Running a policy](/guides/running-a-policy).
+
+```python
+from rua.agents import (
+    Adapter, BatchedAgent, BatchedModel, DatasetWriter, LeRobotAdapter,
+    LeRobotModel, Model, OpenPIAdapter, RemoteModel, RobotAgent,
+)
+```
+
+Shapes below use `N` for the batch, `T` for the chunk length and `A` for the action width. An `ActionArray` is
+a floating-point numpy array.
+
+## `RobotAgent`
+
+```python
+class RobotAgent(hud.agents.Agent)
+```
+
+Drives one episode of a `robot` env with an open-loop chunk queue. Subclasses set `model` and `adapter` in
+`__init__`, after calling `super().__init__()`.
+
+| Attribute | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `model` | `Model \| None` | `None` | The policy. Required; `__call__` raises `RuntimeError` without it. |
+| `adapter` | `Adapter \| None` | `None` | Space translation. `None` passes the raw observation to the model and its chunk to the env. |
+| `max_steps` | `ClassVar[int]` | `520` | Control ticks before the episode is cut off. |
+| `log_every` | `ClassVar[int]` | `20` | Print a progress line every this many steps; `0` turns it off. |
+| `save` | `bool` | `False` | Also record a LeRobot v3 dataset with [`DatasetWriter`](#datasetwriter). |
+| `robot_protocol` | `ClassVar[str]` | `"openpi/0"` | The capability protocol the agent binds. |
+
+| Method | Description |
+|--------|-------------|
+| `await agent(run, *, max_steps=None)` | Run one episode on a HUD `Run`. `run.prompt` must be a `str` (else `TypeError`). `max_steps` overrides the class attribute. Sets `run.trace.content = "done"` at the end. |
+| `should_stop(obs, *, step, max_steps) -> bool` | Whether to end before acting on `obs`. Default: `obs["terminated"]`. |
+
+On each run the agent binds the capability whose protocol is `openpi/0`, connects with the episode's token from
+`run.bindings[<capability name>]["token"]` when the template set one, and records to the trace with a
+[`TraceRecorder`](/reference/telemetry#tracerecorder) built from the contract.
+
+## `Model`
+
+A policy and its inference mechanics. Stateless, so one model can be shared across concurrent rollouts.
+
+| Method | Description |
+|--------|-------------|
+| `infer(batch) -> ActionArray` | Run the policy on an `[N, ...]` batch; return an `[N, T, A]` chunk. Keep the leading `N` when it is 1. Raises `NotImplementedError` on the base class. |
+| `await ainfer(batch) -> ActionArray` | Run `infer` in a worker thread and return row 0, a `[T, A]` chunk. |
+
+### `RemoteModel`
+
+```python
+RemoteModel(host: str = "localhost", port: int = 8000, *, response_key: str = "actions")
+```
+
+A client for an OpenPI WebSocket policy server, using `openpi_client.websocket_client_policy`.
+
+| Member | Description |
+|--------|-------------|
+| `connect()` | Open the WebSocket. Idempotent; blocks until the server is up. `infer` calls it. |
+| `infer(batch)` | Send one request dict and return the server's `[T, A]` chunk, read from `response_key`, as `[1, T, A]`. |
+| `response_key` | `"actions"` for stock OpenPI servers; `"action"` for servers that use that key. |
+
+Not batchable: use one agent per concurrent rollout rather than `BatchedModel`.
+
+### `LeRobotModel`
+
+```python
+LeRobotModel(policy: Any, preprocess: Any, postprocess: Any)
+```
+
+A LeRobot policy with its processors. `infer(batch)` runs
+`postprocess(policy.predict_action_chunk(preprocess(batch)))` under `torch.no_grad()` and returns a float32
+numpy `[N, T, A]` array; it asserts the result has three dimensions. Prints a warm-up notice around the first
+inference. Imports `torch` lazily.
+
+### `BatchedModel`
+
+```python
+BatchedModel(inner: Model, *, batch_size: int | None = None, max_wait_s: float = 0.05)
+```
+
+Coalesces concurrent `ainfer` calls into one `inner.infer` call. A batch closes after `max_wait_s` seconds, or
+at `batch_size` callers when that is set. Each caller's batch must be a dict: values that are torch tensors are
+stacked along a new leading dimension, and other values are collected into lists. Each caller gets its own row
+of the result. An exception fails only that batch's callers. `infer` passes straight to `inner.infer`.
+
+## `Adapter`
+
+```python
+Adapter(*, model_image_keys: list[str] | None = None, chunk_size: int | None = None)
+```
+
+Translates between an env's observation and action spaces and a policy's.
+
+| Attribute | Type | Description |
+|-----------|------|-------------|
+| `model_image_keys` | `list[str]` | The policy's ordered image-slot names. |
+| `chunk_size` | `int \| None` | Actions to play from each chunk before inferring again; `None` plays it all. `RobotAgent` applies the cut. |
+| `action_space` | `dict` | The contract's action feature, set by `bind`. |
+| `image_keys` | `list[str]` | Observation features whose `type` is `rgb`, `bgr`, `gray` or `depth`, in contract order. Set by `bind`. |
+| `state_key` | `str \| None` | The first observation feature that is not an image. Set by `bind`. |
+
+| Method | Called | Default |
+|--------|--------|---------|
+| `bind(action_space, observation_space)` | Once after connecting | Sets the three attributes above. |
+| `reset()` | Once per episode | Does nothing. Override for per-episode state. |
+| `adapt_observation(obs, prompt) -> Any` | Before each inference | Raises `NotImplementedError`. |
+| `adapt_chunk(chunk, obs) -> ActionArray` | After each inference, on the `[T, A]` chunk | Identity. |
+| `adapt_action(action, obs) -> ActionArray` | On each action before it is sent | Identity. |
+
+### `OpenPIAdapter`
+
+`adapt_observation` returns a copy of `obs["data"]` with `"prompt"` set to the prompt if absent. Actions pass
+through.
+
+### `LeRobotAdapter`
+
+For an image-and-state env, single or batched. `adapt_observation` returns:
+
+| Key | Value |
+|-----|-------|
+| `"observation.state"` | `torch.from_numpy` of the state, float32: `[S]`, or `[N, S]` when batched. |
+| `"task"` | The prompt, or `[prompt] * N` when batched. |
+| each of `model_image_keys` | The matching camera from `image_keys`, in order, as a float tensor in `[0, 1]`: CHW, or NCHW when batched. |
+
+Actions pass through.
+
+## `BatchedAgent`
+
+```python
+BatchedAgent(agent: RobotAgent, *, batch_size: int | None = None, max_wait_s: float = 0.05)
+```
+
+Runs concurrent rollouts as shallow copies of `agent` that share one `BatchedModel`. Takes ownership: it replaces
+`agent.model` with a `BatchedModel` wrapping it. Each rollout gets its own copy of the adapter. Raises
+`RuntimeError` when `agent.model` is `None`. `await batched(run, **kwargs)` forwards `kwargs` to the copy.
+
+## `DatasetWriter`
+
+```python
+DatasetWriter(contract: dict[str, Any], *, fps: int)
+```
+
+Buffers one rollout's frames and commits whole episodes to a LeRobot v3 dataset shared by every writer with the
+same features and fps. `RobotAgent` creates one per episode when `save = True`.
+
+| Method | Description |
+|--------|-------------|
+| `add(data, action, *, task)` | Buffer one frame: the wire observation dict, the executed env-space action, and the prompt. Skips the frame (with a warning) when a contract feature is missing from `data`. Raises `ValueError` for a camera frame under 32 px on a side. |
+| `end_episode()` | Commit the buffered frames as one episode. |
+| `DatasetWriter.finalize()` | Classmethod. Commit every open writer, finalize each dataset, and push it when `HF_REPO` is set. Idempotent; registered with `atexit` on first use. |
+
+Contract features map to LeRobot keys as follows:
+
+| Contract feature | LeRobot key |
+|------------------|-------------|
+| Camera (`dtype: "image"`, or `type` an image type) | `observation.images.<name with / replaced by _>`, stored as video |
+| State whose last path segment is `state`, or the only state feature | `observation.state` |
+| Any other state | `observation.<name with / replaced by _>` |
+| String observations | Dropped; the prompt is each frame's `task` |
+| The action | `action` |
+
+Two features mapping to one key raise `ValueError`. Missing `dtype`s default to `float32` and missing shapes are
+filled from the first frame. `names` default to `<leaf>_<i>` (and `height`, `width`, `channel` for cameras).
+
+| Environment variable | Default | Effect |
+|----------------------|---------|--------|
+| `RECORD_DIR` | `data` | Parent directory; each dataset gets `<robot_type>_<YYYYmmdd_HHMMSS>_<8 hex>`. |
+| `HF_REPO` | unset | Hugging Face namespace to push to, as `<HF_REPO>/<folder name>`. Push failures are logged; the local copy stays. |
+| `HF_PRIVATE` | `0` | Any value other than `0`, empty, `false` or `False` pushes privately. |
+
+`<robot_type>` is the contract's `robot_type`, or `robot` when it has none. Without `lerobot` installed, each
+writer logs a warning and records nothing.

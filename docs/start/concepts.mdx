@@ -1,0 +1,182 @@
+---
+title: "Concepts"
+description: "The pieces of a rua robot rollout: the sim process and its bridge, the endpoint, the contract, slots and tokens, the openpi/0 wire, the agent loop, and telemetry."
+icon: "compass"
+mode: "wide"
+---
+
+A rua rollout has two sides that meet at a WebSocket. The **environment side** runs the simulator and
+grades the episode. The **agent side** reads observations and sends actions. HUD's rollout engine sits above
+both: it starts the environment, runs a task template, hands the agent a `Run`, and records the reward.
+
+```mermaid
+flowchart LR
+    subgraph ENV["<b>HUD environment process</b>"]
+        direction TB
+        T["<b>task template</b><br/>sim.reset / sim.result"]
+        E["<b>RobotEndpoint</b>"]
+        T --> E
+    end
+
+    subgraph SIM["<b>sim process</b>"]
+        direction TB
+        B["<b>RobotBridge</b><br/>slots + barrier"]
+        G["<b>your simulator</b>"]
+        B --> G
+    end
+
+    subgraph AG["<b>agent</b>"]
+        direction TB
+        A["<b>RobotAgent</b>"]
+        M["<b>Adapter + Model</b>"]
+        A --> M
+    end
+
+    E -->|"control channel<br/>(JSON-RPC)"| B
+    A <-->|"robot wire<br/>(openpi/0 WebSocket)"| B
+
+    classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
+    classDef sim fill:#f7e3ee,stroke:#1a1511,stroke-width:1px,color:#1a1511;
+    class T,E,A,M node;
+    class B,G sim;
+    style ENV fill:transparent,stroke:#a89a8c,stroke-width:1px;
+    style SIM fill:transparent,stroke:#a89a8c,stroke-width:1px;
+    style AG fill:transparent,stroke:#a89a8c,stroke-width:1px;
+```
+
+## The sim process and its bridge
+
+A simulator usually wants the main thread, a GPU, and minutes to boot. rua keeps it out of the HUD
+environment's process: the sim runs in a **sim process** of its own, wrapped in a **bridge**.
+
+`RobotBridge` is the base class. A subclass implements three hooks, all synchronous:
+
+| Hook | Does |
+|------|------|
+| `reset(**task_args) -> str` | Reset the sim for a new episode and return the task prompt. |
+| `step(action)` | Advance the sim by one tick with a batched action `[N, A]`. |
+| `get_observation()` | Return `(data, terminated)`: arrays with a leading `[N]` dim, and `[N]` booleans. |
+
+The bridge serves two things: the **robot wire**, a WebSocket agents connect to, and the **control channel**,
+a JSON-RPC link the environment uses to reset and grade episodes. When it serves (`bridge.serve()`), the
+calling thread becomes the sim thread and runs every hook, so a simulator that must own the main thread works.
+
+`GymBridge` is a ready-made bridge for any gym-style env, and `attach_gym` is the one-line way to use it. See
+[Serving a gym env](/guides/serving-a-gym-env) and [Writing a bridge](/guides/writing-a-bridge).
+
+## The endpoint
+
+`RobotEndpoint` is the environment's handle on a sim process. It either **spawns** the sim program and owns
+it, or attaches to a **remote** one something else runs. Its calls map one-to-one onto the control channel:
+
+| Call | Returns |
+|------|---------|
+| `await sim.capabilities()` | The `robot` capability (and any others the bridge serves) to publish on the env. |
+| `await sim.reset(**task_args)` | `{"prompt": ..., "token": ...}` for a newly claimed episode. |
+| `await sim.result(token=...)` | The episode's score dict, which also frees its slot. |
+
+`attach_gym` builds the endpoint and wires it into the environment's `initialize`, `shutdown` and
+`task_teardown` hooks for you.
+
+## The contract
+
+The **contract** is the env's self-description, published inside the `robot` capability. Both sides read it:
+the agent learns its spaces from it, and telemetry labels plots with it.
+
+```json
+{
+  "control_rate": 10,
+  "features": {
+    "observation/image": {"role": "observation", "type": "rgb"},
+    "observation/state": {"role": "observation", "names": ["x", "y", "grip"]},
+    "action": {"role": "action", "names": ["x", "y", "grip"]}
+  }
+}
+```
+
+Each feature has a `role`: `"observation"` or `"action"`. Observation features whose `type` is an image type
+(`rgb`, `bgr`, `gray`, `depth`) are cameras; the rest are state. There is one action feature. Every field rua
+reads is listed in the [Contract reference](/reference/contract).
+
+## Slots and tokens
+
+A bridge serves `num_envs` **slots**, one per parallel env in the simulator (1 by default). Each episode
+claims one:
+
+- `sim.reset(...)` claims a slot and returns a **token** naming it. When every slot is free, the claim also
+  resets the whole simulator; later claims join that batch, and must pass the same task args.
+- The agent sends the token as the first frame on the wire, which binds its connection to the slot.
+- `sim.result(token=...)` grades that slot and frees it. A freed slot is reused only once every slot is free
+  again, so a batch always runs whole episodes together.
+
+A single-env bridge doesn't need the token: with exactly one claimed slot, a tokenless claim binds to it.
+A vectorized bridge does. The template passes the token to the agent through the task's bindings:
+
+```python
+yield {"prompt": ep["prompt"], "bindings": {"robot": {"token": ep["token"]}}}
+```
+
+The simulator steps in **lockstep**. Each tick, the bridge waits until every live slot has sent an action, then
+calls `step` once with all of them stacked. Slots that are free, finished or disconnected get a hold action
+(zeros by default), so the batch keeps its shape. A slot silent for longer than `step_timeout` (30 s) is
+dropped from the barrier so its peers can keep going.
+
+`max_ticks`, passed to `sim.reset(max_ticks=...)`, caps an episode's ticks. The bridge enforces it and the sim
+never sees it.
+
+## The robot wire
+
+The robot capability speaks `openpi/0`: msgpack frames over a WebSocket, with numpy arrays encoded by
+openpi's codec. Unlike openpi, the **env is the server** and the agent dials in. The full frame sequence is in
+the [Capabilities reference](/reference/capabilities#the-wire).
+
+Importing `rua` registers `RobotClient` as HUD's client for `openpi/0`, so `run.client.open("robot")` in any
+agent returns one.
+
+## The agent loop
+
+`RobotAgent` is a HUD agent that drives one episode:
+
+```mermaid
+flowchart LR
+    O["observation"] --> R["record it"]
+    R --> S{"should_stop?"}
+    S -->|yes| X["end"]
+    S -->|no| Q{"chunk queue<br/>empty?"}
+    Q -->|yes| I["adapt_observation<br/>model.ainfer<br/>adapt_chunk"]
+    I --> P
+    Q -->|no| P["pop one action<br/>adapt_action<br/>send it"]
+    P --> O
+
+    classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
+    class O,R,S,X,Q,I,P node;
+```
+
+The policy is asked for a **chunk** of `T` actions, which plays out **open-loop**, one action per tick, before
+the policy is asked again. `Adapter.chunk_size` shortens the horizon. The loop ends when the observation says
+`terminated`, or after `max_steps` ticks. See [Running a policy](/guides/running-a-policy).
+
+## Direct control
+
+`DirectControl` serves the same robot as an `mcp` capability with motion tools (`move_to`, `move_joints`,
+`move_by` or `walk_by`, plus `wait`), picked from the action's control kind. Each tool call plays a whole
+interpolated motion on the wire and answers with the camera frames and the pose it ended on. This is how an
+LLM drives a robot. See [Direct control](/guides/direct-control).
+
+## Telemetry
+
+Every run records onto its HUD trace as **robot steps**, tagged with the schema `hud.robot.step.v1`:
+
+- an **observation** step per tick, with labelled numeric state;
+- an **inference** step per chunk, with the `[T, A]` actions;
+- **video segments**, one H.264 stream per camera, in CMAF fragments.
+
+`RobotAgent` and `DirectControl` record automatically. `wrap` records any gym env you step yourself, with no
+HUD environment at all. Reporting needs `HUD_API_KEY`; without it, recording is a no-op. See
+[Recording traces](/guides/recording-traces).
+
+## The rua-bench interface
+
+Separate from all of the above, `rua` re-exports a minimal, synchronous eval interface for rua-bench tasks:
+a `Robot` with `tools`, `reset` and `step`, an `Agent` with `act`, and `run` to play one episode. It does not
+use HUD, the wire or the contract. See [The rua-bench interface](/guides/eval-interface).
