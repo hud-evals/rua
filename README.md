@@ -10,9 +10,9 @@ This package replaces `hud-robotics-sdk`. The `hud_robotics` import name is gone
 pip install rua
 ```
 
-PyPI carries `rua` from the first public release on. Until then, and for any unreleased commit, install from GitHub (see [Development installs](#development-installs-private-repo)).
+`pip install rua` installs the latest release from PyPI. Releases before 0.2.0 differ: 0.0.1 holds only the eval interface. For an unreleased commit, install from GitHub (see [Development installs](#development-installs-private-repo)).
 
-`rua` needs Python 3.11 or 3.12, the range `hud` supports. It pins `hud` to the hud-python `main` commit that merged [hud-python #852](https://github.com/hud-evals/hud-python/pull/852), which removes robotics from hud and adds `register_client`. No hud release ships that yet. PyPI rejects git dependencies, so `hud` is repinned to the first release that does before `rua` is published.
+`rua` needs Python 3.11 or 3.12, the range `hud` supports, and `hud>=0.6.24,<0.7`, the first release with `register_client` and without the old in-tree robotics.
 
 `DatasetWriter` records only when `lerobot[dataset]` is installed. Current lerobot needs `numpy>=2`, while `openpi-client` pins `numpy<2`, so install lerobot with a numpy override:
 
@@ -269,7 +269,9 @@ uv run pytest && uv run ruff check . && uv run ruff format --check .
 
 ## Release
 
-`.github/workflows/release.yml` builds and uploads to PyPI with trusted publishing when a `v*` tag is pushed or a GitHub release is published, never on a push to `main`. It checks that the tag matches `rua.__version__` and refuses to upload while any dependency is a direct URL (the `hud` git pin above).
+`.github/workflows/release.yml` builds and uploads to PyPI with trusted publishing when a `v*` tag is pushed or a GitHub release is published, never on a push to `main`. It checks that the tag matches `rua.__version__` and refuses to upload while any dependency is a direct URL.
+
+To release: bump `__version__` in `src/rua/__init__.py`, merge to `main`, then push the tag (`git tag v0.2.0 && git push origin v0.2.0`). PyPI needs a trusted publisher for `hud-evals/rua`, workflow `release.yml`, environment `pypi`; the repo needs a GitHub environment named `pypi`.
 
 ## License
 

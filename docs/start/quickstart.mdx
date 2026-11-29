@@ -14,18 +14,18 @@ rua needs Python 3.11 or 3.12.
 
 <CodeGroup>
 ```bash uv
-uv pip install "rua @ git+https://github.com/hud-evals/rua.git@<tag-or-sha>"
+uv pip install rua
 ```
 ```bash pip
-pip install "rua @ git+https://github.com/hud-evals/rua.git@<tag-or-sha>"
+pip install rua
 ```
 </CodeGroup>
 
-<Warning>
-Install from Git for now. The `rua` package on PyPI is still `0.0.1`, which holds only the
-[eval interface](/guides/eval-interface) and none of the robotics on these pages. rua also pins `hud` to a
-Git commit until a hud release ships the APIs it needs.
-</Warning>
+<Note>
+These pages describe rua 0.2.0 and later. The `rua` 0.0.1 release on PyPI holds only the
+[eval interface](/guides/eval-interface). To try an unreleased commit, install
+`"rua @ git+https://github.com/hud-evals/rua.git@<sha>"`.
+</Note>
 
 ## 2. Write a simulator
 

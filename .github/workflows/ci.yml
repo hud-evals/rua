@@ -56,8 +56,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv build
-      - name: Install the wheel and import it
+      - run: uvx twine check dist/*
+      - name: Install the wheel in a clean venv and import it
         run: |
-          uv venv /tmp/wheel-check
-          uv pip install --python /tmp/wheel-check dist/*.whl
-          /tmp/wheel-check/bin/python -c "import rua, rua.agents, rua.environment, rua.telemetry.video; print(rua.__version__)"
+          uv venv --seed /tmp/wheel-check
+          /tmp/wheel-check/bin/pip install dist/*.whl
+          /tmp/wheel-check/bin/python -c "import rua, rua.agents, rua.environment, rua.telemetry.video; from importlib.metadata import version; assert rua.__version__ == version('rua'); print(rua.__version__)"

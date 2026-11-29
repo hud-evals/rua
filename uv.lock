@@ -668,8 +668,8 @@ wheels = [
 
 [[package]]
 name = "hud"
-version = "0.6.24.dev39+g7db5a2b8"
-source = { git = "https://github.com/hud-evals/hud-python?rev=7db5a2b8d1f930429a45aca89e6a925e98dc849c#7db5a2b8d1f930429a45aca89e6a925e98dc849c" }
+version = "0.6.24"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anthropic" },
     { name = "asyncssh" },
@@ -689,6 +689,10 @@ dependencies = [
     { name = "typer" },
     { name = "typing-extensions" },
     { name = "websockets" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f6/dd/561099b71c999f2e6f4c79c5d80c61896cb7e4a812f161e0f5ee8085408b/hud-0.6.24.tar.gz", hash = "sha256:d2725cc21cc729583e70488c3938bcd8a68bae88ca793e70cc82e71d64f992b8", size = 305656, upload-time = "2026-11-24T08:39:42.866Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9e/fe/61bf076cbf30b96199e10591fd0a0fc7fdec15d3502c1c3dde9efae05aeb/hud-0.6.24-py3-none-any.whl", hash = "sha256:2c3138aad3ddd799ff82360723ee5eb6301085138c8766a6166649aa258ccb4d", size = 383475, upload-time = "2026-11-24T08:39:41.548Z" },
 ]
 
 [[package]]
@@ -1566,7 +1570,7 @@ requires-dist = [
     { name = "av", specifier = ">=12,<20" },
     { name = "fastmcp", specifier = ">=4.1.2,<4.3" },
     { name = "gymnasium", specifier = ">=1.0,<2" },
-    { name = "hud", git = "https://github.com/hud-evals/hud-python?rev=7db5a2b8d1f930429a45aca89e6a925e98dc849c" },
+    { name = "hud", specifier = ">=0.6.24,<0.7" },
     { name = "jsonschema", specifier = ">=4,<5" },
     { name = "mcp", specifier = ">=2.2.0,<3" },
     { name = "mujoco", marker = "extra == 'yam'", specifier = ">=3.2,<5" },

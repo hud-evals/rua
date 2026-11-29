@@ -5,11 +5,10 @@ icon: "circle-question"
 ---
 
 <AccordionGroup>
-  <Accordion title="Why install from git instead of PyPI?">
-    rua 0.1.0 depends on `hud` at a pinned git commit, because no `hud` release ships the APIs it needs yet, and
-    PyPI rejects packages with direct git dependencies. Install rua from its git repository, pinned to a tag or
-    commit, as in the [Quickstart](/start/quickstart#1-install). The `rua` 0.0.1 on PyPI is an earlier release that
-    contains only the [eval interface](/guides/eval-interface).
+  <Accordion title="Can I install an unreleased commit?">
+    Yes: `pip install "rua @ git+https://github.com/hud-evals/rua.git@<sha>"`. Releases come from PyPI
+    (`pip install rua`). The `rua` 0.0.1 on PyPI is an earlier release that contains only the
+    [eval interface](/guides/eval-interface); rua 0.2.0 and later depend on `hud>=0.6.24`.
   </Accordion>
 
   <Accordion title="Which Python versions are supported?">
@@ -33,7 +32,7 @@ icon: "circle-question"
 
     ```bash
     echo 'numpy>=2,<2.3' > numpy-override.txt
-    uv pip install --overrides numpy-override.txt "rua @ git+https://github.com/hud-evals/rua.git@<tag-or-sha>" "lerobot[dataset]"
+    uv pip install --overrides numpy-override.txt rua "lerobot[dataset]"
     ```
 
     Without LeRobot, `save=True` logs a warning and records nothing; everything else still runs.

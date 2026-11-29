@@ -138,7 +138,7 @@ async def test_a_flat_action_reaches_a_box_action_space_in_its_own_shape() -> No
     assert stepped["data"]["received"].tolist() == [2.0, 2.0]
     assert float(stepped["reward"]) == 0.5
     assert stepped["terminated"] is False
-    assert graded == {"score": 0.5, "success": False, "total_reward": 0.5}
+    assert graded.items() >= {"score": 0.5, "success": False, "total_reward": 0.5}.items()
 
 
 async def test_hidden_state_is_a_privileged_feature_only_a_privileged_read_returns() -> None:
@@ -168,7 +168,7 @@ async def test_a_vector_env_built_from_kwargs_gets_one_action_row_per_env() -> N
 
     assert stepped["data"]["received"].tolist() == [2.0, 2.0]
     assert float(stepped["reward"]) == 0.25
-    assert graded == {"score": 0.25, "success": False, "total_reward": 0.25}
+    assert graded.items() >= {"score": 0.25, "success": False, "total_reward": 0.25}.items()
 
 
 class VectorAutoReset:

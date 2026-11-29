@@ -66,4 +66,4 @@ def test_every_name_downstream_imports_resolves(module: str, names: list[str]) -
 
 
 def test_the_package_version_matches_its_metadata() -> None:
-    assert rua.__version__ == version("rua") == "0.1.0"
+    assert rua.__version__ == version("rua")

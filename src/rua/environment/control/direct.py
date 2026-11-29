@@ -23,8 +23,8 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 from hud.capabilities import Capability
-from hud.capabilities.mcp import get_mcp_trace_id
 from hud.telemetry import flush
+from hud.telemetry.context import get_mcp_trace_id
 from jsonschema import ValidationError, validate
 from mcp.types import TextContent
 

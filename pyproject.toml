@@ -18,10 +18,7 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    # hud-python main at #852's merge (robotics removed, register_client added). No hud release
-    # ships it yet, and PyPI rejects direct references, so repin to the first release that does
-    # before publishing (the release workflow refuses to upload while this is a URL).
-    "hud @ git+https://github.com/hud-evals/hud-python@7db5a2b8d1f930429a45aca89e6a925e98dc849c",
+    "hud>=0.6.24,<0.7",
     "numpy>=1.24,<3",
     "openpi-client>=0.1.2,<1",
     "av>=12,<20",
@@ -57,9 +54,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.version]
 path = "src/rua/__init__.py"
-
-[tool.hatch.metadata]
-allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rua"]

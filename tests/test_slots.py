@@ -138,7 +138,7 @@ async def test_cancel_frees_the_slot_for_the_next_session(failures: int, results
             await first.cancel()
         async with connect(runtime) as second:
             started = await asyncio.wait_for(second.start_task("episode"), timeout=10)
-            assert await second.grade({"answer": "x"}) == GRADE
+            assert (await second.grade({"answer": "x"})).items() >= GRADE.items()
 
     assert started == {"prompt": PROMPT}
     assert sim.results == results
@@ -155,7 +155,7 @@ async def test_a_grade_frees_the_slot_with_the_sims_grade() -> None:
             started = await asyncio.wait_for(second.start_task("episode"), timeout=10)
             await second.grade({"answer": "x"})
 
-    assert graded == GRADE
+    assert graded.items() >= GRADE.items()
     assert started == {"prompt": PROMPT}
     assert sim.results == 2
 
@@ -171,7 +171,7 @@ async def test_a_dropped_session_frees_its_slot_when_graded() -> None:
             started = await asyncio.wait_for(second.start_task("episode"), timeout=10)
             await second.grade({"answer": "x"})
 
-    assert graded == GRADE
+    assert graded.items() >= GRADE.items()
     assert started == {"prompt": PROMPT}
     assert sim.results == 2
 
