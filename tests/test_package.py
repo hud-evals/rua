@@ -21,6 +21,8 @@ CONSUMED = {
         "OpenPIAdapter",
         "RemoteModel",
         "RobotAgent",
+        "create_direct_agent",
+        "overview",
     ],
     "rua.environment": [
         "DirectControl",
@@ -30,7 +32,15 @@ CONSUMED = {
         "attach_gym",
         "wrap",
     ],
-    "rua.environment.control": ["Content", "DirectControl", "Settings"],
+    "rua.environment.control": [
+        "Content",
+        "DirectControl",
+        "Recording",
+        "Settings",
+        "Task",
+        "Tick",
+        "grade",
+    ],
     "rua.environment.orientation": [
         "angular_distance",
         "euler_to_xyzw",
