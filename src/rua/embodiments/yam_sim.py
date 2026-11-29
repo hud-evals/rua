@@ -15,6 +15,8 @@ from gymnasium import spaces
 
 from rua.embodiments.assets import menagerie
 from rua.embodiments.yam import ARM_JOINTS, GRIPPER_CTRL_OPEN, GRIPPER_OPEN_M
+from rua.environment.control import Task
+from rua.environment.control.recording import last_above_first
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -43,9 +45,15 @@ def yam_contract() -> dict[str, Any]:
             "observation/front": {"role": "observation", "type": "rgb"},
             "observation/wrist": {"role": "observation", "type": "rgb"},
             "observation/state": {"role": "observation", "names": STATE_NAMES},
+            "privileged/cube_pos": {"role": "privileged", "names": ["x", "y", "z"]},
             "action": {"role": "action", "names": ACTION_NAMES},
         },
     }
+
+
+LIFT_TASK = Task(
+    "Lift the cube 5 cm.", last_above_first("privileged/cube_pos", index=2, rise=LIFT_M)
+)
 
 
 class YamReach(gymnasium.Env):  # type: ignore[type-arg]

@@ -25,7 +25,7 @@ from openpi_client import msgpack_numpy
 from rua.capabilities import RobotClient, robot_capability
 from rua.environment import GymBridge, RobotEndpoint, attach_gym
 
-from .sims import Reach, plain_env, vector_env
+from .sims import Reach, hidden_env, plain_env, vector_env
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -139,6 +139,28 @@ async def test_a_flat_action_reaches_a_box_action_space_in_its_own_shape() -> No
     assert float(stepped["reward"]) == 0.5
     assert stepped["terminated"] is False
     assert graded == {"score": 0.5, "success": False, "total_reward": 0.5}
+
+
+async def test_hidden_state_is_a_privileged_feature_only_a_privileged_read_returns() -> None:
+    env = gym_env(hidden_env)
+    async with (
+        LocalRuntime(env)(Task(env=env.name, id="scenario")) as runtime,
+        connect(runtime) as client,
+    ):
+        await client.start_task("episode")
+        robot = await client.open("robot")
+        assert isinstance(robot, RobotClient)
+        await robot.get_observation()
+        await robot.send_action([0.1, 0.2, 0.3, 0.4])
+        seen = await robot.get_observation()
+        await robot.send_action([0.1, 0.2, 0.3, 0.4])
+        hidden = await robot.get_observation(privileged=True)
+
+    assert robot.contract["features"]["privileged/count"]["role"] == "privileged"
+    assert robot.contract["features"]["privileged/count"]["names"] == ["count_0", "count_1"]
+    assert "privileged/count" not in seen["data"]
+    assert hidden["data"]["privileged/count"].tolist() == [2.0, 7.0]
+    assert "received" in hidden["data"]
 
 
 async def test_a_vector_env_built_from_kwargs_gets_one_action_row_per_env() -> None:

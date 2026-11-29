@@ -15,7 +15,7 @@ import math
 import socket
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -32,6 +32,7 @@ from rua.capabilities import RobotClient
 from rua.environment.control.curve import Veto, through, too_fast
 from rua.environment.control.frames import FrameHistory
 from rua.environment.control.keyframes import Call, Refusal, parse
+from rua.environment.control.recording import Recording, Tick
 from rua.environment.control.reply import Content, Outcome, render
 from rua.environment.control.settings import Settings
 from rua.environment.control.settle import Settle, Verdict
@@ -86,9 +87,7 @@ class CallTiming:
 class _Episode:
     """What one episode has done so far."""
 
-    done: str | None = None
     grip: float | None = None  # the last commanded grip, which an unnamed grip holds
-    hindsight: dict[str, str] = field(default_factory=dict)
 
 
 class DirectControl:
@@ -108,6 +107,7 @@ class DirectControl:
         self.name = name
         self.timing = CallTiming()
         self._episode = _Episode()
+        self.recording = Recording()  # this episode's ticks, for grading outside the sim
         self._lock = asyncio.Lock()  # a slot takes one wire connection at a time
         self._serving: asyncio.Task[None] | None = None
         self._capability: Capability | None = None
@@ -129,6 +129,8 @@ class DirectControl:
         features: dict[str, dict[str, Any]] = robot.params["contract"]["features"]
         self._rate = float(robot.params["contract"]["control_rate"])
         self._obs_space = {n: f for n, f in features.items() if f["role"] == "observation"}
+        self._state_names = [n for n, f in self._obs_space.items() if f.get("type") != "rgb"]
+        self._hidden = [n for n, f in features.items() if f["role"] == "privileged"]
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
         self._spaces = self.embodiment.spaces()
         self._max_ticks = max(1, math.ceil(self.settings.max_call_s * self._rate))
@@ -158,8 +160,9 @@ class DirectControl:
         self._capability = None
 
     def begin_episode(self) -> None:
-        """Forget the last episode's grip command, done state and frames."""
+        """Start a new episode: no grip command, no frames, an empty recording."""
         self._episode = _Episode()
+        self.recording = Recording()
         self._history = None
 
     def _frame_offsets(self) -> list[int]:
@@ -225,11 +228,11 @@ class DirectControl:
         return run
 
     async def _done(self, reason: str) -> Content:
-        self._episode.done = reason
+        self.recording.done_reason = reason
         return [TextContent(type="text", text="Done. No more moves are accepted.")]
 
     async def _hindsight(self, difficult: str, did_not_work: str) -> Content:
-        self._episode.hindsight = {"difficult": difficult, "did_not_work": did_not_work}
+        self.recording.hindsight = f"difficult: {difficult}\ndid not work: {did_not_work}"
         return [TextContent(type="text", text="Noted.")]
 
     async def _move(
@@ -247,7 +250,7 @@ class DirectControl:
             client = await RobotClient.connect(self._robot)
             try:
                 mark = time.perf_counter()
-                obs = await client.get_observation()
+                obs = await client.get_observation(privileged=True)
                 wire += time.perf_counter() - mark
                 await self._open_recording(obs)
                 history = self._history
@@ -268,10 +271,11 @@ class DirectControl:
                     nonlocal obs, wire, played
                     mark = time.perf_counter()
                     await client.send_action(row)
-                    obs = await client.get_observation()
+                    obs = await client.get_observation(privileged=True)
                     wire += time.perf_counter() - mark
                     await self._record(obs)
                     history.push(self._cameras_of(obs))
+                    self._tick_recorded(obs)
                     played += 1
 
                 for row in rows[: self._max_ticks]:
@@ -309,6 +313,16 @@ class DirectControl:
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
 
+    def _tick_recorded(self, obs: dict[str, Any]) -> None:
+        data = obs["data"]
+        self.recording.ticks.append(
+            Tick(
+                (len(self.recording.ticks) + 1) / self._rate,
+                {name: np.array(data[name]) for name in self._state_names if name in data},
+                {name: np.array(data[name]) for name in self._hidden if name in data},
+            )
+        )
+
     def _cameras_of(self, obs: dict[str, Any]) -> dict[str, NDArray[np.uint8]]:
         return {camera.rsplit("/", 1)[-1]: obs["data"][camera] for camera in self._cameras}
 
@@ -325,7 +339,7 @@ class DirectControl:
         """The outcome if nothing plays, the rows to play, and the grip at each row."""
         nothing = np.zeros((0, 0))
         idle = Outcome("played", 0, 0.0)
-        if self._episode.done is not None:
+        if self.recording.done_reason is not None:
             return Outcome("refused", 0, 0.0, _DONE_REFUSAL), nothing, None
         if obs["terminated"]:
             return idle, nothing, None
