@@ -4,11 +4,11 @@ description: "Let an LLM drive a robot: attach DirectControl to an endpoint so t
 icon: "hand-pointer"
 ---
 
-This guide outlines how to let an LLM drive a robot. `DirectControl` reads the robot's contract and serves its action space as MCP move tools, following [Direct Control](/interfaces/direct-control).
+This guide outlines how to let an LLM drive a robot. `DirectControl` reads the robot's contract and serves its action space as MCP move tools, following [Direct Control](/rua/interfaces/direct-control).
 
 <Steps>
 <Step title="Write a single-env bridge">
-  Direct control drives single-env sims. The action needs a control kind, `names`, and bounds, as the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bridge#a-bridge) has.
+  Direct control drives single-env sims. The action needs a control kind, `names`, and bounds, as the `PointArm` bridge in [Writing a bridge](/rua/guides/writing-a-bridge#a-bridge) has.
 </Step>
 <Step title="Attach DirectControl to the endpoint">
   ```python env.py
@@ -65,4 +65,4 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` reads the r
 </Step>
 </Steps>
 
-The agent now has move tools and replies as described in the [reference](/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.
+The agent now has move tools and replies as described in the [reference](/rua/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.
