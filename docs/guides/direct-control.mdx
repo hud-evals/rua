@@ -6,22 +6,25 @@ icon: "hand-pointer"
 
 This guide outlines how to let an LLM drive a robot. `DirectControl` reads the robot's contract and serves its action space as MCP move tools, following [Direct Control](/interfaces/direct-control).
 
-<Note>The tools follow standard v0.2, which is being implemented. Names are provisional, and rua 0.1.0 still serves one target per call.</Note>
-
 <Steps>
 <Step title="Write a single-env bridge">
   Direct control drives single-env sims. The action needs a control kind, `names`, and bounds, as the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bridge#a-bridge) has.
 </Step>
 <Step title="Attach DirectControl to the endpoint">
   ```python env.py
+  import math
+
   from hud import Environment
 
+  from rua.embodiments.contract import ContractEmbodiment
   from rua.environment import DirectControl, RobotEndpoint
-  from sim import PointArm
+  from sim import CONTRACT, PointArm
 
   env = Environment(name="arm")
   sim = RobotEndpoint(PointArm).attach(env)
-  DirectControl(notes="grip 1 is closed.").attach(sim)
+  speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
+  embodiment = ContractEmbodiment(CONTRACT, gripper=(0.0, 1.0), max_speed=speeds)
+  DirectControl(embodiment).attach(sim)
 
 
   @env.initialize
@@ -43,7 +46,7 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` reads the r
       yield await sim.result()
   ```
 
-  `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
+  `ContractEmbodiment` builds the move tools from the contract alone, so it has no model of the arm's reach or collisions. It checks the contract's limits and the speeds you give it. A robot with its own embodiment, such as `YamEmbodiment`, can veto more. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
 </Step>
 <Step title="Point a tool-calling agent at it">
   Any agent that opens `control` and calls its tools works:

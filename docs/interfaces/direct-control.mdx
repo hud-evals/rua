@@ -6,8 +6,6 @@ icon: "hand-pointer"
 
 In direct control, the agent is the policy. It looks at the camera images and moves the arm with one tool call at a time. No trained robot policy sits in between. The examples use one YAM arm on a table.
 
-<Note>Standard v0.2 is being implemented. Tool, field, and setting names are provisional.</Note>
-
 ## One call, then a look
 
 Each call is one move. The interface checks it, plays it on the arm, and replies with the camera images, the arm's state, and the gap to the target. The agent looks, then decides the next call.

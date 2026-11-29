@@ -6,8 +6,6 @@ icon: "hand-pointer"
 
 **Direct Control** is the standard that serves a robot's action space to an agent as move tools. The idea is in [Direct Control](/interfaces/direct-control), and the setup is in the [guide](/guides/direct-control).
 
-<Note>Names on this page are provisional until the implementation ships. Until then, `rua.environment.DirectControl` in rua 0.1.0 serves one target per call.</Note>
-
 ## Tools
 
 Each tool takes `waypoints`, a list of keyframes, and an optional `note`.
@@ -42,15 +40,19 @@ A reply holds an image per camera for each frame in the history, the measured st
 
 ## Settings
 
-Each setting has one default. Researchers change one to vary it.
+`rua.environment.control.Settings` holds the ablation factors. Each has one default, and `Settings.from_env(os.environ)` reads a `RUA_DC_<NAME>` variable for each. Researchers change one to vary it.
 
 | Setting | Default |
 |---------|---------|
-| `frame_history` | 14, 7, and 0 control steps ago |
-| `max_call_seconds` | 10 s |
-| `image_turns` | 10 turns. Works with Claude agents only today. |
+| `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
+| `frame_history` | `(-14, -7, 0)`: 14, 7, and 0 control steps ago. `frame_unit` is `steps`, or `seconds`. |
+| `max_call_s` | 10 s |
+| `max_keyframes` | 20 |
+| `default_speed` | 0.1: a tenth of a dimension's range per second. It sets the time when `t` is left out. |
+| `notes` | On. A keyframe call takes a `note`, and the `done` tool is served. |
+| `hindsight` | Off. When on, `done` also asks what was hard and what did not work. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees, rests short for 1.5 s, or 3 s pass. |
-| `notes`, `hindsight` | Not fixed yet |
-| `max_waypoints`, `default_speed` | Not fixed yet. The default speed applies when `t` is left out. |
+
+`image_turns` is not a setting. It is an argument of `rua.agents.create_direct_agent`, which keeps the images of the last 10 turns by default and works with Claude agents only today.
 
 The turn budget and the sim-time limit belong to the environment's author, and the agent is not told either.
