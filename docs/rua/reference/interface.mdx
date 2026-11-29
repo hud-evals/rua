@@ -5,14 +5,14 @@ icon: "flag-checkered"
 ---
 
 The top-level `rua` package re-exports the rua-bench eval interface from `rua.interface`. Every type is a frozen
-dataclass or a runtime-checkable `Protocol`. The guide is [The rua-bench interface](/guides/eval-interface).
+dataclass or a runtime-checkable `Protocol`. The guide is [The rua-bench interface](/rua/guides/eval-interface).
 
 ```python
 from rua import Action, Agent, Observation, Robot, ScriptedAgent, Step, Tool, Trajectory, run
 ```
 
 `rua.__version__` is `"0.1.0"`. Importing `rua`, or any of its submodules, also registers
-[`RobotClient`](/reference/capabilities#robotclient) with `hud.clients.register_client`.
+[`RobotClient`](/rua/reference/capabilities#robotclient) with `hud.clients.register_client`.
 
 ## Data types
 

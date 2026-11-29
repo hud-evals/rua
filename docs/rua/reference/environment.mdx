@@ -4,14 +4,14 @@ description: "Reference for rua.environment: RobotBridge, GymBridge, RobotEndpoi
 icon: "cube"
 ---
 
-`rua.environment` serves a simulator. The guides are [Serving a gym env](/guides/serving-a-gym-env) and
-[Writing a bridge](/guides/writing-a-bridge).
+`rua.environment` serves a simulator. The guides are [Serving a gym env](/rua/guides/serving-a-gym-env) and
+[Writing a bridge](/rua/guides/writing-a-bridge).
 
 ```python
 from rua.environment import DirectControl, GymBridge, RobotBridge, RobotEndpoint, attach_gym, wrap
 ```
 
-`DirectControl` has [its own page](/reference/direct-control).
+`DirectControl` has [its own page](/rua/reference/direct-control).
 
 ## `RobotBridge`
 
@@ -40,7 +40,7 @@ Every hook is synchronous and, under `serve()`, runs on the sim thread.
 
 | Attribute | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `contract` | `dict` | `{}` | The [contract](/reference/contract). Set it before serving. |
+| `contract` | `dict` | `{}` | The [contract](/rua/reference/contract). Set it before serving. |
 | `num_envs` | `int` | `1` | Slot count. |
 | `metadata` | `dict` | `{}` | Sent, plus `"claim_required": True`, as the first frame on every robot connection. |
 | `step_timeout` | `float` (class) | `30.0` | Seconds to wait for a claim frame, and for a silent slot's action before dropping it. |
@@ -61,7 +61,7 @@ Every hook is synchronous and, under `serve()`, runs on the sim thread.
 | `await capabilities(name="robot") -> list[Capability]` | What the bridge serves: `[robot_capability(name=name, url=self.url, contract=...)]`. Override to add more. |
 
 The control channel's methods, and the slot and barrier rules, are on the
-[Capabilities](/reference/capabilities#the-control-channel) page.
+[Capabilities](/rua/reference/capabilities#the-control-channel) page.
 
 ## `GymBridge`
 
@@ -175,5 +175,5 @@ wrap(
 
 Returns a traced wrapper with the same `reset` / `step` / `close` surface; other attributes pass through to
 `env`. It is a context manager, and closes itself at interpreter exit. The first `reset` loads or derives the
-contract and opens a [`JobRecorder`](/reference/telemetry#jobrecorder); every `step` records the observation,
-action, reward, done and success. See [Recording traces](/guides/recording-traces#wrap-any-gym-loop).
+contract and opens a [`JobRecorder`](/rua/reference/telemetry#jobrecorder); every `step` records the observation,
+action, reward, done and success. See [Recording traces](/rua/guides/recording-traces#wrap-any-gym-loop).
