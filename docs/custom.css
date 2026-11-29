@@ -1,4 +1,4 @@
-/* Brand fonts, matching rua.hud.ai:
+/* Brand fonts, matching rua.hud.ai. Mintlify loads this file on every page without a docs.json entry:
    - Lora (headings) and Geist (body) load from Google Fonts through docs.json `fonts`.
    - Apfel Grotezk (subheadings, the hub's brand grotesk) via @fontsource over jsDelivr. */
 @import url("https://cdn.jsdelivr.net/npm/@fontsource/apfel-grotezk@5.2.5/index.css");

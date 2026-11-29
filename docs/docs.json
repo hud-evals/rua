@@ -32,7 +32,6 @@
   "styling": {
     "codeblocks": "dark"
   },
-  "css": "/custom.css",
   "icons": {
     "library": "fontawesome"
   },
