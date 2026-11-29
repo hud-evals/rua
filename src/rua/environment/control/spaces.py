@@ -19,6 +19,11 @@ TOOLS: dict[ToolName, tuple[SpaceName, bool]] = {
 ROTATION_AXES = ("roll", "pitch", "yaw")
 
 
+def leaf(name: str) -> str:
+    """A dimension's name without its arm prefix: ``left.grip`` is ``grip``."""
+    return name.rpartition(".")[2]
+
+
 @dataclass(frozen=True)
 class Dim:
     """One commandable dimension. Angles are radians here and degrees only at the tool boundary."""
@@ -46,6 +51,19 @@ class Space:
             if dim.name == name:
                 return i
         raise KeyError(name)
+
+    def arms(self) -> list[str]:
+        """The arm prefixes of the dimension names, in order. One unprefixed arm gives none."""
+        found: list[str] = []
+        for dim in self.dims:
+            prefix = dim.name.rpartition(".")[0]
+            if prefix and prefix not in found:
+                found.append(prefix)
+        return found
+
+    def grips(self) -> list[int]:
+        """The indices of every grip dimension, one per arm."""
+        return [i for i, dim in enumerate(self.dims) if leaf(dim.name) == "grip"]
 
     def rotation_groups(self) -> list[tuple[int, int, int]]:
         """Index triples of roll, pitch, yaw dimensions that share a name prefix."""

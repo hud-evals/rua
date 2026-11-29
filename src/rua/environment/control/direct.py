@@ -87,7 +87,7 @@ class CallTiming:
 class _Episode:
     """What one episode has done so far."""
 
-    grip: float | None = None  # the last commanded grip, which an unnamed grip holds
+    grip: NDArray[np.float64] | None = None  # each arm's last commanded grip, held when unnamed
 
 
 class DirectControl:
@@ -295,7 +295,7 @@ class DirectControl:
         ended = obs["terminated"]
         cut = not ended and (len(rows) > played or (watch is not None and verdict is None))
         if played and grip_at is not None:
-            self._episode.grip = float(grip_at[min(played, len(grip_at)) - 1])
+            self._episode.grip = np.array(grip_at[min(played, len(grip_at)) - 1])
         if played:
             outcome = Outcome(
                 "cut_short" if cut else "played",
@@ -344,9 +344,9 @@ class DirectControl:
         if obs["terminated"]:
             return idle, nothing, None
         start = np.array(measured[space_name], dtype=np.float64)
-        grip = _grip_index(space)
-        if grip is not None and self._episode.grip is not None:
-            start[grip] = self._episode.grip
+        grips = space.grips()
+        if grips and self._episode.grip is not None:
+            start[grips] = self._episode.grip
         call = parse(
             tool, waypoints, note, space=space, start=start, settings=self.settings, rate=self._rate
         )
@@ -359,7 +359,7 @@ class DirectControl:
             rows = self.embodiment.realize(space_name, curve, measured)
         if isinstance(rows, Veto):
             return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None
-        held = curve.poses[:, grip] if grip is not None else None
+        held = curve.poses[:, grips] if grips else None
         return _planned(call, space_name, tool), np.asarray(rows), held
 
     async def _open_recording(self, obs: dict[str, Any]) -> None:
@@ -390,10 +390,6 @@ class DirectControl:
 
 def _planned(call: Call, space_name: SpaceName, tool: ToolName) -> Outcome:
     return Outcome("played", 0, 0.0, tool=tool, space=space_name, target=call.targets[-1])
-
-
-def _grip_index(space: Space) -> int | None:
-    return next((i for i, dim in enumerate(space.dims) if dim.name == "grip"), None)
 
 
 async def _wait_until_listening(task: asyncio.Task[None], port: int) -> None:

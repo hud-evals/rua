@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
+from rua.environment.control.spaces import leaf
+
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
@@ -92,7 +94,7 @@ def _tolerance(unit: str, name: str) -> float:
         return POSITION_TOLERANCE_M
     if unit == "1":
         return math.inf
-    lever = JOINT_LEVER_M if name.startswith("joint") else ROTATION_LEVER_M
+    lever = JOINT_LEVER_M if leaf(name).startswith("joint") else ROTATION_LEVER_M
     return POSITION_TOLERANCE_M / lever
 
 

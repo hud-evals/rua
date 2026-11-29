@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Any
 
-from rua.environment.control.spaces import TOOLS
+from rua.environment.control.spaces import TOOLS, leaf
 
 if TYPE_CHECKING:
     from rua.environment.control.settings import Settings
@@ -42,19 +42,31 @@ def motion_schema(tool: ToolName, space: Space, settings: Settings) -> dict[str,
 
 def describe(tool: ToolName, space: Space, settings: Settings) -> str:
     offsets = TOOLS[tool][1]
+    arms = space.arms()
+    arm, hand, its = ("arms", "hands", "their") if arms else ("arm", "hand", "its")
     if tool == "move_joints":
-        what = "Move the arm through timed keyframes to absolute joint angles"
+        what = f"Move the {arm} through timed keyframes to absolute joint angles"
     elif offsets:
-        what = "Move the hand through timed keyframes by offsets from its pose at the call start"
+        what = (
+            f"Move the {hand} through timed keyframes by offsets from {its} pose at the call start"
+        )
     else:
-        what = "Move the hand through timed keyframes to absolute poses"
+        what = f"Move the {hand} through timed keyframes to absolute poses"
     sentences = [f"{what}, then return the measured pose and the camera frames."]
     sentences.append(_units(space))
-    if any(dim.name == "roll" for dim in space.dims):
+    if arms:
         sentences.append(
-            "The frame is the robot base frame, ROS style, with x forward, y left and z up. "
-            "Roll, pitch and yaw rotate about the fixed base axes X, then Y, then Z."
+            f"The arms are {_listed(arms)}. Each dimension starts with its arm's name, so "
+            f"{arms[0]}.{leaf(space.dims[0].name)} is the {arms[0]} arm's "
+            f"{leaf(space.dims[0].name)}. A keyframe's t applies to every arm, and an arm whose "
+            "dimensions are all null holds still."
         )
+    rotates = any(leaf(dim.name) == "roll" for dim in space.dims)
+    if rotates or (arms and tool != "move_joints"):
+        frame = "one base frame that all arms share" if arms else "the robot base frame"
+        sentences.append(f"The frame is {frame}, ROS style, with x forward, y left and z up.")
+    if rotates:
+        sentences.append("Roll, pitch and yaw rotate about the fixed base axes X, then Y, then Z.")
     ranges = ", ".join(f"{dim.name} {_range(dim, offsets)}" for dim in space.dims)
     sentences.append(f"Ranges: {ranges}.")
     if offsets:
@@ -76,8 +88,9 @@ def describe(tool: ToolName, space: Space, settings: Settings) -> str:
         )
     if not offsets:
         sentences.append("A dimension set to null keeps the previous keyframe's value.")
+    grip = "Each grip keeps its" if len(space.grips()) > 1 else "Grip keeps its"
     sentences.append(
-        "Grip keeps its last command when you leave it null. The path is smooth and ends at rest."
+        f"{grip} last command when you leave it null. The path is smooth and ends at rest."
     )
     if settings.notes:
         sentences.append("Set note to what you see and why, or null.")
@@ -103,6 +116,10 @@ def hindsight_schema() -> dict[str, Any]:
 
 
 HINDSIGHT_DESCRIPTION = "Report what was difficult and what did not work, once, after the task."
+
+
+def _listed(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _units(space: Space) -> str:

@@ -167,6 +167,8 @@ ContractEmbodiment(
 
 It serves `move_to` and `move_by` for `EE_ABS_POSE`, `EE_ABS_POS`, `EE_DEL_POSE` and `EE_DEL_POS` contracts, and `move_joints` for `JOINT_ABS_POS`. Any other kind is refused when it is built, and the error lists these. A delta contract plays each step of the path as the difference from the step before, and a rotation as the world-frame change. It serves one end effector.
 
+A robot with several arms, whose action columns are named `<arm>.<column>` (`left.ee.x`, `right.gripper`), uses `rua.embodiments.arms.contract_arms` with the same arguments. It serves one `ContractEmbodiment` per arm, joined by `Arms`. Every dimension is named by its arm (`left.x`, `right.grip`), all arms share one base frame, and one keyframe's `t` moves every arm. An arm whose dimensions are null holds, and each grip holds its own last command. `gripper` and `max_speed` take one value or a mapping by arm name. `Arms` also joins arms that have their own models. It checks each arm alone, so nothing vetoes one arm hitting another.
+
 > **Known gap: no reach, collision or hand-space limit checks.** With no model of the robot, a contract embodiment checks only what the contract states (the controller's limits, and each joint's range in `move_joints`) and the speed limits it was given. It cannot veto an unreachable pose, a self-collision or a joint-limit crossing inside a hand move. A delta-only contract states no workspace, so absolute calls to it stay within 1 m of the base origin.
 
 What changes for a caller:
