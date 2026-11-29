@@ -102,12 +102,12 @@ def spans(trace_id: str | None, span_dir: Path | None = None) -> list[dict[str, 
     """Every span exported for the run ``trace_id``, in start order.
 
     Spans land in ``<span_dir>/<trace id as 32 hex>.jsonl``; the span directory
-    is the SDK's own (``HUD_TELEMETRY_LOCAL_DIR``, else ``~/.hud/spans`` while
+    is the SDK's own (``HUD_TRACE_DIR``, else ``~/.hud/traces`` while
     uploads are off).
     """
     if trace_id is None:
         raise ValueError("the run has no trace id, so it exported no spans")
-    directory = span_dir or Path(settings.span_dir or "")
+    directory = span_dir or Path(settings.trace_dir or "")
     path = directory / f"{uuid.UUID(trace_id).hex}.jsonl"
     if not path.exists():
         return []

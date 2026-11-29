@@ -6,12 +6,12 @@ import asyncio
 import contextlib
 import logging
 from typing import Any, ClassVar, Self, cast
+from urllib.parse import urlsplit, urlunsplit
 
 import numpy as np
 import websockets
 import websockets.exceptions
 from hud.capabilities import Capability, CapabilityClient
-from hud.capabilities.base import normalize_url
 from openpi_client import msgpack_numpy
 
 LOGGER = logging.getLogger(__name__)
@@ -20,6 +20,22 @@ LOGGER = logging.getLogger(__name__)
 # obs/action fields by hand.
 packb = msgpack_numpy.packb
 unpackb = msgpack_numpy.unpackb
+
+
+def normalize_url(url: str, *, default_scheme: str, default_port: int | None) -> str:
+    """Coerce shorthand ``host[:port]`` into a full ``scheme://host:port[/path]`` URL."""
+    full = url if "://" in url else f"{default_scheme}://{url}"
+    parts = urlsplit(full)
+    if parts.scheme == "":
+        raise ValueError(f"invalid URL (no scheme): {url!r}")
+    if parts.hostname is None:
+        raise ValueError(f"invalid URL (no host): {url!r}")
+    if parts.port is None and default_port is not None:
+        userinfo = f"{parts.netloc.rpartition('@')[0]}@" if "@" in parts.netloc else ""
+        hostname = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        netloc = f"{userinfo}{hostname}:{default_port}"
+        return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    return full
 
 
 def robot_capability(*, name: str = "robot", url: str, contract: dict[str, Any]) -> Capability:
