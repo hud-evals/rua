@@ -198,3 +198,11 @@ def test_settings_from_env_keeps_defaults_when_unset():
 def test_settings_from_env_names_the_bad_variable(variable, value):
     with pytest.raises(ValueError, match=variable):
         Settings.from_env({variable: value})
+
+
+def test_a_first_keyframe_at_t_zero_is_refused_with_the_reason(hand, start):
+    refusal = run("move_to", [{"t": 0, "x": 0.3}, {"t": 2.0, "x": 0.5}], hand, start)
+
+    assert isinstance(refusal, Refusal)
+    assert "keyframe 1: t=0 must be above 0" in refusal.reason
+    assert "call start, where the hand already is" in refusal.reason

@@ -64,7 +64,7 @@ def describe(tool: ToolName, space: Space, settings: Settings) -> str:
         )
     if settings.path_density == "keyframes":
         sentences.append(
-            "Each keyframe's t is the seconds from the call start and must increase. "
+            "Each keyframe's t is the seconds from the call start, above 0, and must increase. "
             "To pause, repeat a pose at a later t. A null t takes a safe default step. "
             f"A call takes up to {settings.max_keyframes} keyframes and plays at most "
             f"{settings.max_call_s:g} s of motion."

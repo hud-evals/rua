@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
-from rua.environment.control import Call, Settings, Veto, parse, through, too_fast
+from rua.environment.control import Call, Settings, Space, Veto, parse, through, too_fast
 from tests.control.conftest import RATE
 
 SPEC_PATH = [
@@ -106,3 +108,37 @@ def test_a_keyframe_between_ticks_is_passed_within_a_millimetre(hand, start):
     curve = through(call, start, RATE, "keyframes")
     at_lift = curve.poses[round(1.5 * RATE) - 1]
     assert abs(at_lift[2] - 0.25) < 1e-3
+
+
+def _wrist_limited(hand):
+    dims = tuple(replace(d, max_speed=1.0) if d.name == "pitch" else d for d in hand.dims)
+    return Space("hand", dims)
+
+
+def test_the_minimum_duration_covers_only_the_fast_segment(hand, start):
+    wrist = _wrist_limited(hand)
+    waypoints = [
+        {"t": 0.5, "pitch": 90},
+        {"t": 1.5, "pitch": 90, "x": 0.35},
+        {"t": 2.7, "pitch": 90, "x": 0.40},
+    ]
+    veto = too_fast(through(planned(wrist, start, waypoints), start, RATE, "keyframes"), wrist)
+
+    assert isinstance(veto, Veto)
+    assert veto.reason.startswith("pitch moves too fast between t=0 s and t=0.5 s")
+    assert "which needs at least 2.38 s" in veto.reason
+    assert veto.min_duration_s == pytest.approx(2.7 + 2.38 - 0.5, abs=0.02)
+    assert veto.min_duration_s < 0.5 * 2.7 * 4.71
+
+    slower = [{"t": 2.4, "pitch": 90}, {"t": 3.4, "pitch": 90, "x": 0.35}]
+    slower.append({"t": 4.6, "pitch": 90, "x": 0.40})
+    assert too_fast(through(planned(wrist, start, slower), start, RATE, "keyframes"), wrist) is None
+
+
+def test_lengthening_the_fast_segment_leaves_a_long_slow_one_alone(hand, start):
+    wrist = _wrist_limited(hand)
+    call = planned(wrist, start, [{"t": 0.5, "pitch": 90}, {"t": 5.5, "pitch": 90, "x": 0.5}])
+    veto = too_fast(through(call, start, RATE, "keyframes"), wrist)
+
+    assert veto is not None and veto.min_duration_s is not None
+    assert veto.min_duration_s == pytest.approx(5.5 + 2.38 - 0.5, abs=0.02)

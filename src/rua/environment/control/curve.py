@@ -23,13 +23,17 @@ class Curve:
 
     ``peak_speeds`` are the largest speeds per dimension along the whole curve, so a veto sees
     the true peak and not the smaller average over a tick. ``duration`` is the call's last
-    keyframe time.
+    keyframe time. ``knots`` (starting at 0) and ``segment_peaks`` (one row per segment between
+    knots) let a veto lengthen only the segments that are too fast. Without them the veto
+    stretches the whole call.
     """
 
     times: NDArray[np.float64]
     poses: NDArray[np.float64]
     peak_speeds: NDArray[np.float64]
     duration: float
+    knots: NDArray[np.float64] | None = None
+    segment_peaks: NDArray[np.float64] | None = None
 
 
 @dataclass(frozen=True)
@@ -45,8 +49,9 @@ def through(call: Call, start: NDArray[np.float64], rate: float, density: str) -
     if density == "per_tick":
         ticks = np.arange(1, len(call.times) + 1) / rate
         poses = np.array(call.targets, dtype=np.float64)
-        peaks = np.abs(np.diff(np.vstack([start, poses]), axis=0)).max(axis=0) * rate
-        return Curve(ticks, poses, peaks, float(ticks[-1]))
+        steps = np.abs(np.diff(np.vstack([start, poses]), axis=0)) * rate
+        knots = np.concatenate([[0.0], ticks])
+        return Curve(ticks, poses, steps.max(axis=0), float(ticks[-1]), knots, steps)
     knots = np.concatenate([[0.0], call.times])
     values = np.vstack([start, call.targets])
     count = math.ceil(call.times[-1] * rate - 1e-9)
@@ -54,22 +59,36 @@ def through(call: Call, start: NDArray[np.float64], rate: float, density: str) -
     slopes = _slopes(knots, values)
     poses = _hermite(knots, values, slopes, np.minimum(ticks, knots[-1]))
     poses[-1] = call.targets[-1]
-    return Curve(ticks, poses, _peak_speeds(knots, values, slopes), float(knots[-1]))
+    segments = _segment_peaks(knots, values, slopes)
+    return Curve(ticks, poses, segments.max(axis=0), float(knots[-1]), knots, segments)
 
 
 def too_fast(curve: Curve, space: Space) -> Veto | None:
-    """Veto the curve when any dimension's peak per-tick speed passes its limit."""
-    speeds = np.broadcast_to(curve.peak_speeds, (1, len(curve.peak_speeds)))
+    """Veto the curve when any dimension's peak per-tick speed passes its limit.
+
+    The minimum duration lengthens only the segments that are too fast, each by its own ratio,
+    and keeps the rest of the call as it is.
+    """
     limits = np.array([dim.max_speed for dim in space.dims])
+    speeds = np.broadcast_to(curve.peak_speeds, (1, len(curve.peak_speeds)))
     ratios = speeds.max(axis=0) / limits
     worst = int(ratios.argmax())
     if ratios[worst] <= 1.0:
         return None
-    minimum = curve.duration * float(ratios[worst]) * SPEED_MARGIN
     dim = space.dims[worst]
+    where = ""
+    minimum = curve.duration * float(ratios[worst]) * SPEED_MARGIN
+    if curve.knots is not None and curve.segment_peaks is not None:
+        over = (curve.segment_peaks / limits).max(axis=1)
+        lengths = np.diff(curve.knots)
+        minimum = curve.duration + float((lengths * np.maximum(over * SPEED_MARGIN - 1, 0)).sum())
+        slow = int((curve.segment_peaks[:, worst] / limits[worst]).argmax())
+        start, end = float(curve.knots[slow]), float(curve.knots[slow + 1])
+        needed = (end - start) * float(over[slow]) * SPEED_MARGIN
+        where = f" between t={start:g} s and t={end:g} s, which needs at least {needed:.2f} s"
     return Veto(
-        f"{dim.name} moves too fast, peak {speeds[:, worst].max():.3g} against a limit of "
-        f"{dim.max_speed:.3g} per second. Allow at least {minimum:.2f} s.",
+        f"{dim.name} moves too fast{where}, peak {speeds[:, worst].max():.3g} against a limit "
+        f"of {dim.max_speed:.3g} per second. Allow at least {minimum:.2f} s in total.",
         minimum,
     )
 
@@ -112,10 +131,10 @@ def _hermite(
     return np.where(y0 == y1, y0, poses)
 
 
-def _peak_speeds(
+def _segment_peaks(
     knots: NDArray[np.float64], values: NDArray[np.float64], slopes: NDArray[np.float64]
 ) -> NDArray[np.float64]:
-    """Largest ``|dy/dt|`` per dimension. Each segment's speed is a quadratic in ``u``."""
+    """Largest ``|dy/dt|`` per segment and dimension. A segment's speed is a quadratic in ``u``."""
     h = np.diff(knots)[:, None]
     y0, y1, m0, m1 = values[:-1], values[1:], slopes[:-1], slopes[1:]
     a = 6 * (y0 - y1) + 3 * h * (m0 + m1)
@@ -126,4 +145,4 @@ def _peak_speeds(
         peak_at = np.where(a != 0, -b / (2 * a), 0.0)
     inside = (peak_at > 0) & (peak_at < 1)
     middle = np.where(inside, np.abs(a * peak_at**2 + b * peak_at + c) / h, 0.0)
-    return np.maximum(ends, middle).max(axis=0)
+    return np.maximum(ends, middle)

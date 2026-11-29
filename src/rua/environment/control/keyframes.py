@@ -107,7 +107,10 @@ def parse(
         ):
             return Refusal(f"{label}: t must be a finite number, got {given!r}.")
         elif given <= 0:
-            return Refusal(f"{label}: t={given:g} must be above 0.")
+            return Refusal(
+                f"{label}: t={given:g} must be above 0. t counts seconds from the call start, "
+                "where the hand already is, so give the time each keyframe is reached."
+            )
         elif given <= previous_time:
             return Refusal(
                 f"{label}: t={given:g} must be above the previous keyframe's {previous_time:g}."
