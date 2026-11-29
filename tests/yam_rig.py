@@ -33,13 +33,22 @@ if TYPE_CHECKING:
 class Logged(YamReach):
     """``YamReach`` that keeps every action row it was sent.
 
-    It keeps the front frame of every observation. After ``shove_at`` rows, joint 1 reads 0.2 rad
-    off its command, as if the arm were pushed. With ``drift``, joint 1 reads that many radians
-    further on every row, so the arm never comes to rest.
+    It keeps the front frame of every observation. With ``noise``, both frames are random pixels.
+    After ``shove_at`` rows, joint 1 reads 0.2 rad off its command, as if the arm were pushed.
+    With ``drift``, joint 1 reads that many radians further on every row, so the arm never comes
+    to rest.
     """
 
-    def __init__(self, *, shove_at: int | None = None, drift: float = 0.0, **build: Any) -> None:
+    def __init__(
+        self,
+        *,
+        shove_at: int | None = None,
+        drift: float = 0.0,
+        noise: bool = False,
+        **build: Any,
+    ) -> None:
         super().__init__(**build)
+        self.noise = np.random.default_rng(0) if noise else None
         self.actions: list[np.ndarray] = []
         self.frames: list[np.ndarray] = []
         self.shove_at = shove_at
@@ -48,6 +57,9 @@ class Logged(YamReach):
 
     def _observation(self) -> dict[str, Any]:
         obs = super()._observation()
+        if self.noise is not None:  # incompressible frames, so a reply is far over 1 MiB
+            for key in ("observation/front", "observation/wrist"):
+                obs[key] = self.noise.integers(0, 256, obs[key].shape, dtype=np.uint8)
         obs["observation/state"][0] += self.shove + self.drift * len(self.actions)
         self.frames.append(np.array(obs["observation/front"]))
         return obs

@@ -142,8 +142,16 @@ class DirectControl:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
+        # A reply carries several camera frames. Streamed as SSE, which the server does for any call
+        # over 15 s, the client drops it past 1 MiB (mcp 2.3.0), so every reply is one JSON body.
         self._serving = asyncio.create_task(
-            server.run_async(transport="http", host="127.0.0.1", port=port, show_banner=False)
+            server.run_async(
+                transport="http",
+                host="127.0.0.1",
+                port=port,
+                show_banner=False,
+                json_response=True,
+            )
         )
         await _wait_until_listening(self._serving, port)
         self._capability = Capability.mcp(name=self.name, url=f"http://127.0.0.1:{port}/mcp")
