@@ -36,11 +36,15 @@ class FrameHistory:
         self._ticks.append(dict(cameras))
 
     def pick(self, rate: float) -> list[Frame]:
-        """Every camera at every offset, oldest first. A young episode pads with its oldest frame,
-        labelled with the age it really has."""
+        """Every camera at every offset, oldest first. A young episode has fewer distinct ticks
+        than offsets: each tick is shown once, labelled with the age it really has."""
         frames = []
+        seen: set[int] = set()
         for offset in self._offsets:
             age = min(-offset, len(self._ticks) - 1)
+            if age in seen:
+                continue
+            seen.add(age)
             for camera, pixels in self._ticks[-1 - age].items():
                 frames.append(Frame(camera, -age / rate, pixels))
         return frames

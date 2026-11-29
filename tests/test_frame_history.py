@@ -74,7 +74,7 @@ async def test_frame_unit_seconds_rounds_each_offset_to_the_nearest_tick(
         np.testing.assert_array_equal(image, world.env.frames[-1 - back])
 
 
-async def test_a_young_episode_pads_with_its_oldest_frame_and_labels_it_truly(
+async def test_a_young_episode_shows_each_tick_once_labelled_with_its_true_age(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(world, tmp_path, move("move_joints", {"t": 0.33, "joint1": 5}))
@@ -82,15 +82,13 @@ async def test_a_young_episode_pads_with_its_oldest_frame_and_labels_it_truly(
     fronts = [(c, i) for c, i in pictures(agent.results[0]) if "front" in c]
     assert [caption for caption, _ in fronts] == [
         "camera front at -0.33 s:",
-        "camera front at -0.33 s:",
         "camera front, now:",
     ]
     assert world.env is not None
     np.testing.assert_array_equal(fronts[0][1], world.env.frames[-6])
-    np.testing.assert_array_equal(fronts[1][1], world.env.frames[-6])
 
 
-async def test_every_kind_of_reply_carries_the_settings_image_count(
+async def test_every_kind_of_reply_carries_the_settings_image_count_once_the_episode_is_old(
     world: World, tmp_path: Path
 ) -> None:
     settings = Settings()
@@ -110,6 +108,15 @@ async def test_every_kind_of_reply_carries_the_settings_image_count(
     assert "Vetoed" in vetoed
     assert "Cut short" in cut
     assert agent.images() == [settings.images_per_reply(2)] * 4
+
+
+async def test_a_refusal_before_any_move_shows_each_camera_once(
+    world: World, tmp_path: Path
+) -> None:
+    agent, _ = await drive(world, tmp_path, move("move_joints", {"t": -1.0, "joint1": 10}))
+
+    assert "Refused" in agent.replies()[0]
+    assert captions(agent.results[0]) == ["camera front, now:", "camera wrist, now:"]
 
 
 async def test_a_history_of_just_now_carries_one_image_per_camera(

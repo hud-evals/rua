@@ -137,7 +137,7 @@ async def test_a_refusal_and_a_veto_send_no_rows_and_still_return_both_cameras(
 
     refused, vetoed = agent.replies()
     assert world.actions == []
-    assert agent.images() == [IMAGES, IMAGES]
+    assert agent.images() == [2, 2]  # nothing has played: each camera once, now
     assert refused.startswith("Played 0 steps (0.0 s).")
     assert "Refused:" in refused
     assert "x=5" in refused
@@ -248,7 +248,7 @@ async def test_done_ends_motion_for_the_episode(world: World, tmp_path: Path) ->
     assert refused.startswith("Played 0 steps")
     assert "Refused:" in refused
     assert world.actions == []
-    assert agent.images() == [0, IMAGES]
+    assert agent.images() == [0, 2]  # a young episode: each camera once, now
 
 
 def test_the_frame_rate_is_the_one_the_spec_example_counts() -> None:
