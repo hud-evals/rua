@@ -30,10 +30,11 @@ from mcp.types import TextContent
 
 from rua.capabilities import RobotClient
 from rua.environment.control.curve import Veto, through, too_fast
-from rua.environment.control.frames import Frame
+from rua.environment.control.frames import FrameHistory
 from rua.environment.control.keyframes import Call, Refusal, parse
 from rua.environment.control.reply import Content, Outcome, render
 from rua.environment.control.settings import Settings
+from rua.environment.control.settle import Settle, Verdict
 from rua.environment.control.spaces import TOOLS
 from rua.environment.control.tools import (
     DONE_DESCRIPTION,
@@ -112,6 +113,7 @@ class DirectControl:
         self._capability: Capability | None = None
         self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
         self._tick = 0
+        self._history: FrameHistory | None = None  # this episode's frames, by tick
         self._recording = asyncio.Lock()  # one tick is recorded (or the recorder closed) at a time
 
     def attach(self, endpoint: RobotEndpoint) -> DirectControl:
@@ -130,6 +132,7 @@ class DirectControl:
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
         self._spaces = self.embodiment.spaces()
         self._max_ticks = max(1, math.ceil(self.settings.max_call_s * self._rate))
+        self._offsets = self._frame_offsets()
 
         server = FastMCP(name=self.name)
         for tool in self._tools():
@@ -155,8 +158,23 @@ class DirectControl:
         self._capability = None
 
     def begin_episode(self) -> None:
-        """Forget the last episode's grip command and done state."""
+        """Forget the last episode's grip command, done state and frames."""
         self._episode = _Episode()
+        self._history = None
+
+    def _frame_offsets(self) -> list[int]:
+        """The settings' frame offsets as tick counts. Two offsets must not share a tick."""
+        history = self.settings.frame_history
+        if self.settings.frame_unit == "steps":
+            offsets = [round(offset) for offset in history]
+        else:
+            offsets = [round(offset * self._rate) for offset in history]
+        if len(set(offsets)) < len(offsets):
+            raise ValueError(
+                f"frame_history {history} in {self.settings.frame_unit} gives the ticks {offsets} "
+                f"at {self._rate:g} Hz. Each offset needs its own tick."
+            )
+        return offsets
 
     async def end_episode(self) -> None:
         """Close the episode's trace telemetry. A move still playing stops recording."""
@@ -222,6 +240,8 @@ class DirectControl:
         space = self._spaces[space_name]
         began = time.perf_counter()
         wire = 0.0
+        played = 0
+        verdict: Verdict | None = None
         # One short wire connection per call: the sim is frozen while the model thinks.
         async with self._lock:
             client = await RobotClient.connect(self._robot)
@@ -230,25 +250,48 @@ class DirectControl:
                 obs = await client.get_observation()
                 wire += time.perf_counter() - mark
                 await self._open_recording(obs)
+                history = self._history
+                if history is None:
+                    history = self._history = FrameHistory(self._offsets)
+                if len(history) == 0:
+                    history.push(self._cameras_of(obs))
                 measured = self.embodiment.measure(obs["data"])
                 outcome, rows, grip_at = self._plan(
                     tool, space, space_name, waypoints, note, obs, measured
                 )
-                played = 0
-                for row in rows[: self._max_ticks]:
+                watch = None
+                if self.settings.settle and outcome.target is not None:
+                    watch = Settle(space, outcome.target, self._rate)
+                    watch.observe(measured[space_name])
+
+                async def send(row: NDArray[np.float64]) -> None:
+                    nonlocal obs, wire, played
                     mark = time.perf_counter()
                     await client.send_action(row)
                     obs = await client.get_observation()
                     wire += time.perf_counter() - mark
                     await self._record(obs)
+                    history.push(self._cameras_of(obs))
                     played += 1
+
+                for row in rows[: self._max_ticks]:
+                    await send(row)
+                    if watch is not None:
+                        watch.observe(self.embodiment.measure(obs["data"])[space_name])
                     if obs["terminated"]:
                         break
+                if watch is not None and played == len(rows) and not obs["terminated"]:
+                    while played < self._max_ticks and verdict is None:
+                        await send(rows[-1])
+                        verdict = watch.hold(self.embodiment.measure(obs["data"])[space_name])
+                        if obs["terminated"]:
+                            break
             finally:
                 await client.close()
-        cut = len(rows) > played and not obs["terminated"]
+        ended = obs["terminated"]
+        cut = not ended and (len(rows) > played or (watch is not None and verdict is None))
         if played and grip_at is not None:
-            self._episode.grip = float(grip_at[played - 1])
+            self._episode.grip = float(grip_at[min(played, len(grip_at)) - 1])
         if played:
             outcome = Outcome(
                 "cut_short" if cut else "played",
@@ -258,13 +301,16 @@ class DirectControl:
                 space=space_name,
                 target=outcome.target,
                 limit_s=self.settings.max_call_s,
+                settle=None if cut else verdict,
             )
-        frames = [
-            Frame(camera.rsplit("/", 1)[-1], 0.0, obs["data"][camera]) for camera in self._cameras
-        ]
-        reply = render(outcome, self.embodiment.measure(obs["data"]), frames, self._spaces)
+        reply = render(
+            outcome, self.embodiment.measure(obs["data"]), history.pick(self._rate), self._spaces
+        )
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
+
+    def _cameras_of(self, obs: dict[str, Any]) -> dict[str, NDArray[np.uint8]]:
+        return {camera.rsplit("/", 1)[-1]: obs["data"][camera] for camera in self._cameras}
 
     def _plan(
         self,

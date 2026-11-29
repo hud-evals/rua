@@ -200,3 +200,5 @@ def real_machine_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 
 # The YAM sim needs the optional ``yam`` extra.
 collect_ignore = [] if importlib.util.find_spec("mujoco") else ["test_direct_control.py"]
+if importlib.util.find_spec("mujoco"):
+    from tests.yam_rig import world  # noqa: F401

@@ -9,31 +9,23 @@ told, and what it saw.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
-from hud import Task
-from hud.eval.run import rollout
-from hud.runtime import LocalRuntime
 
-from rua.embodiments.yam import STATE_KEY, YamEmbodiment
-from rua.embodiments.yam_sim import RATE, YamReach
-from rua.environment import DirectControl
+from rua.embodiments.yam_sim import RATE
 from rua.environment.control import Settings
 
-from .sims import ScriptedLLM, arm_env, move, yam_sim
+from .sims import move
+from .yam_rig import World, drive, hand_of, line
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
-
-    from hud import Trace
 
 pytestmark = pytest.mark.yam
 
-CAMERAS = 2
+IMAGES = 6  # two cameras at three offsets
 SPEC_EXAMPLE = {
     "t": 4.0,
     "x": 0.40,
@@ -44,64 +36,6 @@ SPEC_EXAMPLE = {
     "yaw": 90,
     "grip": 1.0,
 }
-
-
-class Logged(YamReach):
-    """``YamReach`` that keeps every action row it was sent.
-
-    After ``shove_at`` rows, joint 1 reads 0.2 rad off its command, as if the arm were pushed.
-    """
-
-    def __init__(self, *, shove_at: int | None = None, **build: Any) -> None:
-        super().__init__(**build)
-        self.actions: list[np.ndarray] = []
-        self.shove_at = shove_at
-        self.shove = 0.0
-
-    def _observation(self) -> dict[str, Any]:
-        obs = super()._observation()
-        obs["observation/state"][0] += self.shove
-        return obs
-
-    def step(self, action: Any) -> Any:
-        self.actions.append(np.array(action, dtype=np.float64))
-        if self.shove_at is not None and len(self.actions) == self.shove_at:
-            self.shove = 0.2
-        return super().step(action)
-
-
-@dataclass
-class World:
-    env: Logged | None = None
-    embodiment: YamEmbodiment | None = None
-
-    @property
-    def actions(self) -> list[np.ndarray]:
-        assert self.env is not None
-        return self.env.actions
-
-
-@pytest.fixture
-def world() -> World:
-    return World(embodiment=YamEmbodiment())
-
-
-async def drive(
-    world: World,
-    tmp_path: Path,
-    *calls: tuple[str, dict[str, Any]] | Callable[[], None],
-    settings: Settings | None = None,
-    **build: Any,
-) -> tuple[ScriptedLLM, Trace]:
-    def make() -> Logged:
-        world.env = Logged(**build)
-        return world.env
-
-    agent = ScriptedLLM(*calls)
-    control = DirectControl(YamEmbodiment(), settings=settings)
-    async with arm_env(yam_sim(tmp_path, make), control) as env:
-        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
-    return agent, trace
 
 
 def strict(schema: dict[str, Any]) -> bool:
@@ -116,19 +50,6 @@ def strict(schema: dict[str, Any]) -> bool:
             return False
     nested = [schema["items"]] if isinstance(schema.get("items"), dict) else []
     return all(strict(sub) for sub in [*nested, *schema.get("anyOf", [])])
-
-
-def line(reply: str, label: str) -> dict[str, float]:
-    """The ``name=value`` pairs of the reply line that starts with ``label``."""
-    (text,) = [row for row in reply.splitlines() if row.startswith(label + ":")]
-    return {name: float(value) for name, value in re.findall(r"(\w+)=(-?[\d.]+)", text)}
-
-
-def hand_of(world: World, row: np.ndarray) -> np.ndarray:
-    """The hand pose a joint row commands."""
-    assert world.embodiment is not None
-    opening = 0.0375 * np.clip(row[6] / 0.041, 0, 1)
-    return world.embodiment.measure({STATE_KEY: np.append(row[:6], opening)})["hand"]
 
 
 async def test_the_default_tools_are_the_three_moves_and_done_and_no_wait(
@@ -191,7 +112,7 @@ async def test_the_spec_example_plays_sixty_steps_and_ends_on_its_last_keyframe(
     (reply,) = agent.replies()
     assert reply.startswith("Played 60 steps (4.0 s).")
     assert len(world.actions) == 60
-    assert agent.images() == [CAMERAS]
+    assert agent.images() == [IMAGES]
     reached = hand_of(world, world.actions[-1])
     np.testing.assert_allclose(reached[:3], [0.40, 0.10, 0.12], atol=5e-4)
     assert abs(np.degrees(reached[5]) - 90) < 0.5
@@ -200,7 +121,7 @@ async def test_the_spec_example_plays_sixty_steps_and_ends_on_its_last_keyframe(
     assert line(reply, "target (move_to)")["x"] == pytest.approx(0.40)
     gap = line(reply, "gap")
     assert max(abs(gap[axis]) for axis in "xyz") < 0.005
-    assert "camera front, now:" in reply
+    assert "camera front at -0.93 s:" in reply
     assert "camera wrist, now:" in reply
 
 
@@ -216,7 +137,7 @@ async def test_a_refusal_and_a_veto_send_no_rows_and_still_return_both_cameras(
 
     refused, vetoed = agent.replies()
     assert world.actions == []
-    assert agent.images() == [CAMERAS, CAMERAS]
+    assert agent.images() == [IMAGES, IMAGES]
     assert refused.startswith("Played 0 steps (0.0 s).")
     assert "Refused:" in refused
     assert "x=5" in refused
@@ -327,7 +248,7 @@ async def test_done_ends_motion_for_the_episode(world: World, tmp_path: Path) ->
     assert refused.startswith("Played 0 steps")
     assert "Refused:" in refused
     assert world.actions == []
-    assert agent.images() == [0, CAMERAS]
+    assert agent.images() == [0, IMAGES]
 
 
 def test_the_frame_rate_is_the_one_the_spec_example_counts() -> None:
