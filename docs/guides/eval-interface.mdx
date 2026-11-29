@@ -58,8 +58,8 @@ len(trajectory.steps)  # 2
 trajectory.last.text  # "x=3.0"
 ```
 
-An episode ends when the robot reports `done`, the agent returns `None`, or `max_steps` (50 by default) is
-reached. `run` raises `ValueError` if the agent calls a tool the robot does not offer:
+An episode ends when the robot reports `done`, the agent returns `None`, or `max_steps` is reached (there
+is no cap by default). `run` raises `ValueError` if the agent calls a tool the robot does not offer:
 
 ```text
 ValueError: unknown tool 'jump'; robot offers ['move_by']

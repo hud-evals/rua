@@ -50,6 +50,11 @@ def test_max_steps():
     assert len(t.steps) == 3
 
 
+def test_no_cap_by_default():
+    t = run(moves(*[0.0] * 200), Slider())
+    assert len(t.steps) == 200
+
+
 def test_unknown_tool():
     with pytest.raises(ValueError):
         run(ScriptedAgent([Action("jump")]), Slider())

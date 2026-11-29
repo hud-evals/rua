@@ -56,4 +56,4 @@ A reply holds an image per camera for each frame in the history, the measured st
 
 `image_turns` is not a setting. It is an argument of `rua.agents.create_direct_agent`, which keeps the images of the last 10 turns by default and works with Claude agents only today.
 
-The turn budget and the sim-time limit belong to the environment's author, and the agent is not told either.
+An episode has no limit of rua's own. If a benchmark's standard implementation has a time limit, the environment states it in the task prompt, since rua cannot know it. `max_turns` caps the model's turns, and the agent is not told it.

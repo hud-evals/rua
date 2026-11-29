@@ -95,9 +95,9 @@ Replays `actions` in order, then returns `None`.
 ## `run`
 
 ```python
-run(agent: Agent, robot: Robot, max_steps: int = 50) -> Trajectory
+run(agent: Agent, robot: Robot, max_steps: int | None = None) -> Trajectory
 ```
 
 Plays one episode: calls `robot.tools()` and `robot.reset()`, then alternates `agent.act` and `robot.step`. It
-ends when an observation has `done=True`, the agent returns `None`, or `max_steps` steps have run. Raises
+ends when an observation has `done=True`, the agent returns `None`, or `max_steps` steps have run (there is no cap by default). Raises
 `ValueError` when the agent names a tool the robot did not offer.

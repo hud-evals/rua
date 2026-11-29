@@ -161,6 +161,19 @@ async def test_a_single_env_custom_bridge_is_driven_until_the_sim_ends_the_episo
     assert adapter.wired[0]["state"].tolist() == [1.0, 0.0]
 
 
+async def test_an_agent_without_a_cap_runs_until_the_sim_ends_the_episode() -> None:
+    class Uncapped(EchoAgent):
+        max_steps = None
+
+    assert RobotAgent.max_steps is None
+
+    async with stub_episode(StubSim(), "stub-sim") as runtime:
+        task = Task(env="stub-sim", id="episode", args={"goal": "lift"})
+        trace = await rollout(task, Uncapped(EchoAdapter()), runtime=runtime)
+
+    assert trace.reward == EPISODE_TICKS
+
+
 async def test_a_gym_env_behind_a_prewritten_contract_is_wired_from_the_contract(
     tmp_path: Path,
 ) -> None:
