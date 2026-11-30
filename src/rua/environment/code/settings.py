@@ -31,6 +31,8 @@ class CodeSettings:
 
     control: Settings = field(default_factory=Settings)
     sandbox: SandboxMode = "auto"
+    sandbox_memory_mb: int = 4096
+    sandbox_file_mb: int = 1024
     cell_timeout_s: float = 300.0
     output_chars: int = 20000
     max_images_per_cell: int = 8
@@ -59,6 +61,8 @@ class CodeSettings:
             raise ValueError(f"sandbox must be one of {get_args(SandboxMode)}")
         if self.cell_timeout_s <= 0:
             raise ValueError("cell_timeout_s must be positive")
+        if self.sandbox_memory_mb < 64 or self.sandbox_file_mb < 1:
+            raise ValueError("sandbox_memory_mb must be at least 64 and sandbox_file_mb at least 1")
         if self.output_chars < 1 or self.max_images_per_cell < 0:
             raise ValueError("output_chars must be at least 1 and max_images_per_cell at least 0")
         for name in ("segment_url", "track_url", "depth_url"):
@@ -120,6 +124,8 @@ def _flag(raw: str) -> bool:
 
 _PARSERS = {
     "sandbox": str.strip,
+    "sandbox_memory_mb": int,
+    "sandbox_file_mb": int,
     "cell_timeout_s": float,
     "output_chars": int,
     "max_images_per_cell": int,

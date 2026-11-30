@@ -11,7 +11,7 @@ import pytest
 from rua.agents import overview
 from rua.agents.code import overview as code_overview
 from rua.embodiments.yam import YamEmbodiment
-from rua.environment.code import REQUESTS, CodeControl, CodeSettings, manual_text
+from rua.environment.code import REQUESTS, CodeControl, CodeSettings, manual_text, sandbox
 from rua.environment.control import Settings
 
 from .code_rig import CodeWorld, cell, code_env, replies
@@ -24,6 +24,8 @@ def test_the_defaults_are_the_plans() -> None:
     assert dataclasses.asdict(CodeSettings()) == {
         "control": dataclasses.asdict(Settings()),
         "sandbox": "auto",
+        "sandbox_memory_mb": 4096,
+        "sandbox_file_mb": 1024,
         "cell_timeout_s": 300.0,
         "output_chars": 20000,
         "max_images_per_cell": 8,
@@ -69,13 +71,11 @@ def test_a_bad_variable_names_itself(variable: str, value: str) -> None:
         CodeSettings.from_env({variable: value})
 
 
-def test_auto_and_none_run_as_none_and_bwrap_is_not_built_in_yet() -> None:
-    assert CodeControl(YamEmbodiment()).sandbox_mode == "none"
+def test_none_always_runs_as_none_and_auto_runs_as_what_resolves() -> None:
     assert (
         CodeControl(YamEmbodiment(), settings=CodeSettings(sandbox="none")).sandbox_mode == "none"
     )
-    with pytest.raises(RuntimeError, match="bwrap"):
-        CodeControl(YamEmbodiment(), settings=CodeSettings(sandbox="bwrap"))
+    assert CodeControl(YamEmbodiment()).sandbox_mode == sandbox.resolve("auto")
 
 
 def test_core_serves_three_requests_and_the_manual_has_its_basics() -> None:
