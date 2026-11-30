@@ -358,11 +358,17 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
     assert [caption for caption, _ in first.images] == ["image images/001.png: before"]
     assert (second.body["steps"], third.body["steps"]) == (45, 75)
     assert trace.reward == 1.0
+    failure = sandbox.unavailable()
+    ran_under = (
+        {"sandbox": "bwrap"}
+        if failure is None
+        else {"sandbox": "none", "sandbox_fallback": failure}
+    )
     assert world.results == [
         {
             "score": 1.0,
             "success": True,
-            "sandbox": sandbox.resolve("auto"),
+            **ran_under,
             "cells": 3,
             "kernels_started": 1,
             "robot_calls": {"total": 5, "most_in_one_cell": 3, "rejected": 0, "uncorrected": 0},
