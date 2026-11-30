@@ -13,7 +13,9 @@ steps the cell played. Images follow only if the cell called `show(image)`.
 - `robot.spec` is the robot's parts with ranges, units and frames. `print(robot.spec)` shows
   the text; `robot.spec.parts` has the same as data, and `robot.spec.control_rate` is the rate.
 - `robot.observe()` returns an `Observation` and plays nothing. `.state` maps each part to its
-  dimensions and values, in the units of `robot.move`. `.cameras` maps a camera name to a
+  measured state as a move's reply shows it, in the units of `robot.move`. A part is not always
+  a flat dict of its dimensions: a hand part nests them, so the arm's height can be
+  `state['arm']['pose']['z']`. Print `obs.state` once to see how it is laid out. `.cameras` maps a camera name to a
   `Camera` whose `.rgb` is a height x width x 3 uint8 array. `.t` is the episode seconds and
   `.step` the steps played. A `Camera` has more fields (`depth`, `K`, `pose`) that are `None`
   until the robot gives them.

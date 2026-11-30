@@ -13,8 +13,9 @@ and any task.
 
 1. Read `print(robot.spec)` once: each part's space, frame, dimensions, ranges and units. Angles in
    `robot.move` are degrees. A `grip` part is one number, 0 open to 1 closed.
-2. Look first. In the first cell call `obs = robot.observe()`, print `obs.state` and `show` every
-   camera in `obs.cameras`. Say what each camera shows and where the hand, the objects and the goal
+2. Look first. In the first cell call `obs = robot.observe()`, print `obs.state` (print it whole once:
+   it nests a hand part's numbers, so index it only after you have seen its layout) and `show`
+   every camera in `obs.cameras`. Say what each camera shows and where the hand, the objects and the goal
    are in the robot's frame. Images are the only way to learn where an object is. The state tells you
    where the robot is, never where an object is.
 3. Keep your first move small: one part, a short safe distance, one axis. Print the result's gap and
