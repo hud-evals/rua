@@ -35,15 +35,6 @@ def overview(settings: CodeSettings, spec: RobotSpec) -> str:
         f"the call, and names the parts it moves. {motion_text(spec)} A call that is refused or "
         "vetoed raises, the robot does not move, and the reason says why. Read the reason and "
         "move again. `robot.observe()` returns the state and the cameras and moves nothing.",
-        *(
-            [
-                "`robot.preview(keyframes)` checks keyframes the way `robot.move` does and moves "
-                "nothing. It returns `ok` and the reason instead of raising, and `min_duration_s` "
-                "when the motion is too fast, so you can test a motion before you play it."
-            ]
-            if settings.preview
-            else []
-        ),
         "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
         "This robot's parts, with each dimension's range and unit:\n" + "\n".join(part_lines(spec)),
         frames_text(spec),

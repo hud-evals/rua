@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from rua.agents.code import overview
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
 from rua.environment.code import REQUESTS, CodeSettings, manual_text
@@ -214,8 +213,14 @@ async def test_the_flag_defaults_on_and_comes_from_rua_cc_preview() -> None:
     assert not REQUESTS["preview"].enabled(CodeSettings(preview=False))
 
 
-def test_the_prompt_names_preview_only_when_it_is_served() -> None:
-    spec = YamEmbodiment().spec()
+async def test_the_python_tool_names_preview_only_when_it_is_served(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell("1"))
+    assert "`robot.preview(keyframes)`" in agent.descriptions["python"]
 
-    assert "`robot.preview(keyframes)`" in overview(CodeSettings(), spec)
-    assert "preview" not in overview(CodeSettings(preview=False), spec)
+    (tmp_path / "b").mkdir()
+    async with code_env(CodeWorld(), tmp_path / "b", settings=CodeSettings(preview=False)) as run:
+        agent, _ = await run(cell("1"))
+    assert "preview" not in agent.descriptions["python"]

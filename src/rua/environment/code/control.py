@@ -71,6 +71,10 @@ PYTHON_DESCRIPTION = (
     "is numpy, and `show(image)` puts an image in the reply. `MANUAL.md` in the working "
     "directory documents every call."
 )
+PREVIEW_HINT = (
+    " `robot.preview(keyframes)` checks keyframes the way `robot.move` does and moves nothing: "
+    "it returns `ok`, the reason and `min_duration_s` instead of raising."
+)
 VIEW_IMAGE_DESCRIPTION = "Show an image saved in the working directory, by its path."
 _REJECTED = ("Refused", "Vetoed")
 _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
@@ -361,7 +365,7 @@ class CodeControl(DirectControl):
         return [
             _SchemaTool(
                 name="python",
-                description=PYTHON_DESCRIPTION,
+                description=PYTHON_DESCRIPTION + (PREVIEW_HINT if self.code.preview else ""),
                 parameters=object_schema(properties),
                 fn=self._python,
             ),
