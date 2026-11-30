@@ -13,8 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from anthropic.types.beta import BetaTextBlock, BetaToolUseBlock
 
-from rua.agents import create_code_agent
-from rua.agents.code import overview
+from rua.agents.code import create_code_agent, overview
 from rua.agents.direct import OPENAI_LIMITATION
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK

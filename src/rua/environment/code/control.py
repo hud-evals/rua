@@ -247,7 +247,8 @@ class CodeControl(DirectControl):
 
     async def start(self, robot: Capability) -> Capability:
         # Direct control builds its server inside start, so that is where the server class is
-        # swapped, for the one call, without editing it.
+        # swapped, without editing it. The swap is undone by ``_tools``, which runs right after
+        # the server is built with no await in between, so no other control's start sees it.
         served = direct.FastMCP
         direct.FastMCP = _StreamingServer  # type: ignore[misc]
         try:
@@ -306,6 +307,8 @@ class CodeControl(DirectControl):
         await super().end_episode()
 
     def _tools(self) -> list[Tool]:
+        if direct.FastMCP is _StreamingServer:
+            direct.FastMCP = FastMCP  # type: ignore[misc]
         inherited = super()._tools()
         self._move_tool = next(tool for tool in inherited if tool.name == "move")
         properties: dict[str, Any] = {
