@@ -332,7 +332,12 @@ class ContractEmbodiment:
         return rows
 
     def _within(self, rows: NDArray[np.float64], curve: Curve) -> NDArray[np.float64] | Veto:
-        low, high = self._low[self._checked], self._high[self._checked]
+        """Veto rows outside the controller's limits. An absolute column measured past a limit
+        may stay out as far as it was, so a call can bring it back inside."""
+        low, high = self._low, self._high
+        if not self._delta and self._native is not None:
+            low, high = np.minimum(low, self._native), np.maximum(high, self._native)
+        low, high = low[self._checked], high[self._checked]
         values = rows[:, self._checked]
         outside = (values < low - _LIMIT_SLACK) | (values > high + _LIMIT_SLACK)
         if not outside.any():
@@ -343,11 +348,23 @@ class ContractEmbodiment:
         part = "gripper" if column == self._grip else "arm"
         keyframe = int(curve.keyframes_at(curve.times[tick]))
         return Veto(
-            f"{part}, keyframe {keyframe}: {self._names[column]} would need a {what} of "
+            f"{part}, keyframe {keyframe}: {self._dimension(column)} would need a {what} of "
             f"{rows[tick, column]:.4g} at "
             f"step {tick + 1}, outside the controller's limits of "
             f"{self._low[column]:.4g} to {self._high[column]:.4g}."
         )
+
+    def _dimension(self, column: int) -> str:
+        """The tool's name for a contract column, or what it moves when no one name fits."""
+        if column == self._grip:
+            return "grip"
+        if self._joint_mode:
+            return f"j{self._joints.index(column) + 1}"
+        if column in self._position.values() and self._base is None:
+            return next(axis for axis, c in self._position.items() if c == column)
+        if column in self._position.values():
+            return "the hand position"
+        return "the hand rotation"
 
 
 def _served(full: list[Dim], wanted: list[str] | None, columns: Mapping[str, str]) -> list[int]:

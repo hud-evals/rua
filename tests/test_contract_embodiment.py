@@ -212,8 +212,43 @@ async def test_a_step_beyond_the_controllers_per_step_box_is_vetoed() -> None:
 
     (body,) = agent.bodies()
     assert (body["status"], body["steps"]) == ("vetoed", 0)
-    assert body["reason"].startswith("arm, keyframe 1: dx would need a step")
+    assert body["reason"].startswith("arm, keyframe 1: x would need a step")
     assert sim.actions == []
+
+
+async def test_a_grip_set_again_while_an_object_blocks_it_stays_closed() -> None:
+    def blocked(_: Arm, action: np.ndarray) -> np.ndarray:
+        return np.minimum(action, [np.inf, np.inf, np.inf, 0.41])
+
+    names = [*XYZ, "gripper"]
+    sim = Arm(
+        contract("ee_abs", [-1.0] * 3 + [0.0], [1.0] * 3 + [1.0], names),
+        [0.3, 0.0, 0.2, 0.0],
+        blocked,
+    )
+
+    await drive(
+        sim,
+        embodiment_of(sim),
+        move({"t": 1.0, "gripper": 1.0}),
+        move({"t": 1.0, "arm": {"z": 0.3}, "gripper": 1.0}),
+    )
+
+    lift = np.array(sim.actions[10:])
+    np.testing.assert_allclose(lift[:, 3], 1.0)
+    assert lift[-1, 2] == pytest.approx(0.3)
+
+
+async def test_a_value_measured_past_a_limit_may_be_brought_back_inside() -> None:
+    names = [*XYZ, "gripper"]
+    sim = Arm(
+        contract("ee_abs", [-1.0] * 3 + [0.0], [1.0] * 3 + [1.0], names), [0.3, -1.005, 0.2, 0.0]
+    )
+
+    agent = await drive(sim, embodiment_of(sim), move({"t": 1.0, "arm": {"y": -0.9}}))
+
+    assert agent.bodies()[0]["status"] == "completed"
+    assert sim.actions[-1][1] == pytest.approx(-0.9)
 
 
 async def test_a_rotated_base_frame_turns_base_x_into_native_y() -> None:

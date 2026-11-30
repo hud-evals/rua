@@ -237,3 +237,16 @@ def test_a_first_keyframe_at_t_zero_is_refused_with_the_reason(spec, start):
     assert isinstance(refusal, Refusal)
     assert "keyframe 1: t=0 must be above 0" in refusal.reason
     assert "call start, where the robot already is" in refusal.reason
+
+
+def test_a_grip_the_call_sets_starts_from_its_last_command_and_an_arm_from_where_it_is(spec, start):
+    measured = start.copy()
+    measured[6] = 0.41
+    held = measured.copy()
+    held[[2, 6]] = [0.13, 1.0]
+    keyframes = [{"t": 1.0, "arm": {"z": 0.2}, "gripper": 1.0}]
+    call = as_call(
+        parse(keyframes, None, spec=spec, start=measured, held=held, settings=Settings(), rate=RATE)
+    )
+    assert call.start[6] == 1.0
+    assert call.start[2] == measured[2]
