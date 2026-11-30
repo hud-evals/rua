@@ -53,10 +53,19 @@ class Wheels:
         return curve.poses
 
 
-async def drive(*calls: Any) -> tuple[Arm, ScriptedLLM]:
+class WheelsOnATrunk(Wheels):
+    """``Wheels`` that also reports a trunk no part commands."""
+
+    def report(
+        self, state: Mapping[str, NDArray[Any]]
+    ) -> Mapping[str, Mapping[str, Mapping[str, float]]]:
+        return {"base": {"pose_odom": {"x": 0.1}}, "trunk": {"orientation": {"roll": 2.0}}}
+
+
+async def drive(*calls: Any, embodiment: Wheels | None = None) -> tuple[Arm, ScriptedLLM]:
     sim = Arm(contract("joint_pos", [-0.5, -2.0], [0.5, 2.0], ["vx", "wz"]))
     agent = ScriptedLLM(*calls)
-    async with arm_env(sim, DirectControl(Wheels())) as env:
+    async with arm_env(sim, DirectControl(embodiment or Wheels())) as env:
         await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
     return sim, agent
 
@@ -91,6 +100,15 @@ async def test_a_ramp_too_steep_for_the_acceleration_limit_is_vetoed_with_a_time
     assert "accelerates too hard" in body["reason"]
     assert "at least 1.01 s" in body["reason"]
     assert sim.actions == []
+
+
+async def test_a_readout_of_no_part_shows_under_state_and_a_part_readout_in_its_part() -> None:
+    _, agent = await drive(move({"t": 1.0, "base": {"vx": 0.2}}), embodiment=WheelsOnATrunk())
+
+    (body,) = agent.bodies()
+    assert body["parts"]["base"]["pose_odom"] == {"x": 0.1}
+    assert sorted(body["parts"]) == ["base"]
+    assert body["state"] == {"trunk": {"orientation": {"roll": 2.0}}}
 
 
 async def test_the_next_call_ramps_from_the_measured_velocity() -> None:

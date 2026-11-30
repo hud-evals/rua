@@ -47,7 +47,7 @@ A reply opens with a JSON block, then a caption and an image per camera for each
 {"status": "completed", "elapsed_s": 2.0, "steps": 30, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3, "y": 0.0, "z": 0.15, "roll": -180.0, "pitch": -0.3, "yaw": 0.0}, "gap": {"pos_mm": 0.5, "rot_deg": 0.3}}, "gripper": {"grip": 0.94, "gap": 0.06}}}
 ```
 
-`status` is `completed`, `cut_short`, `refused`, `vetoed` or `ended`. `reason` is set on a refusal or veto, and `settle` when `settle` is on. Each part reports its measured state, and the gap to its target when it had one. A move ends when its last setpoint plays, and the next one starts from the measured state.
+`status` is `completed`, `cut_short`, `refused`, `vetoed` or `ended`. `reason` is set on a refusal or veto, and `settle` when `settle` is on. Each part reports its measured state, and the gap to its target when it had one. Readouts of something no part commands, such as a legged robot's trunk, go under `state`. A move ends when its last setpoint plays, and the next one starts from the measured state.
 
 | Case | Result |
 |------|--------|

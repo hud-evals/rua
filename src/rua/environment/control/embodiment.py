@@ -33,7 +33,8 @@ class Embodiment(Protocol):
     ) -> Mapping[str, Mapping[str, Mapping[str, float]]]:
         """Extra labelled readouts per part, in interface units (degrees).
 
-        For example ``{"arm": {"joints": {"j1": 12.0}}}``.
+        For example ``{"arm": {"joints": {"j1": 12.0}}}``. A key that names no part, such as a
+        trunk no part commands, is shown under the reply's ``state``.
         """
         ...
 
