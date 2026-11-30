@@ -28,6 +28,7 @@ def test_the_defaults_are_the_plans() -> None:
         "output_chars": 20000,
         "max_images_per_cell": 8,
         "step": False,
+        "hybrid": False,
     }
 
 

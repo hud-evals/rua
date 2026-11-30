@@ -48,7 +48,7 @@ from rua.environment.control.reply import Content, Outcome, render
 from rua.environment.control.tools import NOTE, bounds, describe, object_schema
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     from fastmcp.tools import Tool
     from hud.capabilities import Capability
@@ -127,6 +127,7 @@ MANUAL: list[tuple[str, Callable[[CodeSettings], bool]]] = [
     # preview: ("preview", lambda s: s.preview),
     ("step", lambda s: s.step),
     ("cameras", lambda _settings: True),
+    ("hybrid", lambda s: s.hybrid),
 ]
 
 
@@ -233,6 +234,7 @@ class CodeControl(DirectControl):
         self._session: _Session | None = None
         self._episodes = 0
         self._calls: list[tuple[int, str, str | None]] = []
+        self.move_tool_calls = 0
 
     @property
     def rate(self) -> float:
@@ -265,12 +267,15 @@ class CodeControl(DirectControl):
     def result_extra(self) -> dict[str, Any]:
         """What an episode result records: the sandbox mode that ran and the cells played.
         An env passes it on: ``endpoint.result(**control.result_extra())``."""
-        return {
+        extra: dict[str, Any] = {
             "sandbox": self.sandbox_mode,
             "cells": self.cells_run,
             "kernels_started": self.kernels_started,
             "robot_calls": self.call_summary(),
         }
+        if self.code.hybrid:
+            extra["move_tool_calls"] = self.move_tool_calls
+        return extra
 
     def call_summary(self) -> dict[str, int]:
         """What this episode's cells asked of the robot: calls, the most in one cell, the moves
@@ -302,6 +307,7 @@ class CodeControl(DirectControl):
         self._episodes += 1
         self.cells_run = 0
         self.kernels_started = 0
+        self.move_tool_calls = 0
         self._calls = []
 
     async def end_episode(self) -> None:
@@ -337,8 +343,53 @@ class CodeControl(DirectControl):
                 ),
                 fn=self._view_image,
             ),
+            *([self._hybrid_move()] if self.code.hybrid else []),
             *(tool for tool in inherited if tool.name != "move"),
         ]
+
+    def _hybrid_move(self) -> Tool:
+        """Direct control's ``move`` for the agent to call, which takes its turn between cells.
+
+        ``robot.move`` keeps calling the parent's own tool, inside the cell that holds the turn.
+        """
+        parent = self._move_tool
+        return _SchemaTool(
+            name=parent.name,
+            description=parent.description,
+            parameters=parent.parameters,
+            fn=self._move_call,
+            refuse=self._refuse_call,
+        )
+
+    async def _move_call(self, keyframes: list[dict[str, Any]], note: str | None = None) -> Content:
+        async with self._between_cells():
+            self.move_tool_calls += 1
+            return await self._move(keyframes, note)
+
+    async def _refuse_call(self, reason: str) -> Content:
+        async with self._between_cells():
+            self.move_tool_calls += 1
+            return await self._refuse(reason)
+
+    @contextlib.asynccontextmanager
+    async def _between_cells(self) -> AsyncIterator[None]:
+        """Hold the episode's turn: a ``move`` call starts only when no cell is running, and a
+        cell starts only when no ``move`` call is playing. Turns go in the order they asked."""
+        turn = (await self._open()).cells
+        acquiring = asyncio.ensure_future(turn.acquire())
+        beats = 0
+        try:
+            while not (await asyncio.wait({acquiring}, timeout=HEARTBEAT_S))[0]:
+                beats += 1
+                await _heartbeat(f"a cell is still running ({beats * HEARTBEAT_S:.0f} s)")
+        except BaseException:
+            if not acquiring.cancel() and not acquiring.cancelled():
+                turn.release()
+            raise
+        try:
+            yield
+        finally:
+            turn.release()
 
     def spec_payload(self) -> dict[str, Any]:
         """``robot.spec``: the move tool's text for the parts, and the parts as data."""

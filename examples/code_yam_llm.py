@@ -15,8 +15,13 @@ The run passes when all of these hold, and the script exits 1 when one does not:
   refused, and none was left standing (``robot_calls.uncorrected`` is 0).
 
 Each episode's result also has ``sim``: what the sim itself did, read from its own state (the
-most each arm joint moved, the cube's heights, how far it slid, the rows it was sent). It reports
-the job link, the success count, and the tokens the agent used. Give ``--price-in``
+most each arm joint moved, the cube's heights, how far it slid, the rows it was sent).
+
+With ``--hybrid`` (or ``RUA_CC_HYBRID=1``) the agent also has the direct ``move`` tool. The run
+then passes on one success alone, and it reports how many episodes used each tool: ``python``
+(a cell ran) and ``move`` (the tool was called).
+
+It reports the job link, the success count, and the tokens the agent used. Give ``--price-in``
 and ``--price-out`` (dollars per million tokens) for a cost estimate, and ``--max-cost`` stops
 starting episodes once that estimate is reached. The job page shows the billed cost.
 """
@@ -25,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import json
 import os
 import sys
@@ -110,9 +116,12 @@ async def run(
     price_in: float | None,
     price_out: float | None,
     max_cost: float,
+    hybrid: bool = False,
 ) -> list[dict[str, Any]]:
     """The episodes' results: ``success``, ``trace``, ``tokens``, and ``robot_calls``."""
     settings = CodeSettings.from_env(os.environ)
+    if hybrid:
+        settings = dataclasses.replace(settings, hybrid=True)
     contract = Path(tempfile.mkdtemp()) / "contract.json"
     contract.write_text(json.dumps(yam_contract()))
     probed: list[Probed] = []
@@ -146,7 +155,7 @@ async def run(
         yield {"prompt": LIFT_TASK.instruction}
         yield {**grade(LIFT_TASK, control.recording), **control.result_extra()}
 
-    job = Job(name=f"code-control-core {model}", group=episodes)
+    job = Job(name=f"code-control-{'hybrid' if hybrid else 'core'} {model}", group=episodes)
     await job_enter(job.id, name=job.name, group=episodes)
     print(f"job: {hud_settings.hud_web_url}/jobs/{uuid.UUID(job.id)}", flush=True)
     results: list[dict[str, Any]] = []
@@ -186,11 +195,13 @@ async def run(
     return results
 
 
-def verdict(results: list[dict[str, Any]]) -> list[str]:
+def verdict(results: list[dict[str, Any]], hybrid: bool = False) -> list[str]:
     """What the run missed of the pass bar; empty when it passed."""
     missed = []
     if not any(result["success"] for result in results):
         missed.append("no episode succeeded")
+    if hybrid:
+        return missed
     if not any(result["robot_calls"]["most_in_one_cell"] >= 2 for result in results):
         missed.append("no cell made two robot calls")
     left = [r["episode"] for r in results if r["robot_calls"]["uncorrected"]]
@@ -205,10 +216,12 @@ def main() -> None:
     parser.add_argument("--episodes", type=int, default=5)
     parser.add_argument("--turns", type=int, default=30, help="the model's turn cap per episode")
     parser.add_argument("--reference", choices=get_args(Reference), default="ee_abs")
+    parser.add_argument("--hybrid", action="store_true", help="also serve the direct move tool")
     parser.add_argument("--price-in", type=float, help="dollars per million prompt tokens")
     parser.add_argument("--price-out", type=float, help="dollars per million completion tokens")
     parser.add_argument("--max-cost", type=float, default=4.5, help="estimated dollars to stop at")
     args = parser.parse_args()
+    args.hybrid = args.hybrid or CodeSettings.from_env(os.environ).hybrid
     results = asyncio.run(
         run(
             args.model,
@@ -218,6 +231,7 @@ def main() -> None:
             args.price_in,
             args.price_out,
             args.max_cost,
+            args.hybrid,
         )
     )
     prompt = sum(r["tokens"]["prompt"] for r in results)
@@ -228,7 +242,14 @@ def main() -> None:
     )
     if args.price_in is not None and args.price_out is not None:
         print(f"estimated cost ${(prompt * args.price_in + completion * args.price_out) / 1e6:.2f}")
-    missed = verdict(results)
+    if args.hybrid:
+        used = {
+            "python": sum(r["cells"] > 0 for r in results),
+            "move": sum(r["move_tool_calls"] > 0 for r in results),
+            "both": sum(r["cells"] > 0 and r["move_tool_calls"] > 0 for r in results),
+        }
+        print(f"episodes that used each tool: {json.dumps(used)} of {len(results)}")
+    missed = verdict(results, args.hybrid)
     print("PASS" if not missed else "FAIL: " + "; ".join(missed))
     sys.exit(1 if missed else 0)
 
