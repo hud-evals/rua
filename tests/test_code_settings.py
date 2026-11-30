@@ -1,0 +1,108 @@
+"""``CodeSettings``, the manual, the prompt and the tool surface that follow from them."""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+from typing import TYPE_CHECKING
+
+import pytest
+
+from rua.agents import overview
+from rua.agents.code import overview as code_overview
+from rua.embodiments.yam import YamEmbodiment
+from rua.environment.code import REQUESTS, CodeControl, CodeSettings, manual_text
+from rua.environment.control import Settings
+
+from .code_rig import CodeWorld, cell, code_env, replies
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def test_the_defaults_are_the_plans() -> None:
+    assert dataclasses.asdict(CodeSettings()) == {
+        "control": dataclasses.asdict(Settings()),
+        "sandbox": "auto",
+        "cell_timeout_s": 300.0,
+        "output_chars": 20000,
+        "max_images_per_cell": 8,
+    }
+
+
+def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -> None:
+    settings = CodeSettings.from_env(
+        {
+            "RUA_CC_CELL_TIMEOUT_S": "90",
+            "RUA_CC_OUTPUT_CHARS": "5000",
+            "RUA_CC_SANDBOX": "none",
+            "RUA_DC_HINDSIGHT": "1",
+            "RUA_CP_CELL_TIMEOUT_S": "1",
+        }
+    )
+
+    assert settings.cell_timeout_s == 90.0
+    assert settings.output_chars == 5000
+    assert settings.sandbox == "none"
+    assert settings.control.hindsight is True
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("RUA_CC_SANDBOX", "docker"),
+        ("RUA_CC_CELL_TIMEOUT_S", "0"),
+        ("RUA_CC_OUTPUT_CHARS", "many"),
+    ],
+)
+def test_a_bad_variable_names_itself(variable: str, value: str) -> None:
+    with pytest.raises(ValueError, match=f"{variable}={value!r}"):
+        CodeSettings.from_env({variable: value})
+
+
+def test_auto_and_none_run_as_none_and_bwrap_is_not_built_in_yet() -> None:
+    assert CodeControl(YamEmbodiment()).sandbox_mode == "none"
+    assert (
+        CodeControl(YamEmbodiment(), settings=CodeSettings(sandbox="none")).sandbox_mode == "none"
+    )
+    with pytest.raises(RuntimeError, match="bwrap"):
+        CodeControl(YamEmbodiment(), settings=CodeSettings(sandbox="bwrap"))
+
+
+def test_core_serves_three_requests_and_the_manual_has_its_basics() -> None:
+    assert set(REQUESTS) == {"spec", "observe", "move"}
+    manual = manual_text(CodeSettings())
+    assert manual.startswith("# Controlling the robot with code")
+    assert "robot.move(keyframes)" in manual
+
+
+def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
+    spec = YamEmbodiment().spec()
+    text = code_overview(CodeSettings(), spec)
+
+    assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text
+    assert "`python`" in text and "`done`" in text and "`MANUAL.md`" in text
+    assert "`hindsight`" not in text
+    assert "`hindsight`" in code_overview(CodeSettings(control=Settings(hindsight=True)), spec)
+    assert "`done`" not in code_overview(CodeSettings(control=Settings(notes=False)), spec)
+    assert not re.search(r"budget|\bturns?\b|remaining|time limit|simulated|wait", text, re.I)
+    assert overview(Settings(), spec) != text
+
+
+async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_path: Path) -> None:
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell("1"))
+    assert "note" in agent.schemas["python"]["properties"]
+
+    (tmp_path / "b").mkdir()
+    quiet = CodeSettings(control=Settings(notes=False))
+    async with code_env(CodeWorld(), tmp_path / "b", settings=quiet) as run:
+        agent, _ = await run(("python", {"code": "1"}))
+    assert "note" not in agent.schemas["python"]["properties"]
+    assert agent.tools == {"python", "view_image"}
+    assert replies(agent)[0].text == "Out: 1"
+
+
+@pytest.fixture
+def world() -> CodeWorld:
+    return CodeWorld()
