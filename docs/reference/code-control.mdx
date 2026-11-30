@@ -53,10 +53,11 @@ An episode starts with the endpoint's `reset` and ends with its `result`. Each e
 |------|-----------|--------------|
 | `python` | `code` (string), `note` (string, when `notes` is on) | Runs one cell in the episode's kernel and returns the reply described below. |
 | `view_image` | `path` (string) | Returns one image saved in the workspace, such as `images/001.png`. A path outside the workspace, a missing file, or a file that is not an image is an error. |
+| `move` | `keyframes`, `note` | Direct control's own tool, with its schema, checks and reply. Served only when `hybrid` is on. |
 | `done` | `reason` | Direct control's own tool. Moves are refused after it. |
 | `hindsight` | | Direct control's own tool, served when `hindsight` is on. |
 
-There is no `move` tool. The agent moves the robot with `robot.move` in a cell.
+`move` is served only when `hybrid` is on. See [hybrid](#hybrid). Otherwise the agent moves the robot with `robot.move` in a cell.
 
 ### The `python` reply
 
@@ -199,6 +200,16 @@ A part or dimension a step leaves out keeps its last command, and a velocity par
 
 When a cell ends, raises or is interrupted, every velocity part ramps to zero at its `max_accel` and the call waits for it to rest. The ticks that takes are part of that cell's `elapsed_s` and `steps`. If the robot cannot be braked, the reply says the velocity parts may still be moving. A robot with no velocity part has nothing to brake.
 
+### Hybrid
+
+With `hybrid` on, the `move` tool is served beside `python`, and `overview` tells the agent so and the manual has a section for it. The tool is direct control's own, so a call plays the same checks and returns the same reply, with the camera frames. `robot.move` is the same motion called from a cell.
+
+- Both set the same commands. A part a call leaves out holds the value the last call set, whichever of the two set it.
+- Calls and cells take turns, in the order they asked. A `move` call starts only when no cell is running, and a cell starts only when no `move` call is playing. While it waits for a long cell, the server sends a progress message every 60 s.
+- A refused or vetoed `move` call is a reply with the reason, like direct control's. `robot.move` raises.
+- A tick played by either is recorded once, in call order, in one recording.
+- `note` follows the `notes` setting, as it does for `python`.
+
 ### `show`
 
 `show(image, caption=None)` saves the image as `images/NNN.png`, numbered across the episode, and returns the path. The reply shows it unless the cell has already shown `max_images_per_cell` images. The path of a later image is in the reply's note and the file is saved either way.
@@ -227,6 +238,7 @@ CodeSettings(
 | `output_chars` | 20000 | Characters of text a reply keeps before the middle is cut. At least 1. |
 | `max_images_per_cell` | 8 | Images a reply shows per cell. 0 shows none. |
 | `step` | `False` | Serve `robot.step`. `RUA_CC_STEP` takes `0`, `1`, `true`, `false`, `yes`, `no`, `on` or `off`. |
+| `hybrid` | `False` | Also serve direct control's `move` tool. `RUA_CC_HYBRID` takes the same values. |
 
 ### The sandbox
 
@@ -241,6 +253,7 @@ With `sandbox` on `auto` or `none`, the kernel is a process of the env's contain
 | `sandbox` | The mode that ran: `none` today. |
 | `cells` | Cells run. |
 | `kernels_started` | Kernels started. More than 1 means a kernel was killed or exited. |
+| `move_tool_calls` | Calls of the `move` tool. Only there when `hybrid` is on. |
 | `robot_calls` | A dict: `total` calls to the robot of any kind, `most_in_one_cell`, `rejected` (moves refused or vetoed), and `uncorrected`. |
 
 `uncorrected` counts the rejected moves that come after the last move that played. A cancelled call counts as a call. An episode with `uncorrected` above 0 ended with the agent's last move still rejected.

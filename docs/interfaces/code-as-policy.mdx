@@ -17,7 +17,7 @@ Each call runs one cell. The reply has what the cell printed, its error if it ra
 | `python(code, note)` | Runs one cell in the episode's kernel. |
 | `view_image(path)` | Shows an image the kernel saved, by its path. |
 
-`done` and `hindsight` are direct control's own tools and work the same way. There is no `move` tool. The agent moves the robot from inside a cell.
+`done` and `hindsight` are direct control's own tools and work the same way. By default there is no `move` tool, and the agent moves the robot from inside a cell. With the `hybrid` setting on, the `move` tool of Direct Control is served beside `python`. See [Moves and code in one episode](#moves-and-code-in-one-episode).
 
 ## A kernel that lasts the episode
 
@@ -102,6 +102,23 @@ robot.Vetoed: arm, keyframe 1: position moves too fast between t=0 s and t=0.1 s
 ## Seeing
 
 The agent sees an image only when a cell calls `show`, which puts it in the reply under a caption that names its saved path. The agent's context keeps the most recent images. Older ones stay on disk, and `view_image` brings one back. A long reply is cut in the middle and the full text is saved in `outputs/`, and the reply names the file.
+
+## Moves and code in one episode
+
+Some motions need no code. With `hybrid` on in `CodeSettings`, the agent also has direct control's `move` tool, with the same keyframes, checks and replies, and the system prompt says so. The agent calls `move` for a motion that needs no code and `python` for the rest. Both play on the same robot and record to the same trace, and each starts where the other stopped. This call and cell lift the cube:
+
+```python
+move(keyframes=[{"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15,
+                                   "roll": 180, "pitch": 0, "yaw": 0}, "gripper": 0.0}])
+```
+
+```python
+robot.move([{"t": 2.0, "arm": {"z": 0.02}}])
+robot.move([{"t": 1.0, "gripper": 1.0}])
+robot.move([{"t": 2.0, "arm": {"z": 0.12}}])
+```
+
+A part a move leaves out holds the value the last move set, whichever of the two set it. The two take turns: a `move` call made while a cell is running starts when the cell ends, and a cell waits for a `move` call that is playing. A refused or vetoed `move` call comes back as a reply with its reason, where `robot.move` raises. Either way the robot does not move. The `move` reply carries the camera images that a cell's reply would not.
 
 ## Reacting between ticks
 
