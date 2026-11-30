@@ -157,6 +157,19 @@ print(point[:3])
 
 The channels are cast to `int` first, because `uint8` arithmetic wraps. Depth is the distance to the nearest surface, so the point lies on the face of the cube toward the camera. A camera on the robot has a new `pose` in every observation, so read it from the observation whose image you use. A camera whose env gives no calibration has `None` in these fields.
 
+## Model services
+
+An env can also point Code Control at model services, small HTTP servers that run beside it. Each one turns on a helper in the kernel. `segment` finds objects in an image, `track` follows points through frames, and a depth service fills in `depth` for a camera that has none. rua does not ship the models. The kernel itself opens no network connection. A helper sends its request to the control, which calls the service.
+
+```python
+found = segment(robot.observe().cameras["front"], "red cube")
+if len(found):
+    ys, xs = np.nonzero(found.masks[0])
+    centre = (xs.mean(), ys.mean())
+```
+
+`segment` returns masks, boxes, scores and labels in the order the model ranks them, and `len(found)` is the number of objects. A helper whose service is not configured is not in the kernel and not in `MANUAL.md`. A service that is down or too slow raises `robot.ServiceError`. The robot and the kernel are not affected, so the cell can carry on without it. A model's answer is an estimate, so the agent should check a mask by eye with `show` before it relies on it.
+
 ## Limitations
 
 - **A move blocks.** `robot.move` returns when the motion has ended, so the code cannot react to a change in the scene mid-move. Look between moves, as in direct control.

@@ -133,7 +133,7 @@ The observation never carries a feature that the contract marks `privileged`.
 | `depth` | Height by width `float32` z-depth in metres, `NaN` where nothing was hit, or `None`. |
 | `depth_source` | `"sensor"` or `"learned"` when `depth` is there, else `None`. |
 
-A field is `None` unless the [camera source](#cameras) gives it.
+A field is `None` unless the [camera source](#cameras) gives it. `depth` and `depth_source` can also come from a [depth service](#learned-depth).
 
 #### `MoveResult`
 
@@ -161,6 +161,8 @@ A move that does not play raises, and the robot does not move. All of these are 
 | `robot.EpisodeOver` | The episode has ended, so the call played nothing. |
 | `robot.CellEnded` | A thread called the robot after its cell ended. |
 | `robot.MoveError` | Any other failure of a request, with `<ExceptionType>: <message>` as the reason. |
+
+`robot.ServiceError` is raised by a [model service](#model-services) that gives no usable answer. It is not a `MoveError`: the robot is unaffected. It has `.reason` and `.service`, the name of the service.
 
 A `robot.move` that is cut short by the call limit is not an error. It returns with `status` `cut_short`.
 
@@ -200,6 +202,52 @@ A part or dimension a step leaves out keeps its last command, and a velocity par
 
 When a cell ends, raises or is interrupted, every velocity part ramps to zero at its `max_accel` and the call waits for it to rest. The ticks that takes are part of that cell's `elapsed_s` and `steps`. If the robot cannot be braked, the reply says the velocity parts may still be moving. A robot with no velocity part has nothing to brake.
 
+### Model services
+
+`segment`, `track` and learned depth call HTTP services that you run and configure in `CodeSettings`. The kernel opens no connection to them. A helper sends its request to the control over the kernel's socket, and the control posts to the URL with a deadline and retries and returns the decoded answer. A helper whose service is not configured is not in the kernel's namespace and not in `MANUAL.md`.
+
+| Setting | Turns on |
+|---------|----------|
+| `segment_url` | `segment`. |
+| `track` and `track_url` | `track`. `track` must be on and `track_url` set. |
+| `learned_depth` and `depth_url` | Learned depth. `learned_depth` must be on and `depth_url` set. |
+
+A URL is `http` or `https`. A flag on without its URL raises a `ValueError`. `service_timeout_s` (60 s) is the whole deadline of one call, and `service_retries` (2) is how many more tries a failed call gets inside it. A `429` or a `5xx` is retried after a pause of 0.25 s that doubles. A connection that fails is retried the same way. Any other status raises at once, with the status and the start of the body. No environment proxy is used. A call that runs out of time raises `robot.ServiceError`.
+
+#### `segment`
+
+```python
+segment(image, text=None, points=None, box=None, point_labels=None) -> Segments
+```
+
+`image` is a `Camera`, an array or a PIL image. Give exactly one of `text` (a short noun phrase), `points` (a list of `[x, y]` pixels, with `point_labels` of 1 for on the object and 0 for off it), or `box` (`[x0, y0, x1, y1]`). Anything else is a `ValueError`.
+
+`Segments` has `masks` (`(n, height, width)` bool at the image's size), `boxes` (`(n, 4)` pixels), `scores` (`(n,)`), `labels` (a list of strings) and `len()`. No object found gives `n = 0`.
+
+#### `track`
+
+```python
+track(frames, points, query_frame=0) -> Tracks
+```
+
+`frames` are at least two images of one camera, in time order and all the same size. `points` is a list of `[x, y]` pixels in frame `query_frame`. `Tracks` has `tracks` (`(frames, points, 2)` pixels) and `visible` (`(frames, points)` bool). Where a point is not visible its track is the model's guess.
+
+#### Learned depth
+
+With a depth service on, `robot.observe()` fills `depth` for each camera that has none, and sets `depth_source` to `"learned"`. A camera with sensor depth keeps it. The service gets the image and `K` when the env gives it. An answer is kept for a camera while its image does not change, and forgotten at the start of an episode. A depth service that fails makes `robot.observe()` raise `robot.ServiceError`.
+
+#### The wire protocol of a service
+
+Every call is `POST <url>` with a JSON body, and the service answers `200` with a JSON body. An **Image** is `{"format": "png", "data": "<base64>"}` at the camera's size. A mask is a PNG of that size where a non-zero pixel is in the mask. Pixels are `[x, y]` from the top left.
+
+| Service | Request | Response |
+|---------|---------|----------|
+| `segment` | `image`, `text`, `points`, `point_labels`, `box`. Exactly one of `text`, `points` and `box` is set, the others are `null`. | `masks` (Images), `boxes`, `scores`, and `labels` (may be left out), one entry per object in ranked order. |
+| `track` | `frames` (Images), `points`, `query_frame`. | `tracks` and `visible`, one row per frame and one entry per point. |
+| `depth` | `image` and `K` (3 by 3, or `null`). | `depth`: `{"dtype": "float32", "shape": [height, width], "data": "<base64>"}`, little-endian, row-major, metres along the camera's axis. |
+
+An answer that does not match raises `robot.ServiceError` and says what was expected.
+
 ### Hybrid
 
 With `hybrid` on, the `move` tool is served beside `python`, and `overview` tells the agent so and the manual has a section for it. The tool is direct control's own, so a call plays the same checks and returns the same reply, with the camera frames. `robot.move` is the same motion called from a cell.
@@ -224,7 +272,9 @@ A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInter
 
 ```python
 CodeSettings(
-    control=Settings(), sandbox="auto", cell_timeout_s=300.0, output_chars=20000, max_images_per_cell=8, step=False
+    control=Settings(), sandbox="auto", cell_timeout_s=300.0, output_chars=20000, max_images_per_cell=8, step=False, hybrid=False,
+    segment_url=None, track=False, track_url=None, learned_depth=False, depth_url=None,
+    service_timeout_s=60.0, service_retries=2,
 )
 ```
 
@@ -239,6 +289,9 @@ CodeSettings(
 | `max_images_per_cell` | 8 | Images a reply shows per cell. 0 shows none. |
 | `step` | `False` | Serve `robot.step`. `RUA_CC_STEP` takes `0`, `1`, `true`, `false`, `yes`, `no`, `on` or `off`. |
 | `hybrid` | `False` | Also serve direct control's `move` tool. `RUA_CC_HYBRID` takes the same values. |
+| `segment_url`, `track`, `track_url`, `learned_depth`, `depth_url` | `None`, `False`, `None`, `False`, `None` | The [model services](#model-services). Each is read from `RUA_CC_<NAME>`, and an empty URL is `None`. |
+| `service_timeout_s` | 60 | Seconds one service call may take, retries included. Must be positive. |
+| `service_retries` | 2 | Extra tries after a failed service call. At least 0. |
 
 ### The sandbox
 
