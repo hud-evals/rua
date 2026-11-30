@@ -160,12 +160,19 @@ class _Kernel:
     process: subprocess.Popen[bytes]
     reader: asyncio.StreamReader
     writer: asyncio.StreamWriter
+    interrupts: socket.socket
+
+    def interrupt(self) -> None:
+        """Raise ``KeyboardInterrupt`` in the cell that is running."""
+        with contextlib.suppress(OSError):
+            self.interrupts.send(b"!")
 
     def kill(self) -> None:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(self.process.pid, signal.SIGKILL)
         self.process.wait()
         self.writer.close()
+        self.interrupts.close()
 
 
 @dataclass
@@ -181,6 +188,12 @@ class _Session:
     active: _Cell | None = None
     count: int = 0
     lost: str | None = None  # why the last kernel is gone, told once in the next reply
+
+    @property
+    def sockets(self) -> Path:
+        """The directory of the request socket, the one place besides the workspace that the
+        kernel is given."""
+        return self.private / "sock"
 
     def close(self) -> None:
         if self.active is not None:
@@ -226,6 +239,11 @@ class CodeControl(DirectControl):
         self.camera_source = cameras
         super().__init__(embodiment, settings=self.code.control, robot=robot, name=name)
         self.sandbox_mode = sandbox.resolve(self.code.sandbox)
+        self.sandbox_fallback = (
+            sandbox.unavailable()
+            if self.code.sandbox == "auto" and self.sandbox_mode == "none"
+            else None
+        )
         self.workspace_root = workspace_root
         self.cells_run = 0
         self.kernels_started = 0
@@ -263,10 +281,12 @@ class CodeControl(DirectControl):
             direct.FastMCP = served  # type: ignore[misc]
 
     def result_extra(self) -> dict[str, Any]:
-        """What an episode result records: the sandbox mode that ran and the cells played.
+        """What an episode result records: the sandbox mode that ran, why ``auto`` fell back to
+        ``none`` when it did, and the cells played.
         An env passes it on: ``endpoint.result(**control.result_extra())``."""
         return {
             "sandbox": self.sandbox_mode,
+            **({"sandbox_fallback": self.sandbox_fallback} if self.sandbox_fallback else {}),
             "cells": self.cells_run,
             "kernels_started": self.kernels_started,
             "robot_calls": self.call_summary(),
@@ -401,9 +421,10 @@ class CodeControl(DirectControl):
             (workspace / folder).mkdir(exist_ok=True)
         (workspace / "MANUAL.md").write_text(manual_text(self.code))
         session = self._session = _Session(workspace, private, owned)
+        session.sockets.mkdir()
         session.server = await asyncio.start_unix_server(
             lambda reader, writer: self._serve(session, reader, writer),
-            path=str(private / "robot.sock"),
+            path=str(session.sockets / "robot.sock"),
         )
         return session
 
@@ -450,30 +471,43 @@ class CodeControl(DirectControl):
 
     async def _launch(self, session: _Session) -> _Kernel:
         parent, child = socket.socketpair()
+        interrupts, interrupted = socket.socketpair()
         served = ",".join(name for name, request in REQUESTS.items() if request.enabled(self.code))
         argv = sandbox.command(
             self.sandbox_mode,
             [
-                sys.executable,
-                "-I",
-                str(HERE / "kernel.py"),
                 "--workspace",
                 str(session.workspace),
                 "--socket",
-                str(session.private / "robot.sock"),
+                str(session.sockets / "robot.sock"),
                 "--channel-fd",
                 str(child.fileno()),
+                "--interrupt-fd",
+                str(interrupted.fileno()),
                 "--enabled",
                 served,
                 "--max-images",
                 str(self.code.max_images_per_cell),
             ],
+            sandbox.Launch(
+                session.workspace,
+                session.sockets,
+                self.code.sandbox_memory_mb,
+                self.code.sandbox_file_mb,
+            ),
         )
-        process = await asyncio.to_thread(_spawn, argv, session, child)
-        child.close()
+        try:
+            process = await asyncio.to_thread(_spawn, argv, session, [child, interrupted])
+        except BaseException:
+            parent.close()
+            interrupts.close()
+            raise
+        finally:
+            child.close()
+            interrupted.close()
         reader, writer = await asyncio.open_unix_connection(sock=parent)
         self.kernels_started += 1
-        return _Kernel(process, reader, writer)
+        return _Kernel(process, reader, writer, interrupts)
 
     async def _python(self, code: str, note: str | None = None) -> Content:
         session = await self._open()
@@ -543,8 +577,7 @@ class CodeControl(DirectControl):
                 beats += 1
                 await _heartbeat(f"the cell is still running ({beats * HEARTBEAT_S:.0f} s)")
             await self._cancel(cell)
-            with contextlib.suppress(ProcessLookupError):
-                kernel.process.send_signal(signal.SIGINT)
+            kernel.interrupt()
             done, _ = await asyncio.wait({waiting}, timeout=INTERRUPT_GRACE_S)
             return (waiting.result() if done else None), True
         finally:
@@ -649,7 +682,9 @@ class CodeControl(DirectControl):
         ]
 
 
-def _spawn(argv: list[str], session: _Session, child: socket.socket) -> subprocess.Popen[bytes]:
+def _spawn(
+    argv: list[str], session: _Session, inherited: list[socket.socket]
+) -> subprocess.Popen[bytes]:
     with (session.private / "kernel.log").open("ab") as log:
         return subprocess.Popen(
             argv,
@@ -658,7 +693,7 @@ def _spawn(argv: list[str], session: _Session, child: socket.socket) -> subproce
             stderr=log,
             env=_clean_env(session.workspace),
             cwd=session.workspace,
-            pass_fds=[child.fileno()],
+            pass_fds=[sock.fileno() for sock in inherited],
             start_new_session=True,
         )
 

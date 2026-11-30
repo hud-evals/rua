@@ -14,7 +14,7 @@ from PIL import Image
 
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment.code import CodeSettings
+from rua.environment.code import CodeSettings, sandbox
 from rua.environment.control import direct
 
 from .code_rig import CodeWorld, cell, code_env, replies
@@ -362,7 +362,7 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
         {
             "score": 1.0,
             "success": True,
-            "sandbox": "none",
+            "sandbox": sandbox.resolve("auto"),
             "cells": 3,
             "kernels_started": 1,
             "robot_calls": {"total": 5, "most_in_one_cell": 3, "rejected": 0, "uncorrected": 0},
