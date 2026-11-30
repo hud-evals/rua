@@ -36,15 +36,15 @@ DOWN = {"roll": 180, "pitch": 0, "yaw": 0}
 def lift(height: float = 0.12) -> list[tuple[str, dict[str, Any]]]:
     """Grasp the cube where it starts, then raise the hand to ``height``."""
     return [
-        move("move_to", {"t": 3.0, "x": 0.35, "y": 0.0, "z": 0.15, "grip": 0.0, **DOWN}),
-        move("move_to", {"t": 2.0, "z": 0.02}),
-        move("move_to", {"t": 1.0, "grip": 1.0}),
-        move("move_to", {"t": 2.0, "z": height}),
+        move({"t": 3.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}, "gripper": 0.0}),
+        move({"t": 2.0, "arm": {"z": 0.02}}),
+        move({"t": 1.0, "gripper": 1.0}),
+        move({"t": 2.0, "arm": {"z": height}}),
     ]
 
 
-def played(replies: list[str]) -> int:
-    return sum(int(n) for n in re.findall(r"^Played (\d+) steps", "\n".join(replies), re.M))
+def played(agent: ScriptedLLM) -> int:
+    return sum(body["steps"] for body in agent.bodies())
 
 
 def ticks_of(world: World) -> list[Tick]:
@@ -64,11 +64,11 @@ async def test_a_lifted_cube_is_a_success(world: World, tmp_path: Path) -> None:
     assert cube_height(ticks[-1]) - cube_height(ticks[0]) >= 0.05
     assert grade(LIFT_TASK, world.control.recording) == {"score": 1.0, "success": True}
     assert trace.reward == 1.0
-    assert played(agent.replies()) == len(ticks)
+    assert played(agent) == len(ticks)
 
 
 async def test_a_cube_left_on_the_table_is_a_failure(world: World, tmp_path: Path) -> None:
-    _, trace = await drive(world, tmp_path, move("move_to", {"t": 1.0, "z": 0.15}), task=LIFT_TASK)
+    _, trace = await drive(world, tmp_path, move({"t": 1.0, "arm": {"z": 0.15}}), task=LIFT_TASK)
 
     assert world.control is not None
     assert grade(LIFT_TASK, world.control.recording) == {"score": 0.0, "success": False}
@@ -80,8 +80,8 @@ async def test_a_cube_lifted_then_dropped_is_a_failure(world: World, tmp_path: P
         world,
         tmp_path,
         *lift(),
-        move("move_to", {"t": 1.0, "grip": 0.0}),
-        move("move_to", {"t": 2.0, "z": 0.08}),
+        move({"t": 1.0, "gripper": 0.0}),
+        move({"t": 2.0, "arm": {"z": 0.08}}),
         task=LIFT_TASK,
     )
 
@@ -106,15 +106,15 @@ async def test_the_hidden_state_stays_out_of_what_the_agent_reads(
         assert set(tick.state) == {"observation/state"}
 
 
-async def test_a_refused_call_adds_no_tick(world: World, tmp_path: Path) -> None:
-    agent, _ = await drive(world, tmp_path, move("move_to", {"t": 0.1, "x": 0.5}), task=LIFT_TASK)
+async def test_a_vetoed_call_adds_no_tick(world: World, tmp_path: Path) -> None:
+    agent, _ = await drive(world, tmp_path, move({"t": 0.1, "arm": {"x": 0.5}}), task=LIFT_TASK)
 
-    assert agent.replies()[0].startswith("Played 0 steps")
+    assert agent.bodies()[0]["status"] == "vetoed"
     assert ticks_of(world) == []
 
 
 async def test_a_tick_is_stamped_with_the_time_it_ended(world: World, tmp_path: Path) -> None:
-    await drive(world, tmp_path, move("move_to", {"t": 1.0, "z": 0.15}), task=LIFT_TASK)
+    await drive(world, tmp_path, move({"t": 1.0, "arm": {"z": 0.15}}), task=LIFT_TASK)
 
     times = [tick.time_s for tick in ticks_of(world)]
     assert times == pytest.approx([(i + 1) / 15 for i in range(15)])
@@ -124,7 +124,7 @@ async def test_done_and_hindsight_land_in_the_recording(world: World, tmp_path: 
     await drive(
         world,
         tmp_path,
-        move("move_to", {"t": 1.0, "z": 0.15}),
+        move({"t": 1.0, "arm": {"z": 0.15}}),
         ("hindsight", {"difficult": "the grasp", "did_not_work": "a fast descent"}),
         ("done", {"reason": "the cube is lifted"}),
         settings=Settings(hindsight=True),
@@ -141,7 +141,7 @@ async def test_done_and_hindsight_land_in_the_recording(world: World, tmp_path: 
 
 async def test_a_new_episode_starts_with_an_empty_recording(tmp_path: Path) -> None:
     control = DirectControl(YamEmbodiment())
-    first, second = ScriptedLLM(move("move_to", {"t": 1.0, "z": 0.15})), ScriptedLLM()
+    first, second = ScriptedLLM(move({"t": 1.0, "arm": {"z": 0.15}})), ScriptedLLM()
     sizes = []
     async with arm_env(yam_sim(tmp_path), control, LIFT_TASK) as env:
         for agent in (first, second):
@@ -156,7 +156,7 @@ async def test_the_first_tick_shows_where_reset_put_the_cube(world: World, tmp_p
     await drive(
         world,
         tmp_path,
-        move("move_to", {"t": 0.5, "z": 0.15}),
+        move({"t": 0.5, "arm": {"z": 0.15}}),
         task=LIFT_TASK,
         cube_xy=[0.3, 0.1],
     )

@@ -102,8 +102,8 @@ def frames_text(spec: RobotSpec) -> str:
     frames = []
     if any(SPACES[space].frame == "base" for space in spaces):
         frames.append(
-            "The base frame has x forward, y left and z up. Roll, pitch and yaw rotate about "
-            "the fixed base axes X, then Y, then Z."
+            "The base frame is ROS style, with x forward, y left and z up. Roll, pitch and yaw "
+            "rotate about the fixed base axes X, then Y, then Z."
         )
     if "base_abs" in spaces:
         frames.append("The odom frame is where the base started the episode, fixed in the world.")

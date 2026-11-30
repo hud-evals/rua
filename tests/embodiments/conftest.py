@@ -13,6 +13,11 @@ def yam() -> YamEmbodiment:
     return YamEmbodiment()
 
 
+@pytest.fixture(scope="session")
+def yam_joints() -> YamEmbodiment:
+    return YamEmbodiment("joint_abs")
+
+
 @pytest.fixture
 def reach():
     env = YamReach()

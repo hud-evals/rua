@@ -37,6 +37,13 @@ class Curve:
     segment_peaks: NDArray[np.float64] | None = None
     segment_accels: NDArray[np.float64] | None = None
 
+    def keyframes_at(self, times: NDArray[np.float64]) -> NDArray[np.int_]:
+        """The keyframe number each time is heading for. A tick past the last keyframe, from
+        rounding the duration up to a whole tick, counts for the last one."""
+        assert self.knots is not None
+        last = len(self.knots) - 1
+        return np.minimum(np.searchsorted(self.knots[1:], times - 1e-9) + 1, last)
+
 
 @dataclass(frozen=True)
 class Veto:

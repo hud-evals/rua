@@ -341,8 +341,7 @@ class ContractEmbodiment:
         column = self._checked[index]
         what = "step" if self._delta else "value"
         part = "gripper" if column == self._grip else "arm"
-        assert curve.knots is not None
-        keyframe = int(np.searchsorted(curve.knots[1:], curve.times[tick] - 1e-9)) + 1
+        keyframe = int(curve.keyframes_at(curve.times[tick]))
         return Veto(
             f"{part}, keyframe {keyframe}: {self._names[column]} would need a {what} of "
             f"{rows[tick, column]:.4g} at "

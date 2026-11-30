@@ -21,7 +21,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.yam
 
-SWEEP = move("move_joints", {"t": 2.0, "joint1": 20})
+SWEEP = move({"t": 2.0, "arm": {"j1": 20}})
+JOINTS = {"reference": "joint_abs"}
 
 
 def captions(result: object) -> list[str]:
@@ -31,7 +32,7 @@ def captions(result: object) -> list[str]:
 async def test_the_default_labels_read_minus_point_nine_three_minus_point_four_seven_and_now(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, SWEEP)
+    agent, _ = await drive(world, tmp_path, SWEEP, **JOINTS)
 
     assert captions(agent.results[0]) == [
         "camera front at -0.93 s:",
@@ -46,7 +47,7 @@ async def test_the_default_labels_read_minus_point_nine_three_minus_point_four_s
 async def test_the_frames_are_the_ones_recorded_fourteen_and_seven_ticks_back(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, SWEEP)
+    agent, _ = await drive(world, tmp_path, SWEEP, **JOINTS)
 
     fronts = [image for caption, image in pictures(agent.results[0]) if "front" in caption]
     assert world.env is not None
@@ -61,7 +62,7 @@ async def test_frame_unit_seconds_rounds_each_offset_to_the_nearest_tick(
 ) -> None:
     settings = Settings(frame_unit="seconds", frame_history=(-1.0, -0.5, 0.0))
 
-    agent, _ = await drive(world, tmp_path, SWEEP, settings=settings)
+    agent, _ = await drive(world, tmp_path, SWEEP, settings=settings, **JOINTS)
 
     fronts = [(c, i) for c, i in pictures(agent.results[0]) if "front" in c]
     assert [caption for caption, _ in fronts] == [
@@ -77,7 +78,7 @@ async def test_frame_unit_seconds_rounds_each_offset_to_the_nearest_tick(
 async def test_a_young_episode_shows_each_tick_once_labelled_with_its_true_age(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, move("move_joints", {"t": 0.33, "joint1": 5}))
+    agent, _ = await drive(world, tmp_path, move({"t": 0.33, "arm": {"j1": 5}}), **JOINTS)
 
     fronts = [(c, i) for c, i in pictures(agent.results[0]) if "front" in c]
     assert [caption for caption, _ in fronts] == [
@@ -95,34 +96,40 @@ async def test_every_kind_of_reply_carries_the_settings_image_count_once_the_epi
     agent, _ = await drive(
         world,
         tmp_path,
-        move("move_joints", {"t": 1.0, "joint1": 10}),
-        move("move_joints", {"t": -1.0, "joint1": 10}),
-        move("move_joints", {"t": 0.2, "joint1": -60}),
-        move("move_joints", {"t": 12.0, "joint1": -20}),
+        move({"t": 1.0, "arm": {"j1": 10}}),
+        move({"t": 1.0, "arm": {"j1": 10}}, {"t": 1.0, "arm": {"j1": 5}}),
+        move({"t": 0.2, "arm": {"j1": -60}}),
+        move({"t": 12.0, "arm": {"j1": -20}}),
         settings=settings,
+        **JOINTS,
     )
 
-    played, refused, vetoed, cut = agent.replies()
-    assert played.startswith("Played 15 steps")
-    assert "Refused" in refused
-    assert "Vetoed" in vetoed
-    assert "Cut short" in cut
+    assert [body["status"] for body in agent.bodies()] == [
+        "completed",
+        "refused",
+        "vetoed",
+        "cut_short",
+    ]
     assert agent.images() == [settings.images_per_reply(2)] * 4
 
 
 async def test_a_refusal_before_any_move_shows_each_camera_once(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, move("move_joints", {"t": -1.0, "joint1": 10}))
+    agent, _ = await drive(
+        world, tmp_path, move({"t": 1.0, "arm": {"j1": 10}}, {"t": 1.0}), **JOINTS
+    )
 
-    assert "Refused" in agent.replies()[0]
+    assert agent.bodies()[0]["status"] == "refused"
     assert captions(agent.results[0]) == ["camera front, now:", "camera wrist, now:"]
 
 
 async def test_a_history_of_just_now_carries_one_image_per_camera(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, SWEEP, settings=Settings(frame_history=(0.0,)))
+    agent, _ = await drive(
+        world, tmp_path, SWEEP, settings=Settings(frame_history=(0.0,)), **JOINTS
+    )
 
     assert captions(agent.results[0]) == ["camera front, now:", "camera wrist, now:"]
 

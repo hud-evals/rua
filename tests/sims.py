@@ -193,7 +193,7 @@ def reached(state: NDArray[np.float64]) -> bool:
 class ScriptedLLM(Agent):
     """Stands in for a tool-calling LLM: plays fixed MCP calls, keeps their results.
 
-    A call lists only the keyframe dimensions it sets. The schema's other properties go in as
+    A call lists only the parts and dimensions it sets. The schema's other properties go in as
     null, as a strict-mode model sends them. A bare function runs between calls.
     """
 
@@ -226,27 +226,29 @@ class ScriptedLLM(Agent):
             for result in self.results
         ]
 
+    def bodies(self) -> list[dict[str, Any]]:
+        """Each result's JSON body, its first text block."""
+        return [
+            json.loads(next(block.text for block in result.content if block.type == "text"))
+            for result in self.results
+        ]
+
     def images(self) -> list[int]:
         """How many images each result carries."""
         return [sum(block.type == "image" for block in result.content) for result in self.results]
 
 
-def filled(schema: dict[str, Any], arguments: dict[str, Any]) -> dict[str, Any]:
-    """``arguments`` with every property the schema lists, unset ones null."""
-    properties = schema["properties"]
-    full = {name: arguments.get(name) for name in properties}
-    if "waypoints" in arguments:
-        keys = properties["waypoints"]["items"]["properties"]
-        full["waypoints"] = [
-            {key: waypoint.get(key) for key in keys} for waypoint in arguments["waypoints"]
-        ]
-    return full
+def filled(schema: dict[str, Any], value: Any) -> Any:
+    """``value`` with every property the schema lists at every depth, unset ones null."""
+    if isinstance(value, dict) and "properties" in schema:
+        return {name: filled(sub, value.get(name)) for name, sub in schema["properties"].items()}
+    if isinstance(value, list) and "items" in schema:
+        return [filled(schema["items"], item) for item in value]
+    return value
 
 
-def move(
-    tool: str, *waypoints: dict[str, float], note: str | None = "moving"
-) -> tuple[str, dict[str, Any]]:
-    return tool, {"waypoints": list(waypoints), "note": note}
+def move(*keyframes: dict[str, Any], note: str | None = "moving") -> tuple[str, dict[str, Any]]:
+    return "move", {"keyframes": list(keyframes), "note": note}
 
 
 @asynccontextmanager

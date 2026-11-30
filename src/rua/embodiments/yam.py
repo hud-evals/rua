@@ -187,8 +187,7 @@ class YamEmbodiment:
 
     def _veto(self, curve: Curve, time: float, reason: str) -> Veto:
         """A veto that names the arm and the keyframe whose segment holds ``time``."""
-        assert curve.knots is not None
-        keyframe = int(np.searchsorted(curve.knots[1:], time - 1e-9)) + 1
+        keyframe = int(curve.keyframes_at(np.array(time)))
         return Veto(f"arm, keyframe {keyframe}: {reason}")
 
     def _collisions(self, joints: NDArray[np.float64], curve: Curve) -> Veto | None:
@@ -224,7 +223,7 @@ class YamEmbodiment:
         rate = 1.0 / float(curve.times[0])
         steps = np.abs(np.diff(np.vstack([start, joints]), axis=0)) * rate
         segments = np.zeros((len(curve.knots) - 1, ARM_JOINTS))
-        np.maximum.at(segments, np.searchsorted(curve.knots[1:], curve.times - 1e-9), steps)
+        np.maximum.at(segments, curve.keyframes_at(curve.times) - 1, steps)
         return too_fast(
             Curve(curve.times, joints, segments.max(axis=0), curve.duration, curve.knots, segments),
             self._joint_spec,
