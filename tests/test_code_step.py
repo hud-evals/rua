@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
-from rua.agents.code import overview
 from rua.embodiments.yam import STATE_KEY, YamEmbodiment
 from rua.environment.code import CodeControl, CodeSettings
 from rua.environment.control import Dim, Part, RobotSpec
@@ -399,10 +398,3 @@ async def test_a_cell_lowers_the_hand_two_mm_a_tick_and_stops_within_three_ticks
     assert stopped == len(ticks)
     assert 0 <= stopped - contact <= 3
     assert 0.003 < table < 0.01
-
-
-def test_the_prompt_names_step_only_when_the_flag_is_on() -> None:
-    spec = YamEmbodiment().spec()
-
-    assert "`robot.step(targets)`" in overview(STEP, spec)
-    assert "robot.step" not in overview(CodeSettings(), spec)

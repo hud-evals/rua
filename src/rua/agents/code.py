@@ -43,14 +43,6 @@ def overview(settings: CodeSettings, spec: RobotSpec) -> str:
         "at the cameras with `show` before you decide where to move. The tool `view_image` shows "
         "a saved image again.",
     ]
-    if settings.step:
-        paragraphs.append(
-            "`robot.step(targets)` plays one control step toward one keyframe without a time, "
-            "so a cell can read the state between steps and steer. A step is checked against "
-            "the previous command, and one that asks for too large a change raises and plays "
-            "nothing. A velocity part keeps its last velocity until a cell ends, and then it "
-            "ramps down to zero."
-        )
     if settings.control.notes:
         paragraphs.append(
             "Give each cell a short note saying what you see and why you chose it. When the "
