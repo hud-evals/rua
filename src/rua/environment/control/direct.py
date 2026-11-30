@@ -153,6 +153,9 @@ class DirectControl:
             port = sock.getsockname()[1]
         # A reply carries several camera frames. Streamed as SSE, which the server does for any call
         # over 15 s, the client drops it past 1 MiB (mcp 2.3.0), so every reply is one JSON body.
+        # hud's MCP client drops an idle connection after 5 s, uvicorn's default keep-alive. The
+        # server must outlast it, or a call ~5 s after the last meets a closed connection and the
+        # session dies with it.
         self._serving = asyncio.create_task(
             server.run_async(
                 transport="http",
@@ -160,6 +163,7 @@ class DirectControl:
                 port=port,
                 show_banner=False,
                 json_response=True,
+                uvicorn_config={"timeout_keep_alive": 3600},
             )
         )
         await _wait_until_listening(self._serving, port)
