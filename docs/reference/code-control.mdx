@@ -266,15 +266,28 @@ With `hybrid` on, the `move` tool is served beside `python`, and `overview` tell
 
 ### Timeouts
 
-A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`. If the kernel stops within 5 s, the namespace survives and the reply says so. If it does not, the kernel is killed, the reply says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled. While a cell runs, the server sends a progress message every 60 s, so a long cell does not look like a dead connection to the client.
+A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`, which the control asks for over a socket so it works under a sandbox. If the kernel stops within 5 s, the namespace survives and the reply says so. If it does not, the kernel is killed, the reply says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled. While a cell runs, the server sends a progress message every 60 s, so a long cell does not look like a dead connection to the client.
 
 ## `CodeSettings`
 
 ```python
 CodeSettings(
-    control=Settings(), sandbox="auto", cell_timeout_s=300.0, output_chars=20000, max_images_per_cell=8, step=False, hybrid=False,
-    segment_url=None, track=False, track_url=None, learned_depth=False, depth_url=None,
-    service_timeout_s=60.0, service_retries=2,
+    control=Settings(),
+    sandbox="auto",
+    sandbox_memory_mb=4096,
+    sandbox_file_mb=1024,
+    cell_timeout_s=300.0,
+    output_chars=20000,
+    max_images_per_cell=8,
+    step=False,
+    hybrid=False,
+    segment_url=None,
+    track=False,
+    track_url=None,
+    learned_depth=False,
+    depth_url=None,
+    service_timeout_s=60.0,
+    service_retries=2,
 )
 ```
 
@@ -283,7 +296,9 @@ CodeSettings(
 | Field | Default | Description |
 |-------|---------|-------------|
 | `control` | `Settings()` | Direct control's [`Settings`](/reference/direct-control#settings), used unchanged. `notes`, `hindsight` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's reply carries no frames of a move. |
-| `sandbox` | `auto` | How the kernel is launched: `auto`, `bwrap` or `none`. `auto` and `none` both start the kernel as a plain child process. `bwrap` raises a `RuntimeError`, because the bubblewrap sandbox is not built in yet. |
+| `sandbox` | `auto` | How the kernel is launched: `auto`, `bwrap` or `none`. See [the sandbox](#the-sandbox). |
+| `sandbox_memory_mb` | 4096 | The most memory the kernel may use under `bwrap`, in MB. At least 64. |
+| `sandbox_file_mb` | 1024 | The largest file the kernel may write under `bwrap`, in MB. At least 1. |
 | `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Must be positive. |
 | `output_chars` | 20000 | Characters of text a reply keeps before the middle is cut. At least 1. |
 | `max_images_per_cell` | 8 | Images a reply shows per cell. 0 shows none. |
@@ -295,7 +310,22 @@ CodeSettings(
 
 ### The sandbox
 
-With `sandbox` on `auto` or `none`, the kernel is a process of the env's container with a cleaned environment. It does not run in an operating-system sandbox, so code in a cell can read the env's files and reach the robot's loopback ports. The container is the only isolation. The mode that ran is in [the episode result](#the-episode-result).
+The kernel runs in one of two modes.
+
+| Mode | The kernel |
+|------|------------|
+| `bwrap` | Runs under [bubblewrap](https://github.com/containers/bubblewrap). Its root is read-only and holds only the system directories and the Python prefix. It sees the four files of the kernel, a private `/tmp`, its workspace, which is writable, and the directory of the request socket. It shares no network, process list or IPC with the env, so it cannot reach the robot's ports or the internet, read the env's files or signal another process. The env's own `rua` package is hidden when it is installed inside the prefix. |
+| `none` | Runs as a plain child process of the env's container, with the cleaned environment only. Code in a cell can read the env's files and reach the robot's loopback ports. The container is the only isolation. |
+
+Under `bwrap` the kernel also caps itself with hard limits: `sandbox_memory_mb` of data, so an allocation past it raises `MemoryError` in the cell, and `sandbox_file_mb` for any one file written. Core dumps are off. A cell cannot lift the limits.
+
+The setting picks the mode:
+
+- `none` always runs as `none`.
+- `bwrap` runs under bubblewrap, or raises a `RuntimeError` when `CodeControl` is built, with the reason it cannot launch.
+- `auto` runs a short probe launch, with a 10 s limit, and takes `bwrap` when it works and `none` when it does not.
+
+Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's default seccomp profile refuses both, and so does gVisor, which is how containers run on Modal. There `auto` runs as `none`. The model services of the env are reached through the control, so the kernel needs no network for them. The mode that ran, and why `auto` fell back, are in [the episode result](#the-episode-result).
 
 ## The episode result
 
@@ -303,7 +333,8 @@ With `sandbox` on `auto` or `none`, the kernel is a process of the env's contain
 
 | Key | Description |
 |-----|-------------|
-| `sandbox` | The mode that ran: `none` today. |
+| `sandbox` | The mode that ran: `bwrap` or `none`. |
+| `sandbox_fallback` | Why `auto` ran as `none`, such as `bubblewrap (bwrap) is not installed`. Only there when it did. |
 | `cells` | Cells run. |
 | `kernels_started` | Kernels started. More than 1 means a kernel was killed or exited. |
 | `move_tool_calls` | Calls of the `move` tool. Only there when `hybrid` is on. |

@@ -173,7 +173,7 @@ if len(found):
 ## Limitations
 
 - **A move blocks.** `robot.move` returns when the motion has ended, so the code cannot react to a change in the scene mid-move. Look between moves, as in direct control.
-- **No sandbox yet.** The kernel is a plain child process in the env's container, with a cleaned environment and no env tokens. Code in a cell can read the env's files and reach the robot's loopback ports. The container is the isolation.
+- **The sandbox needs bubblewrap.** Where bubblewrap launches, the kernel runs under it with no network, a read-only root and capped memory and file size. Where it does not, such as in Docker's default profile or on Modal, the kernel runs as a plain process of the container and the container is the isolation. Every episode result records the mode that ran.
 - **Calibration comes from the env.** An env that supplies none leaves a camera's `depth`, `K` and `pose` as `None`, and the code locates objects from the image alone.
 - **Long cells.** A cell that runs past `cell_timeout_s`, 300 s by default, is interrupted.
 - **Same open limits as direct control.** The agent is not told a budget, a turn count or a time limit. Dynamic scenes and reaction are open.
