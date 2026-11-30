@@ -1,19 +1,20 @@
 """The YAM arm from MuJoCo Menagerie as an ``Embodiment``.
 
 Kinematics, joint limits and self-collision come from the pinned MJCF. Controller rows are
-six joint position targets in radians plus the gripper actuator command in metres.
+six joint position targets in radians plus the gripper actuator command in metres. The arm part
+is commanded in the space ``reference`` names and the gripper part in ``grip``.
 """
 
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import mujoco
 import numpy as np
 
 from rua.embodiments.assets import menagerie
-from rua.environment.control import Dim, Space, Veto
+from rua.environment.control import Dim, Part, RobotSpec, Veto
 from rua.environment.control.curve import Curve, too_fast
 from rua.environment.orientation import (
     euler_to_xyzw,
@@ -27,7 +28,6 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from rua.environment.control import SpaceName
 
 # Designer constants. The speed limits are starting values chosen for this interface, not
 # datasheet numbers. The hand point and the workspace box are measured from the pinned MJCF.
@@ -65,10 +65,20 @@ _GRIPPER_BODIES = (
 )
 
 
-class YamEmbodiment:
-    """One YAM arm commanded in ``hand`` (x y z roll pitch yaw grip) and ``joints`` spaces."""
+Reference = Literal["ee_abs", "ee_delta", "joint_abs"]
 
-    def __init__(self) -> None:
+
+class YamEmbodiment:
+    """One YAM arm: parts ``arm`` (x y z roll pitch yaw or j1..j6, by ``reference``), ``gripper``.
+
+    ``measure`` keeps the joint angles it read, which ``realize`` seeds its inverse kinematics from
+    and checks speed against, so ``realize`` needs the ``measure`` of the same observation.
+    """
+
+    def __init__(self, reference: Reference = "ee_abs") -> None:
+        if reference not in ("ee_abs", "ee_delta", "joint_abs"):
+            raise ValueError(f"reference must be ee_abs, ee_delta or joint_abs, not {reference!r}")
+        self.reference: Reference = reference
         self._model = mujoco.MjModel.from_xml_path(str(menagerie("i2rt_yam") / "yam.xml"))
         self._data = mujoco.MjData(self._model)
         self._site = self._model.site("tcp_site").id
@@ -78,25 +88,44 @@ class YamEmbodiment:
         self._jac_p = np.zeros((3, self._model.nv))
         self._jac_r = np.zeros((3, self._model.nv))
         self._gripper = {self._model.body(name).id for name in _GRIPPER_BODIES}
-        self._spaces = self._build_spaces()
-        self._arm_joints = Space("joints", self._spaces["joints"].dims[:ARM_JOINTS])
+        joints = tuple(
+            Dim(f"j{i + 1}", "rad", float(lo), float(hi), JOINT_SPEED_RAD_S)
+            for i, (lo, hi) in enumerate(zip(self._low, self._high, strict=True))
+        )
+        self._joint_spec = RobotSpec("single_arm", "joint_abs", (Part("arm", "joint_abs", joints),))
+        grip = Part("gripper", "grip", (Dim("grip", "1", 0.0, 1.0, GRIP_SPEED_PER_S),))
+        arm = Part("arm", "joint_abs", joints) if reference == "joint_abs" else _hand(reference)
+        self._spec = RobotSpec("single_arm", reference, (arm, grip))
+        self._q = np.zeros(ARM_JOINTS)
 
     @property
     def joint_limits(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         return self._low, self._high
 
-    def spaces(self) -> Mapping[SpaceName, Space]:
-        return self._spaces
+    def spec(self) -> RobotSpec:
+        return self._spec
 
-    def measure(self, state: Mapping[str, NDArray[Any]]) -> Mapping[SpaceName, NDArray[np.float64]]:
+    def measure(self, state: Mapping[str, NDArray[Any]]) -> Mapping[str, NDArray[np.float64]]:
         vector = np.asarray(state[STATE_KEY], dtype=np.float64).reshape(-1)
-        q = vector[:ARM_JOINTS]
+        self._q = vector[:ARM_JOINTS]
         grip = 1.0 - float(np.clip(vector[ARM_JOINTS] / GRIPPER_OPEN_M, 0.0, 1.0))
-        position, rotation = self.hand_pose(q)
-        rpy = xyzw_to_euler(matrix_to_xyzw(rotation))
+        arm = self._q if self.reference == "joint_abs" else self._pose(self._q)
+        return {"arm": np.array(arm), "gripper": np.array([grip])}
+
+    def report(
+        self, state: Mapping[str, NDArray[Any]]
+    ) -> Mapping[str, Mapping[str, Mapping[str, float]]]:
+        q = np.asarray(state[STATE_KEY], dtype=np.float64).reshape(-1)[:ARM_JOINTS]
+        if self.reference == "joint_abs":
+            pose = self._pose(q)
+            shown = {name: round(float(v), 4) for name, v in zip("xyz", pose[:3], strict=True)}
+            shown |= {
+                name: round(math.degrees(v), 1)
+                for name, v in zip(("roll", "pitch", "yaw"), pose[3:], strict=True)
+            }
+            return {"arm": {"pose": shown}}
         return {
-            "hand": np.array([*position, *rpy, grip]),
-            "joints": np.array([*q, grip]),
+            "arm": {"joints": {f"j{i + 1}": round(math.degrees(v), 1) for i, v in enumerate(q)}}
         }
 
     def hand_pose(self, q: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -107,77 +136,64 @@ class YamEmbodiment:
         return np.array(position), tcp_rotation @ HAND_FROM_TCP
 
     def realize(
-        self,
-        space: SpaceName,
-        curve: Curve,
-        measured: Mapping[SpaceName, NDArray[np.float64]],
+        self, curve: Curve, measured: Mapping[str, NDArray[np.float64]]
     ) -> NDArray[np.float64] | Veto:
-        start = measured["joints"][:ARM_JOINTS]
-        if space == "joints":
-            joints = np.array(curve.poses[:, :ARM_JOINTS])
-            veto = self._limits(joints, curve.times)
+        rows = self._spec.split(curve.poses)
+        arm = np.array(rows["arm"])
+        start = self._q
+        if self.reference == "joint_abs":
+            joints = arm
+            veto = self._limits(joints, curve)
         else:
-            solved = self._inverse(curve, start)
+            solved = self._inverse(arm, curve, start)
             if isinstance(solved, Veto):
                 return solved
             joints, veto = solved, None
         if veto is None:
-            veto = self._collisions(joints, curve.times)
-        if veto is None and space == "hand":
+            veto = self._collisions(joints, curve)
+        if veto is None and self.reference != "joint_abs":
             veto = self._joint_speed(joints, start, curve)
         if veto is not None:
             return veto
-        commands = GRIPPER_CTRL_OPEN * (1.0 - np.clip(curve.poses[:, ARM_JOINTS], 0.0, 1.0))
+        commands = GRIPPER_CTRL_OPEN * (1.0 - np.clip(rows["gripper"][:, 0], 0.0, 1.0))
         return np.column_stack([joints, commands])
 
-    def _build_spaces(self) -> dict[SpaceName, Space]:
-        grip = Dim("grip", "1", 0.0, 1.0, GRIP_SPEED_PER_S, relative=False)
-        hand = Space(
-            "hand",
-            (
-                Dim("x", "m", *WORKSPACE_X, HAND_SPEED_M_S),
-                Dim("y", "m", *WORKSPACE_Y, HAND_SPEED_M_S),
-                Dim("z", "m", *WORKSPACE_Z, HAND_SPEED_M_S),
-                Dim("roll", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
-                Dim("pitch", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
-                Dim("yaw", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
-                grip,
-            ),
-        )
-        joints = Space(
-            "joints",
-            (
-                *(
-                    Dim(f"joint{i + 1}", "rad", float(lo), float(hi), JOINT_SPEED_RAD_S)
-                    for i, (lo, hi) in enumerate(zip(self._low, self._high, strict=True))
-                ),
-                grip,
-            ),
-        )
-        return {"hand": hand, "joints": joints}
+    def _pose(self, q: NDArray[np.float64]) -> NDArray[np.float64]:
+        position, rotation = self.hand_pose(q)
+        return np.array([*position, *xyzw_to_euler(matrix_to_xyzw(rotation))])
 
     def _kinematics(self, q: NDArray[np.float64]) -> None:
         self._data.qpos[:ARM_JOINTS] = q
         mujoco.mj_kinematics(self._model, self._data)
         mujoco.mj_comPos(self._model, self._data)
 
-    def _limits(self, joints: NDArray[np.float64], times: NDArray[np.float64]) -> Veto | None:
+    def _limits(self, joints: NDArray[np.float64], curve: Curve) -> Veto | None:
         outside = (joints < self._low - 1e-9) | (joints > self._high + 1e-9)
         if not outside.any():
             return None
         tick, joint = np.argwhere(outside)[0]
-        return self._limit_veto(int(joint), float(joints[tick, joint]), float(times[tick]))
-
-    def _limit_veto(self, joint: int, value: float, time: float) -> Veto:
-        low, high = np.degrees(self._low[joint]), np.degrees(self._high[joint])
-        return Veto(
-            f"joint{joint + 1} would reach {math.degrees(value):.1f} degrees at t={time:.2f} s, "
-            f"outside its limits of {low:.1f} to {high:.1f} degrees."
+        return self._limit_veto(
+            int(joint), float(joints[tick, joint]), curve, float(curve.times[tick])
         )
 
-    def _collisions(self, joints: NDArray[np.float64], times: NDArray[np.float64]) -> Veto | None:
+    def _limit_veto(self, joint: int, value: float, curve: Curve, time: float) -> Veto:
+        low, high = np.degrees(self._low[joint]), np.degrees(self._high[joint])
+        return self._veto(
+            curve,
+            time,
+            f"j{joint + 1} would reach {math.degrees(value):.1f} degrees at t={time:.2f} s, "
+            f"outside its limits of {low:.1f} to {high:.1f} degrees.",
+        )
+
+    def _veto(self, curve: Curve, time: float, reason: str) -> Veto:
+        """A veto that names the arm and the keyframe whose segment holds ``time``."""
+        assert curve.knots is not None
+        keyframe = int(np.searchsorted(curve.knots[1:], time - 1e-9)) + 1
+        return Veto(f"arm, keyframe {keyframe}: {reason}")
+
+    def _collisions(self, joints: NDArray[np.float64], curve: Curve) -> Veto | None:
         model, data = self._model, self._data
-        for q, time in zip(joints, times, strict=True):
+        for q, time in zip(joints, curve.times, strict=True):
             data.qpos[:ARM_JOINTS] = q
             mujoco.mj_kinematics(model, data)
             mujoco.mj_collision(model, data)
@@ -185,9 +201,11 @@ class YamEmbodiment:
                 first, second = model.geom_bodyid[contact.geom1], model.geom_bodyid[contact.geom2]
                 if self._ignored(int(first), int(second)):
                     continue
-                return Veto(
+                return self._veto(
+                    curve,
+                    float(time),
                     f"self-collision between {model.body(first).name} and "
-                    f"{model.body(second).name} at t={time:.2f} s."
+                    f"{model.body(second).name} at t={time:.2f} s.",
                 )
         return None
 
@@ -202,18 +220,26 @@ class YamEmbodiment:
     def _joint_speed(
         self, joints: NDArray[np.float64], start: NDArray[np.float64], curve: Curve
     ) -> Veto | None:
-        steps = np.abs(np.diff(np.vstack([start, joints]), axis=0))
-        peaks = steps.max(axis=0) / float(curve.times[0])
-        return too_fast(Curve(curve.times, joints, peaks, curve.duration), self._arm_joints)
+        assert curve.knots is not None
+        rate = 1.0 / float(curve.times[0])
+        steps = np.abs(np.diff(np.vstack([start, joints]), axis=0)) * rate
+        segments = np.zeros((len(curve.knots) - 1, ARM_JOINTS))
+        np.maximum.at(segments, np.searchsorted(curve.knots[1:], curve.times - 1e-9), steps)
+        return too_fast(
+            Curve(curve.times, joints, segments.max(axis=0), curve.duration, curve.knots, segments),
+            self._joint_spec,
+        )
 
-    def _inverse(self, curve: Curve, seed: NDArray[np.float64]) -> NDArray[np.float64] | Veto:
+    def _inverse(
+        self, poses: NDArray[np.float64], curve: Curve, seed: NDArray[np.float64]
+    ) -> NDArray[np.float64] | Veto:
         rows = np.empty((len(curve.times), ARM_JOINTS))
         q = np.array(seed)
-        for i, (pose, time) in enumerate(zip(curve.poses, curve.times, strict=True)):
+        for i, (pose, time) in enumerate(zip(poses, curve.times, strict=True)):
             rotation = xyzw_to_matrix(euler_to_xyzw(*pose[3:6]))
             solution = self._solve(pose[:3], rotation, q, clip=True)
             if solution is None:
-                return self._unreachable(pose, rotation, q, float(time))
+                return self._unreachable(pose, rotation, q, curve, float(time))
             rows[i] = q = solution
         return rows
 
@@ -222,15 +248,18 @@ class YamEmbodiment:
         pose: NDArray[np.float64],
         rotation: NDArray[np.float64],
         seed: NDArray[np.float64],
+        curve: Curve,
         time: float,
     ) -> Veto:
         free = self._solve(pose[:3], rotation, seed, clip=False)
         if free is not None:
             joint = int(np.argmax(np.maximum(self._low - free, free - self._high)))
-            return self._limit_veto(joint, float(free[joint]), time)
-        return Veto(
+            return self._limit_veto(joint, float(free[joint]), curve, time)
+        return self._veto(
+            curve,
+            time,
             f"the hand cannot reach x={pose[0]:.3f} y={pose[1]:.3f} z={pose[2]:.3f} with that "
-            f"orientation at t={time:.2f} s. It is out of reach."
+            f"orientation at t={time:.2f} s. It is out of reach.",
         )
 
     def _solve(
@@ -265,6 +294,21 @@ class YamEmbodiment:
             if clip:
                 q = np.clip(q, self._low, self._high)
         return None
+
+
+def _hand(space: Reference) -> Part:
+    return Part(
+        "arm",
+        space,
+        (
+            Dim("x", "m", *WORKSPACE_X, HAND_SPEED_M_S),
+            Dim("y", "m", *WORKSPACE_Y, HAND_SPEED_M_S),
+            Dim("z", "m", *WORKSPACE_Z, HAND_SPEED_M_S),
+            Dim("roll", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
+            Dim("pitch", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
+            Dim("yaw", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
+        ),
+    )
 
 
 def _rotation_error(

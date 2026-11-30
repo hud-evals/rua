@@ -24,8 +24,7 @@ class Settings:
     frame_history: tuple[float, ...] = (-14.0, -7.0, 0.0)
     frame_unit: FrameUnit = "steps"
     max_call_s: float = 10.0
-    max_keyframes: int = 20
-    default_speed: float = 0.1
+    max_keyframes: int = 10
     notes: bool = True
     hindsight: bool = False
     settle: bool = False
@@ -38,8 +37,8 @@ class Settings:
         history = self.frame_history
         if not history or history[-1] != 0 or any(a >= b for a, b in pairwise(history)):
             raise ValueError("frame_history must increase and end at 0 (now)")
-        if self.max_call_s <= 0 or self.max_keyframes < 1 or self.default_speed <= 0:
-            raise ValueError("max_call_s, max_keyframes and default_speed must be positive")
+        if self.max_call_s <= 0 or self.max_keyframes < 1:
+            raise ValueError("max_call_s and max_keyframes must be positive")
 
     def images_per_reply(self, cameras: int) -> int:
         return cameras * len(self.frame_history)
@@ -80,7 +79,6 @@ _PARSERS = {
     "frame_unit": str.strip,
     "max_call_s": float,
     "max_keyframes": int,
-    "default_speed": float,
     "notes": _flag,
     "hindsight": _flag,
     "settle": _flag,

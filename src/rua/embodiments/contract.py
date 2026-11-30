@@ -2,7 +2,8 @@
 
 The contract's action says what the controller takes: absolute end-effector poses, end-effector
 deltas, or absolute joint positions. This class converts between the interface's frame and units
-(robot base frame, metres, radians, grip 0 open to 1 closed) and the controller's own. It has no
+(robot base frame, metres, radians, grip 0 open to 1 closed) and the controller's own. The robot
+has an ``arm`` part and, when the action has a grip column, a ``gripper`` part. It has no
 model of the robot, so it checks only what the contract states: the controller's limits and the
 speed limits it was given. It cannot veto an unreachable pose, a joint-limit crossing inside a
 hand move, or a self-collision.
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from rua.environment.control import Dim, Space, Veto
+from rua.environment.control import Dim, Part, RobotSpec, Veto
 from rua.environment.orientation import (
     euler_to_xyzw,
     find_orientations,
@@ -29,16 +30,16 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from rua.environment.control import SpaceName
+    from rua.environment.control import SpaceKind
     from rua.environment.control.curve import Curve
 
-# Action kind -> (the space it serves, whether rows are per-tick differences).
-KINDS: dict[str, tuple[SpaceName, bool]] = {
-    "EE_ABS_POSE": ("hand", False),
-    "EE_ABS_POS": ("hand", False),
-    "EE_DEL_POSE": ("hand", True),
-    "EE_DEL_POS": ("hand", True),
-    "JOINT_ABS_POS": ("joints", False),
+# Action kind -> (the arm's default space, whether controller rows are per-tick differences).
+KINDS: dict[str, tuple[SpaceKind, bool]] = {
+    "EE_ABS_POSE": ("ee_abs", False),
+    "EE_ABS_POS": ("ee_abs", False),
+    "EE_DEL_POSE": ("ee_abs", True),
+    "EE_DEL_POS": ("ee_abs", True),
+    "JOINT_ABS_POS": ("joint_abs", False),
 }
 _TYPE_KINDS = {"ee_abs": "EE_ABS_POSE", "joint_pos": "JOINT_ABS_POS", "ee_del": "EE_DEL_POSE"}
 
@@ -64,11 +65,14 @@ class ContractEmbodiment:
       when the action has one.
     - ``max_speed`` - starting values of the speed limits, by quantity: ``position`` (m/s),
       ``rotation`` and ``joint`` (rad/s), and optionally ``grip`` (per second).
+    - ``space`` - the arm's space: ``ee_abs`` or ``ee_delta`` for an end-effector contract and
+      ``joint_abs`` for a joint contract. By default ``ee_abs`` and ``joint_abs`` by the action
+      kind.
     - ``dims`` - the dimensions a call may name, by interface or contract name. The rest hold.
 
-    A joint-space contract serves ``move_joints``. An end-effector contract serves ``move_to``
-    and ``move_by``. A delta contract plays each step of the curve as the difference from the
-    step before it, with a rotation as the world-frame change. Joints are in radians.
+    The arm's joints are named ``j1`` to ``jN``. A delta contract plays each step of the curve
+    as the difference from the step before it, with a rotation as the world-frame change. That
+    is the controller's own convention and independent of ``space``. Joints are in radians.
     """
 
     def __init__(
@@ -79,6 +83,7 @@ class ContractEmbodiment:
         base_from_native: NDArray[Any] | None = None,
         gripper: tuple[float, float] | None = None,
         max_speed: Mapping[str, float],
+        space: SpaceKind | None = None,
         dims: list[str] | None = None,
     ) -> None:
         action = next(f for f in contract["features"].values() if f["role"] == "action")
@@ -88,7 +93,12 @@ class ContractEmbodiment:
                 f"a contract embodiment serves the action kinds {sorted(KINDS)}, "
                 f"not {kind or action.get('type')!r}"
             )
-        self._space_name, self._delta = KINDS[kind]
+        default, self._delta = KINDS[kind]
+        self._joint_mode = default == "joint_abs"
+        allowed = ("joint_abs",) if self._joint_mode else ("ee_abs", "ee_delta")
+        space = space or default
+        if space not in allowed:
+            raise ValueError(f"a {kind} contract serves the arm in {allowed}, not {space!r}")
         self._names: list[str] = list(action["names"])
         bounds = action.get("limits") or action["stats"]
         self._low = np.asarray(bounds["min"], dtype=np.float64)
@@ -102,34 +112,40 @@ class ContractEmbodiment:
         self._joints: list[int] = []
         self._grip: int | None = None
         self._rotation: Any = None
-        full = self._hand_dims(dims) if self._space_name == "hand" else self._joint_dims()
+        full = self._joint_dims() if self._joint_mode else self._hand_dims(dims)
         self._layout = [dim.name for dim in full]
         self._served = _served(full, dims, self._column_names())
-        self._space = Space(self._space_name, tuple(full[i] for i in self._served))
+        served = [full[i] for i in self._served]
+        arm = tuple(dim for dim in served if dim.name != "grip")
+        grip = tuple(dim for dim in served if dim.name == "grip")
+        parts = [Part("arm", space, arm)] if arm else []
+        parts += [Part("gripper", "grip", grip)] if grip else []
+        self._spec = RobotSpec("single_arm", space, tuple(parts))
         self._checked = self._set_columns()
 
-    def spaces(self) -> Mapping[SpaceName, Space]:
-        return {self._space_name: self._space}
+    def spec(self) -> RobotSpec:
+        return self._spec
 
-    def measure(self, state: Mapping[str, NDArray[Any]]) -> Mapping[SpaceName, NDArray[np.float64]]:
+    def measure(self, state: Mapping[str, NDArray[Any]]) -> Mapping[str, NDArray[np.float64]]:
         native = np.asarray(self._read(state), dtype=np.float64).reshape(-1)
         if native.size != len(self._names):
             raise ValueError(f"state has {native.size} values, the action has {len(self._names)}")
         self._native = native
-        return {self._space_name: self._full(native)[self._served]}
+        return self._spec.split(self._full(native)[self._served])
+
+    def report(
+        self, state: Mapping[str, NDArray[Any]]
+    ) -> Mapping[str, Mapping[str, Mapping[str, float]]]:
+        return {}
 
     def realize(
-        self,
-        space: SpaceName,
-        curve: Curve,
-        measured: Mapping[SpaceName, NDArray[np.float64]],
+        self, curve: Curve, measured: Mapping[str, NDArray[np.float64]]
     ) -> NDArray[np.float64] | Veto:
         assert self._native is not None, "realize needs the measure of the same observation"
         poses = np.tile(self._full(self._native), (len(curve.times), 1))
         poses[:, self._served] = curve.poses
-        if space == "joints":
-            return self._joint_rows(poses)
-        return self._hand_rows(poses)
+        rows = self._joint_rows(poses) if self._joint_mode else self._hand_rows(poses)
+        return self._within(rows, curve)
 
     def _hand_dims(self, wanted: list[str] | None) -> list[Dim]:
         names = self._names
@@ -170,7 +186,7 @@ class ContractEmbodiment:
         self._joints = [c for c in range(len(self._names)) if c != self._grip]
         speed = self._speeds("joint")[0]
         dims = [
-            Dim(f"joint{i + 1}", "rad", float(self._low[c]), float(self._high[c]), speed)
+            Dim(f"j{i + 1}", "rad", float(self._low[c]), float(self._high[c]), speed)
             for i, c in enumerate(self._joints)
         ]
         return [*dims, *self._grip_dims()]
@@ -184,7 +200,7 @@ class ContractEmbodiment:
                 "pass gripper=(open, closed)"
             )
         speed = float(self._max_speed.get("grip", GRIP_SPEED_PER_S))
-        return [Dim("grip", "1", 0.0, 1.0, speed, relative=False)]
+        return [Dim("grip", "1", 0.0, 1.0, speed)]
 
     def _speeds(self, *quantities: str) -> list[float]:
         missing = [q for q in quantities if q not in self._max_speed]
@@ -207,8 +223,8 @@ class ContractEmbodiment:
 
     def _column_names(self) -> dict[str, str]:
         """The contract column behind each interface dimension."""
-        if self._space_name == "joints":
-            found = {f"joint{i + 1}": self._names[c] for i, c in enumerate(self._joints)}
+        if self._joint_mode:
+            found = {f"j{i + 1}": self._names[c] for i, c in enumerate(self._joints)}
         else:
             found = {axis: self._names[c] for axis, c in self._position.items()}
             if self._rotation is not None:
@@ -220,7 +236,7 @@ class ContractEmbodiment:
     def _set_columns(self) -> list[int]:
         """The contract columns a call can set. Held columns are never checked."""
         columns: list[int] = []
-        for dim in self._space.dims:
+        for dim in (column.dim for column in self._spec.columns):
             if dim.name == "grip":
                 columns.append(self._grip)  # type: ignore[arg-type]
             elif dim.name in _AXES:
@@ -228,7 +244,7 @@ class ContractEmbodiment:
             elif dim.name in _ROTATION:
                 columns += list(self._rotation.contract_columns)
             else:
-                columns.append(self._joints[int(dim.name.removeprefix("joint")) - 1])
+                columns.append(self._joints[int(dim.name.removeprefix("j")) - 1])
         return sorted(set(columns))
 
     def _read(self, state: Mapping[str, NDArray[Any]]) -> NDArray[Any]:
@@ -244,7 +260,7 @@ class ContractEmbodiment:
 
     def _full(self, native: NDArray[np.float64]) -> NDArray[np.float64]:
         """Every dimension of the robot's pose in the interface's frame and units."""
-        if self._space_name == "joints":
+        if self._joint_mode:
             values = [native[c] for c in self._joints]
         else:
             point = native[list(self._position.values())]
@@ -262,7 +278,7 @@ class ContractEmbodiment:
             values.append(np.clip((native[self._grip] - opened) / (closed - opened), 0.0, 1.0))
         return np.array(values, dtype=np.float64)
 
-    def _hand_rows(self, poses: NDArray[np.float64]) -> NDArray[np.float64] | Veto:
+    def _hand_rows(self, poses: NDArray[np.float64]) -> NDArray[np.float64]:
         native = self._native
         assert native is not None
         count = len(poses)
@@ -283,7 +299,7 @@ class ContractEmbodiment:
                 wanted = [inverse[:3, :3] @ matrix for matrix in wanted]
             self._write_rotation(rows, wanted)
         self._write_grip(rows, poses)
-        return self._within(rows)
+        return rows
 
     def _write_rotation(self, rows: NDArray[np.float64], wanted: list[Any]) -> None:
         block = self._rotation
@@ -308,14 +324,14 @@ class ContractEmbodiment:
         unit = np.clip(poses[:, self._layout.index("grip")], 0.0, 1.0)
         rows[:, self._grip] = opened + unit * (closed - opened)
 
-    def _joint_rows(self, poses: NDArray[np.float64]) -> NDArray[np.float64] | Veto:
+    def _joint_rows(self, poses: NDArray[np.float64]) -> NDArray[np.float64]:
         assert self._native is not None
         rows = np.tile(self._native, (len(poses), 1))
         rows[:, self._joints] = poses[:, : len(self._joints)]
         self._write_grip(rows, poses)
-        return self._within(rows)
+        return rows
 
-    def _within(self, rows: NDArray[np.float64]) -> NDArray[np.float64] | Veto:
+    def _within(self, rows: NDArray[np.float64], curve: Curve) -> NDArray[np.float64] | Veto:
         low, high = self._low[self._checked], self._high[self._checked]
         values = rows[:, self._checked]
         outside = (values < low - _LIMIT_SLACK) | (values > high + _LIMIT_SLACK)
@@ -324,8 +340,12 @@ class ContractEmbodiment:
         tick, index = np.argwhere(outside)[0]
         column = self._checked[index]
         what = "step" if self._delta else "value"
+        part = "gripper" if column == self._grip else "arm"
+        assert curve.knots is not None
+        keyframe = int(np.searchsorted(curve.knots[1:], curve.times[tick] - 1e-9)) + 1
         return Veto(
-            f"{self._names[column]} would need a {what} of {rows[tick, column]:.4g} at "
+            f"{part}, keyframe {keyframe}: {self._names[column]} would need a {what} of "
+            f"{rows[tick, column]:.4g} at "
             f"step {tick + 1}, outside the controller's limits of "
             f"{self._low[column]:.4g} to {self._high[column]:.4g}."
         )
