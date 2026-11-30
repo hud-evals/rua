@@ -7,7 +7,6 @@ the agent was told. Calls use degrees.
 from __future__ import annotations
 
 import math
-import re
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -38,9 +37,8 @@ async def drive(
     return agent
 
 
-def pose(reply: str) -> dict[str, float]:
-    (text,) = [row for row in reply.splitlines() if row.startswith("hand:")]
-    return {name: float(value) for name, value in re.findall(r"(\w+)=(-?[\d.]+)", text)}
+def pose(agent: ScriptedLLM, call: int = 0) -> dict[str, float]:
+    return agent.bodies()[call]["parts"]["arm"]["pose"]
 
 
 def quaternion_arm(parts: list[str], home: list[float]) -> Arm:
@@ -77,7 +75,7 @@ async def test_a_rotation_reaches_a_quaternion_in_the_contracts_component_order(
 ) -> None:
     sim = quaternion_arm(parts, home)
 
-    agent = await drive(sim, embodiment_of(sim), move("move_to", {"t": 2.0, angle: 90}))
+    agent = await drive(sim, embodiment_of(sim), move({"t": 2.0, "arm": {angle: 90}}))
 
     assert not agent.results[0].isError
     rows = np.array(sim.actions)
@@ -92,12 +90,14 @@ async def test_a_rotation_reaches_an_axis_angle_to_a_hundredth_of_a_degree() -> 
     sim = Arm(contract("ee_abs", low, high, names), [0.3, 0.0, 0.2, 0, 0, 0, 0.0])
 
     agent = await drive(
-        sim, embodiment_of(sim), move("move_to", {"t": 3.0, "roll": 90, "yaw": 90, "grip": 0.0})
+        sim,
+        embodiment_of(sim),
+        move({"t": 3.0, "arm": {"roll": 90, "yaw": 90}, "gripper": 0.0}),
     )
 
     # Rz(90) Rx(90) is the quaternion (0.5, 0.5, 0.5, 0.5): 120 degrees about (1, 1, 1).
     np.testing.assert_allclose(sim.actions[-1][3:6], [(2 * np.pi / 3) / np.sqrt(3)] * 3, atol=1e-6)
-    reached = pose(agent.replies()[0])
+    reached = pose(agent)
     assert reached["roll"] == pytest.approx(90.0, abs=0.01)
     assert reached["yaw"] == pytest.approx(90.0, abs=0.01)
     assert reached["pitch"] == pytest.approx(0.0, abs=0.01)
@@ -108,21 +108,30 @@ async def test_an_euler_contract_wraps_a_roll_past_a_half_turn() -> None:
     low, high = [-1.0] * 3 + [-4.0] * 3 + [0.0], [1.0] * 3 + [4.0] * 3 + [1.0]
     sim = Arm(contract("ee_abs", low, high, names), [0.3, 0.0, 0.2, 0, 0, 0, 0.0])
 
-    agent = await drive(sim, embodiment_of(sim), move("move_to", {"t": 2.0, "roll": 190}))
+    agent = await drive(
+        sim,
+        embodiment_of(sim),
+        move({"t": 2.0, "arm": {"roll": 170}}, {"t": 4.0, "arm": {"roll": -170}}),
+    )
 
     assert not agent.results[0].isError
     assert sim.actions[-1][3] == pytest.approx(math.radians(190) - 2 * math.pi, abs=1e-6)
 
 
-async def test_a_delta_contract_plays_differences_that_sum_to_the_offset() -> None:
+@pytest.mark.parametrize(
+    ("space", "call"),
+    [
+        ("ee_delta", {"t": 1.0, "arm": {"x": 0.25, "z": -0.1}}),
+        ("ee_abs", {"t": 1.0, "arm": {"x": 0.55, "z": 0.1}}),
+    ],
+)
+async def test_a_delta_contract_plays_differences_that_sum_to_the_move(
+    space: str, call: dict[str, Any]
+) -> None:
     names = ["dx", "dy", "dz", "dr_axis_angle.rx", "dr_axis_angle.ry", "dr_axis_angle.rz"]
     sim = Arm(contract("ee_del", [-0.1] * 6, [0.1] * 6, names), [0.3, 0.0, 0.2, 0, 0, 0], displace)
 
-    agent = await drive(
-        sim,
-        embodiment_of(sim, gripper=None),
-        move("move_by", {"t": 1.0, "x": 0.25, "z": -0.1}),
-    )
+    agent = await drive(sim, embodiment_of(sim, gripper=None, space=space), move(call))
 
     rows = np.array(sim.actions)
     assert not agent.results[0].isError
@@ -130,7 +139,8 @@ async def test_a_delta_contract_plays_differences_that_sum_to_the_offset() -> No
     np.testing.assert_allclose(rows[:, 3:], 0.0, atol=1e-9)
     assert len(rows) == 10
     assert np.abs(rows).max() <= 0.1
-    assert pose(agent.replies()[0])["x"] == pytest.approx(0.55, abs=1e-4)
+    assert pose(agent)["x"] == pytest.approx(0.55, abs=1e-4)
+    assert agent.bodies()[0]["parts"]["arm"]["gap"]["pos_mm"] < 0.1
 
 
 async def test_a_delta_rotation_is_the_world_frame_change_and_sums_to_the_target() -> None:
@@ -141,7 +151,11 @@ async def test_a_delta_rotation_is_the_world_frame_change_and_sums_to_the_target
         displace,
     )
 
-    await drive(sim, embodiment_of(sim, gripper=None), move("move_by", {"t": 2.0, "yaw": 60}))
+    await drive(
+        sim,
+        embodiment_of(sim, gripper=None, space="ee_delta"),
+        move({"t": 2.0, "arm": {"yaw": 60}}),
+    )
 
     np.testing.assert_allclose(
         np.array(sim.actions).sum(axis=0)[3:], [0, 0, math.radians(60)], atol=1e-6
@@ -152,11 +166,9 @@ async def test_a_joint_contract_plays_absolute_joint_angles_in_radians() -> None
     names = ["j1", "j2", "j3", "gripper"]
     sim = Arm(contract("joint_pos", [-1.0] * 3 + [0.0], [1.0] * 3 + [1.0], names))
 
-    agent = await drive(
-        sim, embodiment_of(sim), move("move_joints", {"t": 1.0, "joint1": 30, "joint3": -20})
-    )
+    agent = await drive(sim, embodiment_of(sim), move({"t": 1.0, "arm": {"j1": 30, "j3": -20}}))
 
-    assert agent.tools == {"move_joints", "done"}
+    assert agent.tools == {"move", "done"}
     np.testing.assert_allclose(sim.actions[-1], [math.radians(30), 0.0, math.radians(-20), 0.0])
 
 
@@ -164,11 +176,10 @@ async def test_a_joint_past_its_limit_is_refused_naming_the_joint_and_the_arm_ho
     names = ["j1", "j2", "j3", "gripper"]
     sim = Arm(contract("joint_pos", [-1.0] * 3 + [0.0], [1.0] * 3 + [1.0], names))
 
-    agent = await drive(sim, embodiment_of(sim), move("move_joints", {"t": 1.0, "joint2": 100}))
+    agent = await drive(sim, embodiment_of(sim), move({"t": 1.0, "arm": {"j2": 100}}))
 
-    reply = agent.replies()[0]
-    assert reply.startswith("Played 0 steps")
-    assert "joint2" in reply
+    assert agent.results[0].isError
+    assert "keyframes/0/arm/j2: 100 is greater than the maximum of 57.29" in agent.replies()[0]
     assert sim.actions == []
 
 
@@ -176,14 +187,11 @@ async def test_a_step_beyond_the_controllers_per_step_box_is_vetoed() -> None:
     names = ["dx", "dy", "dz"]
     sim = Arm(contract("ee_del", [-0.02] * 3, [0.02] * 3, names), [0.3, 0.0, 0.2], displace)
 
-    agent = await drive(
-        sim, embodiment_of(sim, gripper=None), move("move_by", {"t": 1.0, "x": 0.3})
-    )
+    agent = await drive(sim, embodiment_of(sim, gripper=None), move({"t": 1.0, "arm": {"x": 0.6}}))
 
-    reply = agent.replies()[0]
-    assert reply.startswith("Played 0 steps")
-    assert "Vetoed" in reply
-    assert "dx" in reply
+    (body,) = agent.bodies()
+    assert (body["status"], body["steps"]) == ("vetoed", 0)
+    assert body["reason"].startswith("arm, keyframe 1: dx would need a step")
     assert sim.actions == []
 
 
@@ -200,11 +208,11 @@ async def test_a_rotated_base_frame_turns_base_x_into_native_y() -> None:
     agent = await drive(
         sim,
         embodiment_of(sim, base_from_native=base_from_native),
-        move("move_to", {"t": 2.0, "x": 0.1}),
+        move({"t": 2.0, "arm": {"x": 0.1}}),
     )
 
     np.testing.assert_allclose(sim.actions[-1], [0.0, 0.1, 0.2, 0.0], atol=1e-9)
-    assert pose(agent.replies()[0])["x"] == pytest.approx(0.1, abs=1e-4)
+    assert pose(agent)["x"] == pytest.approx(0.1, abs=1e-4)
 
 
 async def test_a_rotated_base_frame_turns_a_yaw_with_it() -> None:
@@ -216,12 +224,12 @@ async def test_a_rotated_base_frame_turns_a_yaw_with_it() -> None:
     agent = await drive(
         sim,
         embodiment_of(sim, base_from_native=quarter),
-        move("move_to", {"t": 2.0, "yaw": 90}),
+        move({"t": 2.0, "arm": {"yaw": 90}}),
     )
 
     # The hand reads yaw 270 in the base frame at the start, so a yaw of 90 there is 90 + 90
     # about the controller's z.
-    assert pose(agent.replies()[0])["yaw"] == pytest.approx(90.0, abs=0.01)
+    assert pose(agent)["yaw"] == pytest.approx(90.0, abs=0.01)
 
 
 @pytest.mark.parametrize(
@@ -240,14 +248,14 @@ async def test_the_gripper_is_mapped_between_zero_open_one_closed_and_the_contro
     agent = await drive(
         sim,
         embodiment_of(sim, gripper=gripper),
-        move("move_to", {"t": 1.0, "grip": 1.0}),
-        move("move_to", {"t": 1.0, "grip": 0.0}),
+        move({"t": 1.0, "gripper": 1.0}),
+        move({"t": 1.0, "gripper": 0.0}),
     )
 
     rows = np.array(sim.actions)
     assert rows[9, 3] == pytest.approx(closed_command)
     assert rows[-1, 3] == pytest.approx(open_command)
-    assert pose(agent.replies()[0])["grip"] == pytest.approx(1.0, abs=1e-4)
+    assert agent.bodies()[0]["parts"]["gripper"]["grip"] == pytest.approx(1.0, abs=1e-4)
 
 
 def test_an_action_kind_with_no_served_space_is_refused_naming_the_supported_kinds() -> None:
@@ -279,15 +287,39 @@ async def test_dims_leave_the_rest_of_the_action_holding() -> None:
     sim = Arm(contract("ee_abs", [-1.0] * 4, [1.0] * 4, [*XYZ, "gripper"]), [0.3, 0.1, 0.2, 0.0])
 
     agent = await drive(
-        sim,
-        embodiment_of(sim, dims=["x", "grip"]),
-        move("move_to", {"t": 1.0, "x": 0.4}),
+        sim, embodiment_of(sim, dims=["x", "grip"]), move({"t": 1.0, "arm": {"x": 0.4}})
     )
 
     assert not agent.results[0].isError
-    assert sorted(agent.schemas["move_to"]["properties"]["waypoints"]["items"]["properties"]) == [
-        "grip",
-        "t",
-        "x",
-    ]
+    keyframe = agent.schemas["move"]["properties"]["keyframes"]["items"]["properties"]
+    assert sorted(keyframe) == ["arm", "gripper", "t"]
+    assert sorted(keyframe["arm"]["properties"]) == ["x"]
     np.testing.assert_allclose(np.array(sim.actions)[:, 1:3], [[0.1, 0.2]] * len(sim.actions))
+
+
+def test_the_arm_space_follows_the_action_kind_and_the_joints_are_named_j1_to_jn() -> None:
+    ee = Arm(contract("ee_abs", [-1.0] * 4, [1.0] * 4, [*XYZ, "gripper"]))
+    joints = Arm(contract("joint_pos", [-1.0] * 3, [1.0] * 3, ["a", "b", "gripper"]))
+
+    spec = embodiment_of(ee).spec()
+    assert [(part.name, part.space) for part in spec.parts] == [
+        ("arm", "ee_abs"),
+        ("gripper", "grip"),
+    ]
+    spec = embodiment_of(joints).spec()
+    assert [(part.name, part.space) for part in spec.parts] == [
+        ("arm", "joint_abs"),
+        ("gripper", "grip"),
+    ]
+    assert [dim.name for dim in spec.parts[0].dims] == ["j1", "j2"]
+    assert embodiment_of(ee, space="ee_delta").spec().parts[0].space == "ee_delta"
+    no_grip = Arm(contract("ee_abs", [-1.0] * 3, [1.0] * 3, XYZ))
+    assert [part.name for part in embodiment_of(no_grip, gripper=None).spec().parts] == ["arm"]
+
+
+@pytest.mark.parametrize(("action", "space"), [("joint_pos", "ee_abs"), ("ee_abs", "joint_abs")])
+def test_a_space_the_action_cannot_serve_is_refused(action: str, space: str) -> None:
+    sim = Arm(contract(action, [-1.0] * 2, [1.0] * 2, ["x", "gripper"]))
+
+    with pytest.raises(ValueError, match=space):
+        embodiment_of(sim, space=space)
