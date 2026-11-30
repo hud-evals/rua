@@ -48,7 +48,7 @@ def test_with_no_url_no_service_is_served_and_the_manual_does_not_mention_one() 
     settings = CodeSettings()
 
     assert settings.services == {}
-    assert served(settings) == {"spec", "observe", "move"}
+    assert served(settings) == {"spec", "observe", "move", "preview"}
     manual = manual_text(settings)
     assert "segment" not in manual and "track" not in manual and "Learned depth" not in manual
 
@@ -58,7 +58,7 @@ def test_a_url_turns_a_service_on_and_track_and_depth_also_need_their_flag(
 ) -> None:
     only_urls = configured(fake)
     assert only_urls.services == {"segment": fake.url("segment")}
-    assert served(only_urls) == {"spec", "observe", "move", "segment"}
+    assert served(only_urls) == {"spec", "observe", "move", "preview", "segment"}
     assert "`segment(image" in manual_text(only_urls)
     assert "`track(frames" not in manual_text(only_urls)
 
@@ -66,7 +66,7 @@ def test_a_url_turns_a_service_on_and_track_and_depth_also_need_their_flag(
     assert set(everything.services) == {"segment", "track", "depth"}
     manual = manual_text(everything)
     assert "`track(frames" in manual and "## Learned depth" in manual
-    assert served(everything) == {"spec", "observe", "move", "segment", "track"}
+    assert served(everything) == {"spec", "observe", "move", "preview", "segment", "track"}
 
 
 def test_services_come_from_rua_cc_variables_and_a_flag_without_its_url_is_refused() -> None:
