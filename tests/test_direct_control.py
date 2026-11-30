@@ -8,17 +8,20 @@ told, and what it saw.
 
 from __future__ import annotations
 
+import copy
+import json
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from hud.agents.openai.tools.strict_schema import ensure_strict_json_schema
 
 from rua.embodiments.yam_sim import RATE
 from rua.environment.control import Settings
 
 from .sims import move
-from .yam_rig import World, drive, hand_of, line
+from .yam_rig import World, drive, hand_of
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -28,47 +31,22 @@ pytestmark = pytest.mark.yam
 IMAGES = 6  # two cameras at three offsets
 SPEC_EXAMPLE = {
     "t": 4.0,
-    "x": 0.40,
-    "y": 0.10,
-    "z": 0.12,
-    "roll": 180,
-    "pitch": 0,
-    "yaw": 90,
-    "grip": 1.0,
+    "arm": {"x": 0.40, "y": 0.10, "z": 0.12, "roll": 180, "pitch": 0, "yaw": 90},
+    "gripper": 1.0,
 }
 
 
-def strict(schema: dict[str, Any]) -> bool:
-    """Whether ``schema`` meets OpenAI's strict mode: objects closed, all properties required."""
-    if schema.get("type") == "object":
-        properties = schema.get("properties", {})
-        if schema.get("additionalProperties") is not False or set(
-            schema.get("required", [])
-        ) != set(properties):
-            return False
-        if not all(strict(sub) for sub in properties.values()):
-            return False
-    nested = [schema["items"]] if isinstance(schema.get("items"), dict) else []
-    return all(strict(sub) for sub in [*nested, *schema.get("anyOf", [])])
-
-
-async def test_the_default_tools_are_the_three_moves_and_done_and_no_wait(
-    world: World, tmp_path: Path
-) -> None:
+async def test_the_default_tools_are_move_and_done(world: World, tmp_path: Path) -> None:
     agent, _ = await drive(world, tmp_path)
 
-    assert agent.tools == {"move_to", "move_by", "move_joints", "done"}
+    assert agent.tools == {"move", "done"}
 
 
 @pytest.mark.parametrize(
     ("settings", "tools", "note"),
     [
-        (Settings(notes=False), {"move_to", "move_by", "move_joints"}, False),
-        (
-            Settings(hindsight=True),
-            {"move_to", "move_by", "move_joints", "done", "hindsight"},
-            True,
-        ),
+        (Settings(notes=False), {"move"}, False),
+        (Settings(hindsight=True), {"move", "done", "hindsight"}, True),
     ],
 )
 async def test_each_flag_adds_or_drops_its_tools_and_the_note(
@@ -77,40 +55,43 @@ async def test_each_flag_adds_or_drops_its_tools_and_the_note(
     agent, _ = await drive(world, tmp_path, settings=settings)
 
     assert agent.tools == tools
-    assert all(
-        ("note" in schema["properties"]) is note
-        for name, schema in agent.schemas.items()
-        if name.startswith("move")
-    )
-    assert all(strict(schema) for schema in agent.schemas.values())
+    assert ("note" in agent.schemas["move"]["properties"]) is note
+    for schema in agent.schemas.values():
+        ensure_strict_json_schema(copy.deepcopy(schema))
 
 
-async def test_each_description_names_its_units_and_ranges_and_states_no_budget(
+async def test_the_description_names_each_part_with_its_units_and_ranges_and_no_budget(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(world, tmp_path)
 
-    hand, joints = agent.descriptions["move_to"], agent.descriptions["move_joints"]
-    for text in (hand, joints):
-        assert "degrees" in text
-        assert "grip" in text
-    assert "metres" in hand
-    assert "x [-0.6, 0.6] m" in hand
-    assert "ROS" in hand
-    assert "fixed base axes X, then Y, then Z" in hand
-    assert "joint2 [0, 180] deg" in joints or "joint2 [" in joints
-    assert "from the pose at the call start" in agent.descriptions["move_by"]
-    for text in agent.descriptions.values():
-        assert not re.search(r"budget|\bturns?\b|remaining|time limit|simulated|wait", text, re.I)
+    text = agent.descriptions["move"]
+    assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text
+    assert "roll [-180, 180] deg" in text
+    assert "- gripper (grip): a bare number from 0 (open) to 1 (closed)" in text
+    assert "ROS" in text
+    assert "fixed base axes X, then Y, then Z" in text
+    assert "Example: " in text
+    for description in agent.descriptions.values():
+        assert not re.search(
+            r"budget|\bturns?\b|remaining|time limit|simulated|wait", description, re.I
+        )
+
+
+async def test_the_joint_reference_lists_the_joints_by_name(world: World, tmp_path: Path) -> None:
+    agent, _ = await drive(world, tmp_path, reference="joint_abs")
+
+    assert "- arm (joint_abs, joint frame): j1 [" in agent.descriptions["move"]
+    assert "j6 [" in agent.descriptions["move"]
 
 
 async def test_the_spec_example_plays_sixty_steps_and_ends_on_its_last_keyframe(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, move("move_to", SPEC_EXAMPLE))
+    agent, _ = await drive(world, tmp_path, move(SPEC_EXAMPLE))
 
-    (reply,) = agent.replies()
-    assert reply.startswith("Played 60 steps (4.0 s).")
+    (body,) = agent.bodies()
+    assert (body["status"], body["steps"], body["elapsed_s"]) == ("completed", 60, 4.0)
     assert len(world.actions) == 60
     assert agent.images() == [IMAGES]
     reached = hand_of(world, world.actions[-1])
@@ -118,11 +99,32 @@ async def test_the_spec_example_plays_sixty_steps_and_ends_on_its_last_keyframe(
     assert abs(np.degrees(reached[5]) - 90) < 0.5
     assert abs(abs(np.degrees(reached[3])) - 180) < 0.5
     assert reached[6] == pytest.approx(1.0)
-    assert line(reply, "target (move_to)")["x"] == pytest.approx(0.40)
-    gap = line(reply, "gap")
-    assert max(abs(gap[axis]) for axis in "xyz") < 0.005
+    arm, gripper = body["parts"]["arm"], body["parts"]["gripper"]
+    assert arm["frame"] == "base"
+    assert arm["pose"]["x"] == pytest.approx(0.40, abs=0.005)
+    assert set(arm["joints"]) == {f"j{i}" for i in range(1, 7)}
+    assert arm["gap"]["pos_mm"] < 5
+    assert gripper["grip"] == pytest.approx(1.0, abs=0.1)
+    assert "frame" not in gripper
+    assert gripper["gap"] < 0.1
+    reply = agent.replies()[0]
     assert "camera front at -0.93 s:" in reply
     assert "camera wrist, now:" in reply
+
+
+async def test_one_keyframe_moves_the_arm_and_the_gripper_together(
+    world: World, tmp_path: Path
+) -> None:
+    agent, _ = await drive(world, tmp_path, move({"t": 2.0, "arm": {"z": 0.15}, "gripper": 1.0}))
+
+    (body,) = agent.bodies()
+    assert body["steps"] == 30
+    start, middle, end = (hand_of(world, world.actions[i]) for i in (0, 14, 29))
+    assert start[2] < middle[2] < end[2]
+    assert 0.0 < middle[6] < 1.0
+    assert end[6] == pytest.approx(1.0)
+    assert set(body["parts"]["arm"]["gap"]) == {"pos_mm", "rot_deg"}
+    assert "gap" in body["parts"]["gripper"]
 
 
 async def test_a_refusal_and_a_veto_send_no_rows_and_still_return_both_cameras(
@@ -131,35 +133,51 @@ async def test_a_refusal_and_a_veto_send_no_rows_and_still_return_both_cameras(
     agent, _ = await drive(
         world,
         tmp_path,
-        move("move_to", {"t": 2.0, "x": 5.0}),
-        move("move_to", {"t": 0.3, "x": 0.5}),
+        move({"t": 2.0, "arm": {"x": 0.3}}, {"t": 2.0, "arm": {"x": 0.4}}),
+        move({"t": 0.3, "arm": {"x": 0.5}}),
     )
 
-    refused, vetoed = agent.replies()
+    refused, vetoed = agent.bodies()
     assert world.actions == []
     assert agent.images() == [2, 2]  # nothing has played: each camera once, now
-    assert refused.startswith("Played 0 steps (0.0 s).")
-    assert "Refused:" in refused
-    assert "x=5" in refused
-    assert vetoed.startswith("Played 0 steps (0.0 s).")
-    assert "Vetoed:" in vetoed
-    assert "Allow at least" in vetoed
-    assert "target" not in vetoed
+    assert (refused["status"], refused["steps"], refused["elapsed_s"]) == ("refused", 0, 0.0)
+    assert "keyframe 2: t=2 must be above the previous keyframe's 2" in refused["reason"]
+    assert (vetoed["status"], vetoed["steps"]) == ("vetoed", 0)
+    assert vetoed["reason"].startswith("arm, keyframe 1: position moves too fast")
+    assert "the whole call lasts at least" in vetoed["reason"]
+    assert "gap" not in vetoed["parts"]["arm"]
+
+
+async def test_the_schema_reports_a_bad_value_with_its_path(world: World, tmp_path: Path) -> None:
+    agent, _ = await drive(
+        world,
+        tmp_path,
+        move({"t": 1.0}, {"t": 2.0, "arm": {"x": 0.95}}),
+        move({"arm": {"x": 0.3}}),
+        move({"t": 1.0, "arm": {"x": 0.3}, "gripper": 2.0}),
+    )
+
+    bad_value, no_time, bad_grip = agent.bodies()
+    assert world.actions == []
+    assert not any(result.isError for result in agent.results)
+    assert {bad_value["status"], no_time["status"], bad_grip["status"]} == {"refused"}
+    assert bad_value["reason"].startswith("keyframes/1/arm/x: 0.95 is greater than the maximum")
+    assert no_time["reason"].startswith("keyframes/0/t:")
+    assert bad_grip["reason"].startswith("keyframes/0/gripper: 2.0 is greater than the maximum")
 
 
 async def test_a_vetoed_call_plays_when_replanned_at_the_minimum_time(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, move("move_to", {"t": 0.3, "y": 0.2}))
-    (vetoed,) = agent.replies()
-    (minimum,) = re.findall(r"Allow at least ([\d.]+) s", vetoed)
+    agent, _ = await drive(world, tmp_path, move({"t": 0.3, "arm": {"y": 0.2}}))
+    (vetoed,) = agent.bodies()
+    (minimum,) = re.findall(r"the whole call lasts at least ([\d.]+) s", vetoed["reason"])
 
-    agent, _ = await drive(world, tmp_path, move("move_to", {"t": float(minimum), "y": 0.2}))
+    agent, _ = await drive(world, tmp_path, move({"t": float(minimum), "arm": {"y": 0.2}}))
 
-    (reply,) = agent.replies()
-    assert reply.startswith("Played ")
-    assert not reply.startswith("Played 0 ")
-    assert "Vetoed" not in reply
+    (body,) = agent.bodies()
+    assert body["status"] == "completed"
+    assert body["steps"] > 0
 
 
 async def test_a_twelve_second_call_plays_one_hundred_fifty_ticks_and_says_it_was_cut_short(
@@ -168,47 +186,52 @@ async def test_a_twelve_second_call_plays_one_hundred_fifty_ticks_and_says_it_wa
     agent, _ = await drive(
         world,
         tmp_path,
-        move("move_joints", {"t": 6.0, "joint1": 30}, {"t": 12.0, "joint1": -30}),
+        move({"t": 6.0, "arm": {"j1": 30}}, {"t": 12.0, "arm": {"j1": -30}}),
+        reference="joint_abs",
     )
 
-    (reply,) = agent.replies()
+    (body,) = agent.bodies()
     assert len(world.actions) == 150
-    assert reply.startswith("Played 150 steps (10.0 s).")
-    assert "Cut short at 10.0 s." in reply
-    assert abs(line(reply, "gap")["joint1"]) > 1.0
+    assert (body["status"], body["steps"], body["elapsed_s"]) == ("cut_short", 150, 10.0)
+    gap = body["parts"]["arm"]["gap"]
+    assert gap["max_deg"] > 1.0
+    assert gap["worst"] == "j1"
 
 
-async def test_move_by_adds_to_the_measured_pose_not_the_last_command(
+async def test_an_ee_delta_offset_adds_to_the_measured_pose_not_the_last_command(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(
         world,
         tmp_path,
-        move("move_joints", {"t": 1.0, "joint1": 10}),
-        move("move_by", {"t": 1.0, "y": 0.02}),
+        move({"t": 1.0, "arm": {"y": 0.05}}),
+        move({"t": 1.0, "arm": {"y": 0.02}}),
         shove_at=15,
+        reference="ee_delta",
     )
 
-    first, second = agent.replies()
-    found = line(first, "hand")
-    target = line(second, "target (move_by)")
+    first, _ = agent.bodies()
+    found = first["parts"]["arm"]["pose"]["y"]
+    target = hand_of(world, world.actions[-1])[1]
     # The arm reads 0.2 rad past its command, so the offset applies to where it was found.
-    assert target["y"] == pytest.approx(found["y"] + 0.02, abs=1e-3)
-    assert found["y"] > 0.09  # a 10 degree command alone reads 0.05
+    assert target == pytest.approx(found + 0.02, abs=2e-3)
+    assert found > 0.09  # a 0.05 m command alone reads 0.05
 
 
 async def test_an_unnamed_grip_holds_its_last_command(world: World, tmp_path: Path) -> None:
     agent, _ = await drive(
         world,
         tmp_path,
-        move("move_to", {"t": 1.0, "grip": 1.0}),
-        move("move_to", {"t": 1.0, "z": 0.15}),
+        move({"t": 1.0, "gripper": 1.0}),
+        move({"t": 1.0, "arm": {"z": 0.15}}),
     )
 
     grasp, lift = len(world.actions[:15]), world.actions[15:]
     assert grasp == 15
     assert [row[6] for row in lift] == pytest.approx([0.0] * len(lift), abs=1e-9)
-    assert line(agent.replies()[1], "target (move_to)")["grip"] == pytest.approx(1.0)
+    second = agent.bodies()[1]["parts"]
+    assert "gap" not in second["gripper"]
+    assert "gap" in second["arm"]
 
 
 async def test_the_call_that_ends_the_episode_says_so_and_later_calls_play_nothing(
@@ -217,23 +240,38 @@ async def test_the_call_that_ends_the_episode_says_so_and_later_calls_play_nothi
     agent, _ = await drive(
         world,
         tmp_path,
-        move("move_joints", {"t": 3.0, "joint1": 20}),
-        move("move_joints", {"t": 1.0, "joint1": 0}),
+        move({"t": 3.0, "arm": {"j1": 20}}),
+        move({"t": 1.0, "arm": {"j1": 0}}),
         max_steps=10,
+        reference="joint_abs",
     )
 
-    first, after = agent.replies()
-    assert first.startswith("Played 10 steps")
-    assert "The episode ended during this move." in first
-    assert after.startswith("The episode has ended. No more moves play.")
-    assert "Played" not in after
+    first, after = agent.bodies()
+    assert (first["status"], first["steps"]) == ("ended", 10)
+    assert (after["status"], after["steps"], after["elapsed_s"]) == ("ended", 0, 0.0)
     assert len(world.actions) == 10
 
 
 async def test_a_null_note_still_plays(world: World, tmp_path: Path) -> None:
-    agent, _ = await drive(world, tmp_path, move("move_joints", {"t": 1.0, "joint1": 5}, note=None))
+    agent, _ = await drive(
+        world, tmp_path, move({"t": 1.0, "arm": {"j1": 5}}, note=None), reference="joint_abs"
+    )
 
-    assert agent.replies()[0].startswith("Played 15 steps")
+    assert agent.bodies()[0]["steps"] == 15
+
+
+async def test_the_joint_reference_reports_the_hand_pose_beside_the_joints(
+    world: World, tmp_path: Path
+) -> None:
+    agent, _ = await drive(
+        world, tmp_path, move({"t": 1.0, "arm": {"j1": 10}}), reference="joint_abs"
+    )
+
+    arm = agent.bodies()[0]["parts"]["arm"]
+    assert arm["frame"] == "joint"
+    assert arm["joints"]["j1"] == pytest.approx(10, abs=0.5)
+    assert set(arm["pose"]) == {"x", "y", "z", "roll", "pitch", "yaw"}
+    assert arm["gap"]["worst"] == "j1"
 
 
 async def test_done_ends_motion_for_the_episode(world: World, tmp_path: Path) -> None:
@@ -241,13 +279,14 @@ async def test_done_ends_motion_for_the_episode(world: World, tmp_path: Path) ->
         world,
         tmp_path,
         ("done", {"reason": "the cube is lifted"}),
-        move("move_to", {"t": 1.0, "z": 0.15}),
+        move({"t": 1.0, "arm": {"z": 0.15}}),
     )
 
     done, refused = agent.replies()
     assert done.startswith("Done.")
-    assert refused.startswith("Played 0 steps")
-    assert "Refused:" in refused
+    body = json.loads(refused.splitlines()[0])
+    assert (body["status"], body["steps"]) == ("refused", 0)
+    assert "already called done" in body["reason"]
     assert world.actions == []
     assert agent.images() == [0, 2]  # a young episode: each camera once, now
 

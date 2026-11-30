@@ -1,30 +1,38 @@
-"""Turn one tool call's raw waypoints into a ``Call`` or a ``Refusal``. Pure."""
+"""Turn one tool call's raw keyframes into a ``Call`` or a ``Refusal``. Pure."""
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from rua.environment.control.spaces import TOOLS
+from rua.environment.control.spaces import SPACES
 from rua.environment.orientation import euler_to_xyzw, matrix_to_xyzw, xyzw_to_euler, xyzw_to_matrix
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from rua.environment.control.settings import Settings
-    from rua.environment.control.spaces import Space, ToolName
+    from rua.environment.control.spaces import Part, RobotSpec
+
+_RANGE_SLACK = 1e-9
 
 
 @dataclass(frozen=True)
 class Call:
-    """A parsed call. ``targets`` are absolute, in metres and radians, one row per keyframe."""
+    """A parsed call. ``targets`` are absolute, flat on the spec's columns, in metres and
+    radians, one row per keyframe. ``start`` is where the curve begins: the measured value for
+    a column the call gives a value, the held value for one it leaves out and for every grip.
+    ``moved`` marks the columns the call gives a value. ``named`` are the parts the call gave a
+    value."""
 
-    tool: ToolName
     times: NDArray[np.float64]
     targets: NDArray[np.float64]
+    start: NDArray[np.float64]
+    moved: NDArray[np.bool_]
+    named: frozenset[str]
     note: str | None
 
 
@@ -36,80 +44,94 @@ class Refusal:
 
 
 def parse(
-    tool: ToolName,
-    waypoints: list[dict[str, float | None]],
+    keyframes: list[dict[str, Any]],
     note: str | None,
     *,
-    space: Space,
+    spec: RobotSpec,
     start: NDArray[np.float64],
     settings: Settings,
     rate: float,
+    held: NDArray[np.float64] | None = None,
 ) -> Call | Refusal:
-    """Resolve keyframes against ``start``. Angles arrive in degrees and leave in radians."""
+    """Resolve keyframes against ``start``, the measured value of every column.
+
+    A grip part is a bare number and every other part an object of dimensions. A part or
+    dimension that is missing or null keeps its previous value: ``held`` (each column's last
+    command, ``start`` by default) until a keyframe sets it. A column the call never sets stays
+    at its held value for the whole call. Angles arrive in degrees and leave in radians. An
+    offset part (``ee_delta``) is added to ``start``, not to the previous keyframe, so an offset
+    left out stays at the measured pose.
+    """
+    held = np.array(start if held is None else held, dtype=np.float64)
     per_tick = settings.path_density == "per_tick"
-    if not waypoints:
-        return Refusal("waypoints is empty. Give at least one keyframe.")
-    if not per_tick and len(waypoints) > settings.max_keyframes:
+    if not keyframes:
+        return Refusal("keyframes is empty. Give at least one keyframe.")
+    if not per_tick and len(keyframes) > settings.max_keyframes:
         return Refusal(
-            f"{len(waypoints)} keyframes is too many. At most {settings.max_keyframes} per call."
+            f"{len(keyframes)} keyframes is too many. At most {settings.max_keyframes} per call."
         )
-    known = {dim.name for dim in space.dims} | {"t"}
-    offsets = TOOLS[tool][1]
-    groups = space.rotation_groups() if offsets else []
-    rotating = {i for group in groups for i in group}
-    command = _initial_command(space, start, offsets)
-    target = np.array(start, dtype=np.float64)
+    parts = {part.name: part for part in spec.parts}
+    offsets = np.zeros(len(spec.columns), dtype=bool)
+    grips = np.zeros(len(spec.columns), dtype=bool)
+    for part in spec.parts:
+        offsets[spec.slices[part.name]] = SPACES[part.space].offsets
+        grips[spec.slices[part.name]] = part.space == "grip"
+    command = np.where(offsets, 0.0, held)
+    wraps = np.array([column.dim.wraps for column in spec.columns], dtype=bool)
+    moved = offsets.copy()
+    named: set[str] = set()
     times: list[float] = []
     targets: list[NDArray[np.float64]] = []
 
-    for number, waypoint in enumerate(waypoints, start=1):
+    for number, keyframe in enumerate(keyframes, start=1):
         label = f"keyframe {number}"
-        unknown = sorted(set(waypoint) - known)
+        unknown = sorted(set(keyframe) - set(parts) - {"t"})
         if unknown:
-            return Refusal(f"{label}: unknown dimension {unknown[0]!r}.")
-        for i, dim in enumerate(space.dims):
-            raw = waypoint.get(dim.name)
+            return Refusal(
+                f"{label}: unknown part {unknown[0]!r}. The parts are {', '.join(parts)}."
+            )
+        touched: set[int] = set()
+        for part in spec.parts:
+            raw = keyframe.get(part.name)
             if raw is None:
                 continue
-            if not _finite(raw):
-                return Refusal(f"{label}: {dim.name} must be a finite number, got {raw!r}.")
-            command[i] = math.radians(raw) if dim.is_angle else float(raw)
+            error = _assign(command, spec.slices[part.name], part, raw, touched)
+            if error is not None:
+                return Refusal(f"{label}: {error}")
+            named.add(part.name)
+        moved[list(touched)] = True
 
-        previous = target
-        target = np.array(command, dtype=np.float64)
-        if offsets:
-            for i, dim in enumerate(space.dims):
-                if dim.relative and i not in rotating:
-                    target[i] = start[i] + command[i]
-            for group in groups:
-                target[list(group)] = _compose(command[list(group)], start[list(group)])
-        for i, dim in enumerate(space.dims):
-            if dim.wraps:
-                target[i] = previous[i] + _wrap(target[i] - previous[i])
-            elif not dim.is_angle and not dim.low <= target[i] <= dim.high:
+        target = _absolute(spec, command, start)
+        for i, column in enumerate(spec.columns):
+            dim = column.dim
+            if (
+                not dim.wraps
+                and i in touched
+                and not (dim.low - _RANGE_SLACK <= target[i] <= dim.high + _RANGE_SLACK)
+            ):
                 return Refusal(
-                    f"{label}: {dim.name}={target[i]:.4g} is outside the range "
-                    f"[{dim.low:.4g}, {dim.high:.4g}]."
+                    f"{label}: {column.part.name} {dim.name}={_shown(dim.is_angle, target[i])} is "
+                    f"outside the range [{_shown(dim.is_angle, dim.low)}, "
+                    f"{_shown(dim.is_angle, dim.high)}]."
                 )
 
-        given = waypoint.get("t")
+        given = keyframe.get("t")
         previous_time = times[-1] if times else 0.0
         if per_tick:
             if given is not None:
                 return Refusal(f"{label}: t is not allowed, keyframes play one per tick.")
             time = number / rate
         elif given is None:
-            time = previous_time + _default_step(previous, target, space, settings, rate)
-        elif (
-            isinstance(given, bool)
-            or not isinstance(given, int | float)
-            or not math.isfinite(given)
-        ):
+            return Refusal(
+                f"{label}: t is required. Give the seconds from the call start at which this "
+                "keyframe is reached."
+            )
+        elif not _finite(given):
             return Refusal(f"{label}: t must be a finite number, got {given!r}.")
         elif given <= 0:
             return Refusal(
                 f"{label}: t={given:g} must be above 0. t counts seconds from the call start, "
-                "where the hand already is, so give the time each keyframe is reached."
+                "where the robot already is, so give the time each keyframe is reached."
             )
         elif given <= previous_time:
             return Refusal(
@@ -120,22 +142,68 @@ def parse(
         times.append(time)
         targets.append(target)
 
-    return Call(tool, np.array(times), np.vstack(targets), note)
+    # A grip holding an object measures short of its command, so it restarts from the command.
+    begin = np.where(moved & ~grips, start, held)
+    rows = np.vstack(targets)
+    previous = begin
+    for row in rows:
+        row[wraps] = previous[wraps] + _wrap(row[wraps] - previous[wraps])
+        previous = row
+    return Call(np.array(times), rows, begin, moved & ~offsets, frozenset(named), note)
 
 
-def _initial_command(
-    space: Space, start: NDArray[np.float64], offsets: bool
+def _assign(
+    command: NDArray[np.float64], span: slice, part: Part, raw: object, touched: set[int]
+) -> str | None:
+    """Write one part's values into ``command``. Returns the refusal reason on a bad value."""
+    first = span.start
+    if part.space == "grip":
+        values: dict[str, object] = {"grip": raw}
+        if isinstance(raw, dict):
+            return f"{part.name} is a bare number from 0 (open) to 1 (closed), not an object."
+    elif isinstance(raw, dict):
+        values = raw
+    else:
+        return f"{part.name} must be an object of its dimensions, got {raw!r}."
+    names = [dim.name for dim in part.dims]
+    unknown = sorted(set(values) - set(names))
+    if unknown:
+        return (
+            f"{part.name} has no dimension {unknown[0]!r}. Its dimensions are {', '.join(names)}."
+        )
+    for i, dim in enumerate(part.dims):
+        value = values.get(dim.name)
+        if value is None:
+            continue
+        if not _finite(value):
+            return f"{part.name} {dim.name} must be a finite number, got {value!r}."
+        command[first + i] = math.radians(value) if dim.is_angle else float(value)  # type: ignore[arg-type]
+        touched.add(first + i)
+    return None
+
+
+def _absolute(
+    spec: RobotSpec, command: NDArray[np.float64], start: NDArray[np.float64]
 ) -> NDArray[np.float64]:
-    command = np.array(start, dtype=np.float64)
-    if offsets:
-        for i, dim in enumerate(space.dims):
-            if dim.relative:
-                command[i] = 0.0
-    return command
+    """The command as absolute values: an offset part is added to its start, a rotation composed."""
+    target = np.array(command)
+    for part in spec.parts:
+        if not SPACES[part.space].offsets:
+            continue
+        span = spec.slices[part.name]
+        target[span] = start[span] + command[span]
+        if (group := part.rotation) is not None:
+            rows = [span.start + i for i in group]
+            target[rows] = _compose(command[rows], start[rows])
+    return target
 
 
 def _finite(value: object) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _shown(angle: bool, value: float) -> str:
+    return f"{math.degrees(value):.4g} deg" if angle else f"{value:.4g}"
 
 
 def _wrap(angle: float) -> float:
@@ -150,18 +218,3 @@ def _compose(offset: NDArray[np.float64], start: NDArray[np.float64]) -> NDArray
     """Roll, pitch, yaw of ``R(offset) @ R(start)``, a rotation about the fixed base axes."""
     rotation = _matrix(offset) @ _matrix(start)
     return np.array(xyzw_to_euler(matrix_to_xyzw(rotation)), dtype=np.float64)
-
-
-def _default_step(
-    previous: NDArray[np.float64],
-    target: NDArray[np.float64],
-    space: Space,
-    settings: Settings,
-    rate: float,
-) -> float:
-    steps = [
-        abs(target[i] - previous[i])
-        / (settings.default_speed * (2 * math.pi if dim.is_angle else dim.high - dim.low))
-        for i, dim in enumerate(space.dims)
-    ]
-    return max(max(steps), 1.0 / rate)

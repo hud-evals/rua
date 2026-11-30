@@ -6,7 +6,7 @@ from .adapter import Adapter, LeRobotAdapter, OpenPIAdapter
 from .agent import RobotAgent
 from .batching import BatchedAgent, BatchedModel
 from .dataset import DatasetWriter
-from .direct import create_direct_agent, overview
+from .direct import create_direct_agent, overview, supports_image_turns
 from .model import LeRobotModel, Model, RemoteModel
 
 __all__ = [
@@ -22,4 +22,5 @@ __all__ = [
     "RobotAgent",
     "create_direct_agent",
     "overview",
+    "supports_image_turns",
 ]

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import io
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -15,7 +14,7 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from PIL import Image
 
-from rua.embodiments.yam import STATE_KEY, YamEmbodiment
+from rua.embodiments.yam import STATE_KEY, Reference, YamEmbodiment
 from rua.embodiments.yam_sim import YamReach
 from rua.environment import DirectControl
 
@@ -95,6 +94,7 @@ async def drive(
     settings: Settings | None = None,
     task: Task | None = None,
     cube_xy: list[float] | None = None,
+    reference: Reference = "ee_abs",
     **build: Any,
 ) -> tuple[ScriptedLLM, Trace]:
     def make() -> Logged:
@@ -102,7 +102,7 @@ async def drive(
         return world.env
 
     agent = ScriptedLLM(*calls)
-    control = world.control = DirectControl(YamEmbodiment(), settings=settings)
+    control = world.control = DirectControl(YamEmbodiment(reference), settings=settings)
     async with arm_env(yam_sim(tmp_path, make), control, task) as env:
         args = {"cube_xy": cube_xy} if cube_xy else {}
         trace = await rollout(
@@ -111,17 +111,12 @@ async def drive(
     return agent, trace
 
 
-def line(reply: str, label: str) -> dict[str, float]:
-    """The ``name=value`` pairs of the reply line that starts with ``label``."""
-    (text,) = [row for row in reply.splitlines() if row.startswith(label + ":")]
-    return {name: float(value) for name, value in re.findall(r"(\w+)=(-?[\d.]+)", text)}
-
-
 def hand_of(world: World, row: np.ndarray) -> np.ndarray:
-    """The hand pose a joint row commands."""
+    """The hand pose and grip, as x y z roll pitch yaw grip, that a joint row commands."""
     assert world.embodiment is not None
     opening = 0.0375 * np.clip(row[6] / 0.041, 0, 1)
-    return world.embodiment.measure({STATE_KEY: np.append(row[:6], opening)})["hand"]
+    measured = world.embodiment.measure({STATE_KEY: np.append(row[:6], opening)})
+    return np.concatenate([measured["arm"], measured["gripper"]])
 
 
 def pictures(result: Any) -> list[tuple[str, np.ndarray]]:

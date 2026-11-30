@@ -7,11 +7,11 @@ import pytest
 
 from rua.environment.control import Call, Refusal, Settings, parse
 from rua.environment.orientation import euler_to_xyzw, xyzw_to_matrix
-from tests.control.conftest import RATE
+from tests.control.conftest import RATE, arm_spec, base_spec
 
 
-def run(tool, waypoints, hand, start, settings=Settings(), note=None):
-    return parse(tool, waypoints, note, space=hand, start=start, settings=settings, rate=RATE)
+def run(keyframes, spec, start, settings=Settings(), note=None):
+    return parse(keyframes, note, spec=spec, start=start, settings=settings, rate=RATE)
 
 
 def as_call(result) -> Call:
@@ -19,17 +19,16 @@ def as_call(result) -> Call:
     return result
 
 
-def test_spec_example_carries_unnamed_dimensions(hand, start):
+def test_spec_example_carries_unnamed_dimensions(spec, start):
     call = as_call(
         run(
-            "move_to",
             [
-                {"t": 1.5, "z": 0.25},
-                {"t": 3.0, "x": 0.45, "y": 0.10},
+                {"t": 1.5, "arm": {"z": 0.25}},
+                {"t": 3.0, "arm": {"x": 0.45, "y": 0.10}},
                 {"t": 4.0},
-                {"t": 5.0, "z": 0.12, "grip": 1.0},
+                {"t": 5.0, "arm": {"z": 0.12}, "gripper": 1.0},
             ],
-            hand,
+            spec,
             start,
         )
     )
@@ -42,29 +41,54 @@ def test_spec_example_carries_unnamed_dimensions(hand, start):
     assert call.targets[3, 6] == 1.0
 
 
-def test_move_by_offsets_are_from_the_call_start(hand, start):
-    call = as_call(run("move_by", [{"t": 1, "z": 0.1}, {"t": 2, "z": 0.2}], hand, start))
-    assert call.targets[:, 2] == pytest.approx([start[2] + 0.1, start[2] + 0.2])
+def test_a_keyframe_moves_the_arm_and_the_gripper_together(spec, start):
+    call = as_call(run([{"t": 2.0, "arm": {"z": 0.2}, "gripper": 1.0}], spec, start))
+    assert call.targets[0].tolist() == [0.30, 0.0, 0.2, 0.0, 0.0, 0.0, 1.0]
+    assert call.named == {"arm", "gripper"}
 
 
-def test_move_by_unnamed_offset_carries(hand, start):
-    call = as_call(run("move_by", [{"t": 1, "z": 0.1}, {"t": 2, "x": 0.05}], hand, start))
-    assert call.targets[1, :3] == pytest.approx([0.35, 0.0, start[2] + 0.1])
+def test_an_unnamed_part_holds_its_start_value(spec, start):
+    held = start.copy()
+    held[6] = 0.6
+    call = as_call(run([{"t": 1.0, "arm": {"x": 0.4}}, {"t": 2.0, "arm": {"x": 0.5}}], spec, held))
+    assert call.targets[:, 6].tolist() == [0.6, 0.6]
+    assert call.named == {"arm"}
 
 
-def test_move_by_grip_is_absolute(hand, start):
-    call = as_call(run("move_by", [{"t": 1, "grip": 0.7}], hand, start))
+def test_null_parts_and_dimensions_hold(spec, start):
+    keyframes = [{"t": 1.0, "arm": {"x": 0.4, "y": None, "z": None}, "gripper": None}]
+    call = as_call(run(keyframes, spec, start))
+    assert call.targets[0].tolist() == [0.4, 0.0, 0.12, 0.0, 0.0, 0.0, 0.0]
+    assert call.named == {"arm"}
+    assert as_call(run([{"t": 1.0, "arm": None}], spec, start)).named == frozenset()
+
+
+def test_ee_delta_offsets_are_from_the_call_start():
+    spec = arm_spec("ee_delta")
+    start = np.array([0.30, 0.0, 0.12, 0.0, 0.0, 0.0, 0.0])
+    call = as_call(run([{"t": 1, "arm": {"z": 0.1}}, {"t": 2, "arm": {"z": 0.2}}], spec, start))
+    assert call.targets[:, 2] == pytest.approx([0.22, 0.32])
+
+
+def test_ee_delta_unnamed_offset_carries(spec, start):
+    spec = arm_spec("ee_delta")
+    call = as_call(run([{"t": 1, "arm": {"z": 0.1}}, {"t": 2, "arm": {"x": 0.05}}], spec, start))
+    assert call.targets[1, :3] == pytest.approx([0.35, 0.0, 0.22])
+
+
+def test_ee_delta_leaves_the_gripper_absolute(start):
+    call = as_call(run([{"t": 1, "gripper": 0.7}], arm_spec("ee_delta"), start))
     assert call.targets[0, 6] == 0.7
 
 
-def test_angles_arrive_in_degrees_and_leave_in_radians(hand, start):
-    call = as_call(run("move_to", [{"t": 1, "yaw": 90}], hand, start))
+def test_angles_arrive_in_degrees_and_leave_in_radians(spec, start):
+    call = as_call(run([{"t": 1, "arm": {"yaw": 90}}], spec, start))
     assert call.targets[0, 5] == pytest.approx(math.pi / 2)
 
 
-def test_move_by_rotation_composes_in_the_base_frame(hand):
+def test_ee_delta_rotation_composes_in_the_base_frame():
     turned = np.array([0.3, 0.0, 0.1, 0.0, 0.0, math.pi / 2, 0.0])
-    call = as_call(run("move_by", [{"t": 1, "roll": 90}], hand, turned))
+    call = as_call(run([{"t": 1, "arm": {"roll": 90}}], arm_spec("ee_delta"), turned))
     got = xyzw_to_matrix(euler_to_xyzw(*call.targets[0, 3:6]))
     expect = xyzw_to_matrix(euler_to_xyzw(math.pi / 2, 0, 0)) @ xyzw_to_matrix(
         euler_to_xyzw(0, 0, math.pi / 2)
@@ -74,86 +98,95 @@ def test_move_by_rotation_composes_in_the_base_frame(hand):
     assert not np.allclose(got, added)
 
 
-def test_move_by_yaw_adds_to_yaw(hand, start):
-    call = as_call(run("move_by", [{"t": 1, "yaw": 30}], hand, start))
+def test_ee_delta_yaw_adds_to_yaw(start):
+    call = as_call(run([{"t": 1, "arm": {"yaw": 30}}], arm_spec("ee_delta"), start))
     assert np.degrees(call.targets[0, 5]) == pytest.approx(30)
 
 
-def test_angle_takes_the_shortest_arc(hand, start):
+def test_angle_takes_the_shortest_arc(spec, start):
     call = as_call(
         run(
-            "move_to",
-            [{"t": 1, "yaw": 170}, {"t": 2, "yaw": -170}, {"t": 3, "yaw": 160}],
-            hand,
+            [
+                {"t": 1, "arm": {"yaw": 170}},
+                {"t": 2, "arm": {"yaw": -170}},
+                {"t": 3, "arm": {"yaw": 160}},
+            ],
+            spec,
             start,
         )
     )
-    yaw = np.degrees(call.targets[:, 5])
-    assert yaw == pytest.approx([170, 190, 160])
+    assert np.degrees(call.targets[:, 5]) == pytest.approx([170, 190, 160])
 
 
-def test_any_finite_angle_is_accepted(hand, start):
-    call = as_call(run("move_to", [{"t": 1, "yaw": 720.0}], hand, start))
+def test_any_finite_angle_is_accepted(spec, start):
+    call = as_call(run([{"t": 1, "arm": {"yaw": 720.0}}], spec, start))
     assert call.targets[0, 5] == pytest.approx(0.0, abs=1e-12)
 
 
-def test_omitted_t_uses_default_speed_from_each_range(hand, start):
-    settings = Settings()
-    call = as_call(run("move_to", [{"x": 0.5}, {"z": 0.12 + 0.30}], hand, start, settings))
-    first = 0.2 / (0.1 * 0.7)
-    second = 0.30 / (0.1 * 0.6)
-    assert call.times == pytest.approx([first, first + second])
-
-
-def test_omitted_t_on_an_angle_uses_36_degrees_per_second(hand, start):
-    call = as_call(run("move_to", [{"yaw": 36}], hand, start))
-    assert call.times[0] == pytest.approx(1.0)
-
-
-def test_omitted_t_without_travel_still_advances(hand, start):
-    call = as_call(run("move_to", [{}], hand, start))
-    assert call.times[0] == pytest.approx(1 / RATE)
-
-
-def test_per_tick_gives_one_tick_per_keyframe(hand, start):
+def test_per_tick_gives_one_tick_per_keyframe(spec, start):
     settings = Settings(path_density="per_tick")
-    call = as_call(run("move_to", [{"x": 0.31}, {"x": 0.32}, {"x": 0.33}], hand, start, settings))
+    keyframes = [{"arm": {"x": 0.31}}, {"arm": {"x": 0.32}}, {"arm": {"x": 0.33}}]
+    call = as_call(run(keyframes, spec, start, settings))
     assert call.times == pytest.approx([1 / RATE, 2 / RATE, 3 / RATE])
 
 
 @pytest.mark.parametrize(
-    ("waypoints", "tool", "settings", "mention"),
+    ("keyframes", "settings", "mention"),
     [
-        ([], "move_to", Settings(), "empty"),
-        ([{"t": 1, "x": float("nan")}], "move_to", Settings(), "x"),
-        ([{"t": 1, "z": float("inf")}], "move_to", Settings(), "z"),
-        ([{"t": 1, "x": "far"}], "move_to", Settings(), "x"),
-        ([{"t": 0, "x": 0.3}], "move_to", Settings(), "t"),
-        ([{"t": 2, "x": 0.3}, {"t": 2, "x": 0.4}], "move_to", Settings(), "t=2"),
-        ([{"t": -1, "x": 0.3}], "move_to", Settings(), "t"),
-        ([{"t": 1, "x": 0.3}] * 3, "move_to", Settings(max_keyframes=2), "3 keyframes"),
-        ([{"t": 1, "x": 5.0}], "move_to", Settings(), "x"),
-        ([{"t": 1, "grip": 1.5}], "move_to", Settings(), "grip"),
-        ([{"t": 1, "z": 0.7}], "move_by", Settings(), "z"),
-        ([{"t": 1, "x": 0.3}], "move_to", Settings(path_density="per_tick"), "t is not allowed"),
-        ([{"t": 1, "wrist": 0.3}], "move_to", Settings(), "wrist"),
+        ([], Settings(), "empty"),
+        ([{"t": 1, "arm": {"x": float("nan")}}], Settings(), "arm x"),
+        ([{"t": 1, "arm": {"z": float("inf")}}], Settings(), "arm z"),
+        ([{"t": 1, "arm": {"x": "far"}}], Settings(), "arm x"),
+        ([{"t": 1, "arm": 0.3}], Settings(), "arm must be an object"),
+        ([{"t": 1, "gripper": {"grip": 1}}], Settings(), "bare number"),
+        ([{"t": 1, "gripper": float("nan")}], Settings(), "gripper grip"),
+        ([{"arm": {"x": 0.3}}], Settings(), "keyframe 1: t is required"),
+        (
+            [{"t": 1, "arm": {"x": 0.3}}, {"arm": {"x": 0.4}}],
+            Settings(),
+            "keyframe 2: t is required",
+        ),
+        ([{"t": 0, "arm": {"x": 0.3}}], Settings(), "t=0"),
+        ([{"t": 2, "arm": {"x": 0.3}}, {"t": 2, "arm": {"x": 0.4}}], Settings(), "keyframe 2: t=2"),
+        ([{"t": -1, "arm": {"x": 0.3}}], Settings(), "t=-1"),
+        ([{"t": 1, "arm": {"x": 0.3}}] * 3, Settings(max_keyframes=2), "3 keyframes"),
+        ([{"t": 1, "arm": {"x": 5.0}}], Settings(), "arm x=5"),
+        ([{"t": 1, "gripper": 1.5}], Settings(), "gripper grip=1.5"),
+        ([{"t": 1, "arm": {"x": 0.3}}, {"t": 2, "arm": {"z": 0.7}}], Settings(), "keyframe 2"),
+        ([{"t": 1, "arm": {"x": 0.3}}], Settings(path_density="per_tick"), "t is not allowed"),
+        ([{"t": 1, "wrist": {"x": 0.3}}], Settings(), "keyframe 1: unknown part 'wrist'"),
+        ([{"t": 1, "arm": {"wrist": 0.3}}], Settings(), "keyframe 1: arm has no dimension 'wrist'"),
     ],
 )
-def test_bad_calls_are_refused_naming_the_fault(hand, start, waypoints, tool, settings, mention):
-    result = run(tool, waypoints, hand, start, settings)
+def test_bad_calls_are_refused_naming_the_fault(spec, start, keyframes, settings, mention):
+    result = run(keyframes, spec, start, settings)
     assert isinstance(result, Refusal)
     assert mention in result.reason
 
 
-def test_the_keyframe_cap_does_not_apply_per_tick(hand, start):
+def test_an_ee_delta_that_leaves_the_range_is_refused(start):
+    result = run([{"t": 1, "arm": {"z": 0.7}}], arm_spec("ee_delta"), start)
+    assert isinstance(result, Refusal)
+    assert "arm z=0.82" in result.reason
+
+
+def test_a_base_velocity_outside_its_range_is_refused():
+    start = np.zeros(2)
+    result = run([{"t": 1, "base": {"vx": 0.9}}], base_spec(), start)
+    assert isinstance(result, Refusal)
+    assert "base vx" in result.reason
+
+
+def test_the_keyframe_cap_does_not_apply_per_tick(spec, start):
     settings = Settings(path_density="per_tick", max_keyframes=2)
-    assert isinstance(run("move_to", [{"x": 0.3}] * 5, hand, start, settings), Call)
+    assert isinstance(run([{"arm": {"x": 0.3}}] * 5, spec, start, settings), Call)
 
 
 def test_settings_defaults():
     settings = Settings()
     assert settings.frame_history == (-14, -7, 0)
     assert settings.images_per_reply(2) == 6
+    assert settings.max_keyframes == 10
 
 
 def test_settings_from_env_reads_one_value_per_field():
@@ -163,7 +196,6 @@ def test_settings_from_env_reads_one_value_per_field():
         "RUA_DC_FRAME_UNIT": "seconds",
         "RUA_DC_MAX_CALL_S": "4",
         "RUA_DC_MAX_KEYFRAMES": "8",
-        "RUA_DC_DEFAULT_SPEED": "0.2",
         "RUA_DC_NOTES": "0",
         "RUA_DC_HINDSIGHT": "true",
         "RUA_DC_SETTLE": "1",
@@ -174,7 +206,6 @@ def test_settings_from_env_reads_one_value_per_field():
         frame_unit="seconds",
         max_call_s=4.0,
         max_keyframes=8,
-        default_speed=0.2,
         notes=False,
         hindsight=True,
         settle=True,
@@ -200,9 +231,22 @@ def test_settings_from_env_names_the_bad_variable(variable, value):
         Settings.from_env({variable: value})
 
 
-def test_a_first_keyframe_at_t_zero_is_refused_with_the_reason(hand, start):
-    refusal = run("move_to", [{"t": 0, "x": 0.3}, {"t": 2.0, "x": 0.5}], hand, start)
+def test_a_first_keyframe_at_t_zero_is_refused_with_the_reason(spec, start):
+    refusal = run([{"t": 0, "arm": {"x": 0.3}}, {"t": 2.0, "arm": {"x": 0.5}}], spec, start)
 
     assert isinstance(refusal, Refusal)
     assert "keyframe 1: t=0 must be above 0" in refusal.reason
-    assert "call start, where the hand already is" in refusal.reason
+    assert "call start, where the robot already is" in refusal.reason
+
+
+def test_a_grip_the_call_sets_starts_from_its_last_command_and_an_arm_from_where_it_is(spec, start):
+    measured = start.copy()
+    measured[6] = 0.41
+    held = measured.copy()
+    held[[2, 6]] = [0.13, 1.0]
+    keyframes = [{"t": 1.0, "arm": {"z": 0.2}, "gripper": 1.0}]
+    call = as_call(
+        parse(keyframes, None, spec=spec, start=measured, held=held, settings=Settings(), rate=RATE)
+    )
+    assert call.start[6] == 1.0
+    assert call.start[2] == measured[2]

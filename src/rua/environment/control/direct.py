@@ -1,10 +1,10 @@
 """Direct control: an LLM moves a robot with timed keyframes served over MCP.
 
-``DirectControl(embodiment).attach(endpoint)`` serves one motion tool per space the embodiment
-supports, beside the ``robot`` capability. A call is parsed against the measured pose, checked
-by the embodiment, played tick by tick on the wire, and answered with the measured pose and the
-camera frames. Every tick streams to the rollout's trace, which needs ``HUD_API_KEY`` in the
-env process.
+``DirectControl(embodiment).attach(endpoint)`` serves the one ``move`` tool, whose keyframes name
+the parts of the embodiment's spec, beside the ``robot`` capability. A call is parsed against the
+measured state, checked by the embodiment, played tick by tick on the wire, and answered with
+every part's measured state and the camera frames. Every tick streams to the rollout's trace,
+which needs ``HUD_API_KEY`` in the env process.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import math
 import socket
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -31,43 +31,51 @@ from mcp.types import TextContent
 from rua.capabilities import RobotClient
 from rua.environment.control.curve import Veto, through, too_fast
 from rua.environment.control.frames import FrameHistory
-from rua.environment.control.keyframes import Call, Refusal, parse
+from rua.environment.control.keyframes import Refusal, parse
 from rua.environment.control.recording import Recording, Tick
 from rua.environment.control.reply import Content, Outcome, render
 from rua.environment.control.settings import Settings
-from rua.environment.control.settle import Settle, Verdict
-from rua.environment.control.spaces import TOOLS
+from rua.environment.control.settle import STOP_S, Settle, Verdict, at_rest
 from rua.environment.control.tools import (
     DONE_DESCRIPTION,
     HINDSIGHT_DESCRIPTION,
     describe,
     done_schema,
     hindsight_schema,
-    motion_schema,
+    move_schema,
 )
 from rua.telemetry.recorder import TraceRecorder
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fastmcp.tools import ToolResult
     from numpy.typing import NDArray
 
     from rua.environment.control.embodiment import Embodiment
-    from rua.environment.control.spaces import Space, SpaceName, ToolName
     from rua.environment.endpoint import RobotEndpoint
 
 _DONE_REFUSAL = "you already called done. No more moves are accepted."
 
 
 class _SchemaTool(Tool):
-    """A tool that validates arguments against its advertised ``parameters``, then calls ``fn``."""
+    """A tool that validates arguments against its advertised ``parameters``, then calls ``fn``.
+
+    With ``refuse``, a call the schema rejects is answered by ``refuse(reason)``, not an error.
+    """
 
     fn: Callable[..., Any]
+    refuse: Callable[[str], Any] | None = None
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         try:
             validate(arguments, self.parameters)
         except ValidationError as exc:
-            raise ToolError(exc.message) from exc
+            where = "/".join(str(step) for step in exc.absolute_path)
+            reason = f"{where}: {exc.message}" if where else exc.message
+            if self.refuse is None:
+                raise ToolError(reason) from exc
+            return self.convert_result(await self.refuse(reason))
         return self.convert_result(await self.fn(**arguments))
 
 
@@ -87,11 +95,12 @@ class CallTiming:
 class _Episode:
     """What one episode has done so far."""
 
-    grip: float | None = None  # the last commanded grip, which an unnamed grip holds
+    # Each part's last setpoint. A call holds what it leaves out here, not at the measured state.
+    commands: dict[str, NDArray[np.float64]] = field(default_factory=dict)
 
 
 class DirectControl:
-    """Serve an embodiment's spaces as MCP motion tools on a ``robot`` capability."""
+    """Serve an embodiment's ``move`` tool over MCP on a ``robot`` capability."""
 
     def __init__(
         self,
@@ -132,7 +141,7 @@ class DirectControl:
         self._state_names = [n for n, f in self._obs_space.items() if f.get("type") != "rgb"]
         self._hidden = [n for n, f in features.items() if f["role"] == "privileged"]
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
-        self._spaces = self.embodiment.spaces()
+        self._spec = self.embodiment.spec()
         self._max_ticks = max(1, math.ceil(self.settings.max_call_s * self._rate))
         self._offsets = self._frame_offsets()
 
@@ -168,7 +177,7 @@ class DirectControl:
         self._capability = None
 
     def begin_episode(self) -> None:
-        """Start a new episode: no grip command, no frames, an empty recording."""
+        """Start a new episode: no commands, no frames, an empty recording."""
         self._episode = _Episode()
         self.recording = Recording()
         self._history = None
@@ -196,19 +205,15 @@ class DirectControl:
                 await asyncio.to_thread(flush)
 
     def _tools(self) -> list[Tool]:
-        tools: list[Tool] = []
-        for tool, (space_name, _) in TOOLS.items():
-            if space_name not in self._spaces:
-                continue
-            space = self._spaces[space_name]
-            tools.append(
-                _SchemaTool(
-                    name=tool,
-                    description=describe(tool, space, self.settings),
-                    parameters=motion_schema(tool, space, self.settings),
-                    fn=self._motion(tool),
-                )
+        tools: list[Tool] = [
+            _SchemaTool(
+                name="move",
+                description=describe(self._spec, self.settings),
+                parameters=move_schema(self._spec, self.settings),
+                fn=self._move,
+                refuse=self._refuse,
             )
+        ]
         if self.settings.notes:
             tools.append(
                 _SchemaTool(
@@ -229,12 +234,6 @@ class DirectControl:
             )
         return tools
 
-    def _motion(self, tool: ToolName) -> Callable[..., Any]:
-        async def run(waypoints: list[dict[str, float | None]], note: str | None = None) -> Content:
-            return await self._move(tool, waypoints, note)
-
-        return run
-
     async def _done(self, reason: str) -> Content:
         self.recording.done_reason = reason
         return [TextContent(type="text", text="Done. No more moves are accepted.")]
@@ -243,12 +242,18 @@ class DirectControl:
         self.recording.hindsight = f"difficult: {difficult}\ndid not work: {did_not_work}"
         return [TextContent(type="text", text="Noted.")]
 
+    async def _refuse(self, reason: str) -> Content:
+        """A call the schema rejects: nothing moves, and the reply is a refusal like any other."""
+        return await self._move([], None, invalid=reason)
+
     async def _move(
-        self, tool: ToolName, waypoints: list[dict[str, float | None]], note: str | None
+        self,
+        keyframes: list[dict[str, Any]],
+        note: str | None = None,
+        *,
+        invalid: str | None = None,
     ) -> Content:
         """Observe, measure, parse, check, play, observe, and render."""
-        space_name, _ = TOOLS[tool]
-        space = self._spaces[space_name]
         began = time.perf_counter()
         wire = 0.0
         played = 0
@@ -267,13 +272,11 @@ class DirectControl:
                 if len(history) == 0:
                     history.push(self._cameras_of(obs))
                 measured = self.embodiment.measure(obs["data"])
-                outcome, rows, grip_at = self._plan(
-                    tool, space, space_name, waypoints, note, obs, measured
-                )
+                outcome, rows, poses = self._plan(keyframes, note, obs, measured, invalid)
                 watch = None
                 if self.settings.settle and outcome.target is not None:
-                    watch = Settle(space, outcome.target, self._rate)
-                    watch.observe(measured[space_name])
+                    watch = Settle(self._spec, outcome.target, self._rate)
+                    watch.observe(self._spec.flatten(measured))
 
                 async def send(row: NDArray[np.float64]) -> None:
                     nonlocal obs, wire, played
@@ -286,39 +289,55 @@ class DirectControl:
                     self._tick_recorded(obs)
                     played += 1
 
+                def flat() -> NDArray[np.float64]:
+                    return self._spec.flatten(self.embodiment.measure(obs["data"]))
+
                 for row in rows[: self._max_ticks]:
                     await send(row)
                     if watch is not None:
-                        watch.observe(self.embodiment.measure(obs["data"])[space_name])
+                        watch.observe(flat())
                     if obs["terminated"]:
                         break
                 if watch is not None and played == len(rows) and not obs["terminated"]:
                     while played < self._max_ticks and verdict is None:
                         await send(rows[-1])
-                        verdict = watch.hold(self.embodiment.measure(obs["data"])[space_name])
+                        verdict = watch.hold(flat())
                         if obs["terminated"]:
                             break
+                velocity = self._spec.velocity
+                if len(rows) and velocity.any() and played >= len(rows):
+                    limit = min(self._max_ticks, played + math.ceil(STOP_S * self._rate))
+                    while (
+                        played < limit
+                        and not obs["terminated"]
+                        and (verdict is not None or watch is None)
+                        and not at_rest(self._spec, flat())[velocity].all()
+                    ):
+                        await send(rows[-1])
             finally:
                 await client.close()
         ended = obs["terminated"]
         cut = not ended and (len(rows) > played or (watch is not None and verdict is None))
-        if played and grip_at is not None:
-            self._episode.grip = float(grip_at[min(played, len(grip_at)) - 1])
-        if not played and ended and outcome.status == "played":
+        if played and poses is not None:
+            last = self._spec.split(poses[min(played, len(poses)) - 1])
+            self._episode.commands.update({name: values.copy() for name, values in last.items()})
+        if not played and ended and outcome.status == "completed":
             outcome = Outcome("ended", 0, 0.0)
         if played:
             outcome = Outcome(
-                "ended" if ended else "cut_short" if cut else "played",
+                "ended" if ended else "cut_short" if cut else "completed",
                 played,
                 played / self._rate,
-                tool=tool,
-                space=space_name,
+                named=outcome.named,
                 target=outcome.target,
-                limit_s=self.settings.max_call_s,
                 settle=None if cut else verdict,
             )
         reply = render(
-            outcome, self.embodiment.measure(obs["data"]), history.pick(self._rate), self._spaces
+            outcome,
+            self.embodiment.measure(obs["data"]),
+            self.embodiment.report(obs["data"]),
+            history.pick(self._rate),
+            self._spec,
         )
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
@@ -338,39 +357,48 @@ class DirectControl:
 
     def _plan(
         self,
-        tool: ToolName,
-        space: Space,
-        space_name: SpaceName,
-        waypoints: list[dict[str, float | None]],
+        keyframes: list[dict[str, Any]],
         note: str | None,
         obs: dict[str, Any],
-        measured: Any,
+        measured: Mapping[str, NDArray[np.float64]],
+        invalid: str | None = None,
     ) -> tuple[Outcome, NDArray[np.float64], NDArray[np.float64] | None]:
-        """The outcome if nothing plays, the rows to play, and the grip at each row."""
+        """The outcome if nothing plays, the rows to play, and the setpoint at each row."""
         nothing = np.zeros((0, 0))
-        idle = Outcome("played", 0, 0.0)
+        idle = Outcome("completed", 0, 0.0)
         if self.recording.done_reason is not None:
             return Outcome("refused", 0, 0.0, _DONE_REFUSAL), nothing, None
+        if invalid is not None:
+            return Outcome("refused", 0, 0.0, invalid), nothing, None
         if obs["terminated"]:
             return idle, nothing, None
-        start = np.array(measured[space_name], dtype=np.float64)
-        grip = _grip_index(space)
-        if grip is not None and self._episode.grip is not None:
-            start[grip] = self._episode.grip
+        spec = self._spec
+        start = spec.flatten(measured)
+        start[at_rest(spec, start)] = 0.0
+        held = start.copy()
+        for name, command in self._episode.commands.items():
+            held[spec.slices[name]] = command
+        held[spec.velocity] = 0.0
         call = parse(
-            tool, waypoints, note, space=space, start=start, settings=self.settings, rate=self._rate
+            keyframes,
+            note,
+            spec=spec,
+            start=start,
+            held=held,
+            settings=self.settings,
+            rate=self._rate,
         )
         if isinstance(call, Refusal):
             return Outcome("refused", 0, 0.0, call.reason), nothing, None
-        curve = through(call, start, self._rate, self.settings.path_density)
-        veto = too_fast(curve, space)
+        curve = through(call, call.start, spec, self._rate, self.settings.path_density)
+        veto = too_fast(curve, spec)
         rows: Any = veto
         if veto is None:
-            rows = self.embodiment.realize(space_name, curve, measured)
+            rows = self.embodiment.realize(curve, measured)
         if isinstance(rows, Veto):
             return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None
-        held = curve.poses[:, grip] if grip is not None else None
-        return _planned(call, space_name, tool), np.asarray(rows), held
+        planned = Outcome("completed", 0, 0.0, named=call.named, target=curve.poses[-1])
+        return planned, np.asarray(rows), curve.poses
 
     async def _open_recording(self, obs: dict[str, Any]) -> None:
         if self._recorder is None and (trace_id := get_mcp_trace_id()) is not None:
@@ -396,14 +424,6 @@ class DirectControl:
                 # Off the loop: an encoder that keeps every frame blocks while its queue drains.
                 await asyncio.to_thread(recorder.record_observation, obs["data"], tick=self._tick)
                 self._tick += 1
-
-
-def _planned(call: Call, space_name: SpaceName, tool: ToolName) -> Outcome:
-    return Outcome("played", 0, 0.0, tool=tool, space=space_name, target=call.targets[-1])
-
-
-def _grip_index(space: Space) -> int | None:
-    return next((i for i, dim in enumerate(space.dims) if dim.name == "grip"), None)
 
 
 async def _wait_until_listening(task: asyncio.Task[None], port: int) -> None:

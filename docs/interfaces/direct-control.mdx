@@ -10,15 +10,11 @@ In direct control, the agent is the policy. It looks at the camera images and mo
 
 Each call is one move. The interface checks it, plays it on the arm, and replies with the camera images, the arm's state, and the gap to the target. The agent looks, then decides the next call.
 
-## Three ways to say where
+## One tool, named parts
 
-| Tool | The agent names | Use it to |
-|------|-----------------|-----------|
-| `move_to` | An absolute hand pose | Reach for things |
-| `move_joints` | Absolute joint angles | Set the posture |
-| `move_by` | A change to the hand pose | Correct a small miss |
+`move` is the only motion tool. Each keyframe names the body parts it moves, such as `arm` and `gripper`. A part has one space, fixed for the run: a hand pose, a hand pose change, joint angles, or a grip value. A different robot has different parts, so the tool's schema lists them with their ranges.
 
-A call names only what it changes. Everything else holds, the gripper included. Positions are in metres in the robot's base frame (x forward, y left, z up), angles are in degrees, and `grip` runs from 0 (open) to 1 (closed).
+A call names only what it changes. A part or dimension left out keeps its last command, the gripper included, and a moving base left out comes to rest. Positions are in metres in the robot's base frame (x forward, y left, z up), angles are in degrees, and `grip` runs from 0 (open) to 1 (closed).
 
 ## A move is a few keyframes
 
@@ -29,26 +25,27 @@ A **keyframe** says where the arm should be and when. The interface draws one sm
 </Frame>
 
 ```python
-move_to(waypoints=[
-    {"t": 1.5, "z": 0.25},
-    {"t": 3.0, "x": 0.45, "y": 0.10},
-    {"t": 4.0, "z": 0.12, "grip": 1.0},
+move(keyframes=[
+    {"t": 1.5, "arm": {"z": 0.25}},
+    {"t": 3.0, "arm": {"x": 0.45, "y": 0.10}},
+    {"t": 4.0, "arm": {"z": 0.12}, "gripper": 1.0},
 ])
 ```
 
 - **Time sets speed.** `t` is seconds from the start of the call.
 - **To pause,** repeat a pose at a later `t`. There is no `wait` tool.
-- **`move_by` offsets** count from the pose at the start of the call, not from the previous keyframe.
+- **Parts share a clock.** Everything named at one `t` arrives together.
+- **A hand pose change** (`ee_delta`) counts from the pose at the start of the call, not from the previous keyframe.
 
 ## What comes back
 
 Every reply has an image from each camera, a few past frames, the measured state, and the gap to the target. It never says whether the task is going well.
 
-A bad call is refused. An unsafe move is vetoed before it plays, and a move that is too fast comes back with the minimum feasible time. Either way the arm holds still and the agent gets the reason.
+A bad call is refused. An unsafe move is vetoed before it plays, and a move that is too fast or too sharp comes back with the minimum feasible time. Either way the arm holds still and the agent gets the reason.
 
 ## Limitations
 
-- **Posture.** A hand pose does not fix the elbow. Use `move_joints` to set it.
+- **Posture.** A hand pose does not fix the elbow. A robot whose arm is in a joint space sets it directly.
 - **Precision.** A move ends when its last setpoint plays, so the arm can finish short. The gap shows by how much.
 - **Moving things.** The agent sees snapshots plus a few past frames. How best to see motion is an open question.
 - **Reaction.** Control returns at least every 10 s, and the agent cannot interrupt a move that is playing.

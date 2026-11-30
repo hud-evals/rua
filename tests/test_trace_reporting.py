@@ -11,7 +11,6 @@ import asyncio
 import base64
 import io
 import itertools
-import re
 import threading
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -146,11 +145,11 @@ async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per
 ) -> None:
     sim = yam_sim(tmp_path)
     agent = ScriptedLLM(
-        move("move_joints", {"t": 1.0, "joint1": 20}),
-        move("move_joints", {"t": 1.0, "joint1": -20}),
+        move({"t": 1.0, "arm": {"j1": 20}}),
+        move({"t": 1.0, "arm": {"j1": -20}}),
     )
 
-    async with arm_env(sim, DirectControl(YamEmbodiment())) as env:
+    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     observations, segments = recorded(trace)
@@ -165,24 +164,21 @@ async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per
     assert [(b - a).total_seconds() for a, b in itertools.pairwise(starts)] == pytest.approx(
         [1 / 15] * ticks, abs=1e-5
     )
-    # Each call's first line places it on the video.
-    assert all(reply.startswith("Played 15 steps") for reply in agent.replies())
+    # Each call's body places it on the video.
+    assert [(body["steps"], body["elapsed_s"]) for body in agent.bodies()] == [(15, 1.0)] * 2
 
 
-async def test_a_reply_line_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) -> None:
+async def test_a_reply_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) -> None:
     sim = yam_sim(tmp_path)
     agent = ScriptedLLM(
-        move("move_joints", {"t": 1.0, "joint1": 20}),
-        move("move_joints", {"t": 2.0, "joint1": -20}),
+        move({"t": 1.0, "arm": {"j1": 20}}),
+        move({"t": 2.0, "arm": {"j1": -20}}),
     )
 
-    async with arm_env(sim, DirectControl(YamEmbodiment())) as env:
+    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
-    played = [
-        int(re.match(r"Played (\d+) steps", reply)[1])  # type: ignore[index]
-        for reply in agent.replies()
-    ]
+    played = [body["steps"] for body in agent.bodies()]
     observations, _ = recorded(trace)
     assert played == [15, 30]
     assert len(observations) == 1 + sum(played)
@@ -201,9 +197,9 @@ class AbandonsMidMove(Agent):
 
     async def __call__(self, run: Run) -> None:
         client = cast("MCPClient", await run.client.open("control"))
-        schema = next(t for t in await client.list_tools() if t.name == "move_joints").inputSchema
-        arguments = filled(schema, {"waypoints": [{"t": 10.0, "joint1": 40}], "note": "go"})
-        self.playing = asyncio.create_task(client.call_tool("move_joints", arguments))
+        schema = next(t for t in await client.list_tools() if t.name == "move").inputSchema
+        arguments = filled(schema, {"keyframes": [{"t": 10.0, "arm": {"j1": 40}}], "note": "go"})
+        self.playing = asyncio.create_task(client.call_tool("move", arguments))
         assert await asyncio.to_thread(self.moving.wait, 30)
         raise RuntimeError("the agent gave up")
 
@@ -234,7 +230,7 @@ async def test_ending_the_episode_mid_move_ends_the_recording_with_the_ticks_pla
     sim = yam_sim(tmp_path, bridge=StallsAfterThreeTicks)
     agent = AbandonsMidMove(moving)
 
-    async with arm_env(sim, DirectControl(YamEmbodiment())) as env:
+    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     # The move was still playing when the episode ended: its call ended with the client.
@@ -257,12 +253,12 @@ async def test_a_camera_the_encoder_cannot_encode_costs_the_video_not_the_rollou
     # A 1x1 frame is a valid image for the model but crops to nothing for H.264,
     # so the encoder dies on the first frame while the move keeps streaming ticks.
     sim = yam_sim(tmp_path, image_size=1)
-    agent = ScriptedLLM(move("move_joints", {"t": 1.0, "joint1": 10}))
+    agent = ScriptedLLM(move({"t": 1.0, "arm": {"j1": 10}}))
 
-    async with arm_env(sim, DirectControl(YamEmbodiment())) as env:
+    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     observations, segments = recorded(trace)
-    assert agent.replies()[0].startswith("Played 15 steps")
+    assert agent.bodies()[0]["steps"] == 15
     assert [obs["tick"] for obs in observations] == list(range(1 + 15))
     assert segments == []

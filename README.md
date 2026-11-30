@@ -117,9 +117,9 @@ sim = attach_gym(env, make_env, contract="contract.json")
 
 ## Direct control
 
-`DirectControl` lets an LLM move a robot with timed keyframes. It serves one motion tool per space the robot's `Embodiment` supports, beside the `robot` capability. `move_to` goes to absolute hand poses, `move_by` moves by offsets from the pose at the call start, and `move_joints` goes to joint angles. Each keyframe has `t` (seconds from the call start) and every dimension as a nullable number. A null keeps the previous keyframe's value, and an unnamed `grip` keeps its last command. Positions are in metres, angles in degrees, and grip runs from 0 (open) to 1 (closed). Roll, pitch and yaw are ROS RPY about the fixed base axes. `done(reason)` ends motion for the episode, and an optional `hindsight` tool collects what was hard.
+`DirectControl` lets an LLM move a robot with timed keyframes. It serves one tool, `move(keyframes, note)`, beside the `robot` capability. Each keyframe has `t` (seconds from the call start) and names body parts, such as `arm` and `gripper`. The robot's `RobotSpec` fixes each part's space for the run: `ee_abs` (a hand pose), `ee_delta` (a pose change from the call start), `joint_abs`, `grip`, `base_vel`, or `base_abs`. A part is an object of its dimensions, a grip part is a bare number, and a null or a name left out holds its value from the previous keyframe. A position part the whole call leaves out keeps its last command, and a `base_vel` part the whole call leaves out ramps down to zero. A `base_vel` part also ramps down to zero after its last keyframe, and the call waits up to 1 s more for a lagging base to stop. Positions are in metres, angles in degrees, and grip runs from 0 (open) to 1 (closed). Roll, pitch and yaw are ROS RPY about the fixed base axes. `done(reason)` ends motion for the episode, and an optional `hindsight` tool collects what was hard.
 
-A call is parsed against the measured pose, checked by the embodiment (reach, joint limits, self-collision and joint speed), played tick by tick, and answered with the measured pose, the gap to the target, and the camera frames. A call the embodiment refuses or vetoes sends no action row and says why. A call plays at most 10 s and the reply says when it was cut short.
+A call is parsed against the measured state, checked for speed and acceleration, checked by the embodiment (reach, joint limits, self-collision and joint speed), played tick by tick, and answered with a JSON block of each part's measured state and gap to the target, then the camera frames. A call the embodiment refuses or vetoes sends no action row and says why in the same JSON reply, schema errors included. A call plays at most 10 s and the reply says when it was cut short.
 
 ```python
 import os
@@ -128,28 +128,30 @@ from rua.embodiments.yam import YamEmbodiment
 from rua.environment import DirectControl
 from rua.environment.control import Settings
 
-DirectControl(YamEmbodiment(), settings=Settings.from_env(os.environ)).attach(endpoint)
+embodiment = YamEmbodiment("ee_abs")  # or "ee_delta", "joint_abs": the arm's space
+DirectControl(embodiment, settings=Settings.from_env(os.environ)).attach(endpoint)
 ```
 
-`Settings` holds the ablation factors, each with one default: `path_density`, `frame_history`, `frame_unit`, `max_call_s`, `max_keyframes`, `default_speed`, `notes`, `hindsight` and `settle`. Each reads from a `RUA_DC_<NAME>` variable.
+`Settings` holds the ablation factors, each with one default: `path_density`, `frame_history`, `frame_unit`, `max_call_s`, `max_keyframes`, `notes`, `hindsight` and `settle`. Each reads from a `RUA_DC_<NAME>` variable.
 
 Every reply carries every camera at each `frame_history` offset, oldest first and ending with now. The default offsets are 14 steps back, 7 steps back and now, labelled `camera front at -0.93 s`. An offset is a tick count, or seconds when `frame_unit` is `seconds`. A young episode pads with its oldest frame and labels it with its true age. Refusals and vetoes carry the same frames. With `settle` on, a call keeps holding its last setpoint until the arm is within tolerance (1 mm, 0.4 degrees for a wrist, 0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. The reply then says `At the target.`, `Stopped short; the arm is at rest.` or `Settle timed out.` The hold counts toward the call's 10 s cap. `examples/yam_scripted.py` plays a JSON list of calls on the YAM reference sim (`pip install "rua[yam]"`) and writes the replies, the action rows and the images.
 
 A sim can report hidden state, such as an object's position, in `info["privileged"]`. `GymBridge` carries each entry as a `privileged/<name>` feature with `"role": "privileged"`. `RobotClient.get_observation()` leaves those features out, so a policy never reads them. `DirectControl` reads them with `get_observation(privileged=True)`, keeps them out of every reply, and records one `Tick(time_s, state, privileged)` per played tick in `control.recording`. `done` and `hindsight` write their text there too, and a new episode starts an empty recording. To grade from the recording, give an env template `grade(Task(instruction, success), control.recording)`. It returns `{"score": 1.0 or 0.0, "success": bool}` from `success(recording)`. `rua.embodiments.yam_sim.LIFT_TASK` is the reference task. It holds when the cube ends 5 cm above where it began.
 
-This replaces the v0.1 contract-derived tools. `wait`, the per-call budget text and the `dims`, `speed`, `max_step`, `tolerance`, `reference` and `use_*` arguments are gone.
+This replaces the v0.1 contract-derived tools and the per-space tools after them. `wait`, the per-call budget text and the `dims`, `speed`, `max_step`, `tolerance`, `reference` and `use_*` arguments are gone.
 
 ### The agent and its image horizon
 
-`rua.agents.create_direct_agent(model, *, settings, cameras, max_turns, image_turns=10, **kwargs)` builds a HUD gateway agent (it needs `HUD_API_KEY`). Its system prompt is `overview(settings)`. The prompt covers the three tools, keyframes and `t`, units and the frame, and what a reply shows. It names no budget, no turn count and no time limit. `max_turns` caps the model's turns and stays hidden from it.
+`rua.agents.create_direct_agent(model, *, spec, settings, cameras, max_turns, image_turns=10, **kwargs)` builds a HUD gateway agent (it needs `HUD_API_KEY`). Its system prompt is `overview(settings, spec)`, with `spec` from `embodiment.spec()`. The prompt covers the parts, keyframes and `t`, units and the frame, and what a reply shows. It names no budget, no turn count and no time limit. `max_turns` caps the model's turns and stays hidden from it.
 
 The image horizon keeps the images of the `image_turns` most recent turns. A turn's images are `cameras` times the frames in `frame_history`, so the defaults with two cameras keep 60. Older images become a text stub. Every text block stays. Pass `image_turns=None` to keep every image.
 
 > **Known limitation: the image horizon is Claude only.**
 > OpenAI agents keep context server-side, so today they do NOT get the image memory limit and behave differently; fixing that needs a hud-python change.
 > `create_direct_agent` raises `ValueError` for any other agent type unless `image_turns=None`, so the difference is never silent.
+> `rua.agents.supports_image_turns(model)` says which case a model is in.
 
-`examples/yam_llm.py` runs one `YamReach` episode with `create_direct_agent`, then prints `success`, `turns` and the trace id. It needs `HUD_API_KEY`.
+`examples/yam_llm.py` runs one `YamReach` episode with `create_direct_agent` (`--reference` picks the arm's space), then prints `success`, `turns` and the trace id. It needs `HUD_API_KEY`.
 
 ### Migrating from direct control v0.1
 
@@ -165,9 +167,9 @@ ContractEmbodiment(
 )
 ```
 
-It serves `move_to` and `move_by` for `EE_ABS_POSE`, `EE_ABS_POS`, `EE_DEL_POSE` and `EE_DEL_POS` contracts, and `move_joints` for `JOINT_ABS_POS`. Any other kind is refused when it is built, and the error lists these. A delta contract plays each step of the path as the difference from the step before, and a rotation as the world-frame change. It serves one end effector.
+It serves an `arm` part (`ee_abs` or `ee_delta` for `EE_ABS_POSE`, `EE_ABS_POS`, `EE_DEL_POSE` and `EE_DEL_POS` contracts, and `joint_abs` with joints `j1` to `jN` for `JOINT_ABS_POS`) and, with `gripper=`, a `gripper` part. `space=` picks `ee_abs` or `ee_delta` for a hand-pose contract and defaults to the contract's own kind. Any other kind is refused when it is built, and the error lists these. `max_speed` caps the hand's speed and turn rate as norms, and each joint on its own. Set it to the robot's rated maximum or what its controller can track, whichever is lower, never a cautious comfort value; the 0.5 m/s above is only an example. A delta contract plays each step of the path as the difference from the step before, and a rotation as the world-frame change. It serves one end effector.
 
-> **Known gap: no reach, collision or hand-space limit checks.** With no model of the robot, a contract embodiment checks only what the contract states (the controller's limits, and each joint's range in `move_joints`) and the speed limits it was given. It cannot veto an unreachable pose, a self-collision or a joint-limit crossing inside a hand move. A delta-only contract states no workspace, so absolute calls to it stay within 1 m of the base origin.
+> **Known gap: no reach, collision or hand-space limit checks.** With no model of the robot, a contract embodiment checks only what the contract states (the controller's limits, and each joint's range in a joint space) and the speed limits it was given. It cannot veto an unreachable pose, a self-collision or a joint-limit crossing inside a hand move. A delta-only contract states no workspace, so absolute calls to it stay within 1 m of the base origin.
 
 What changes for a caller:
 
@@ -186,7 +188,7 @@ What changes for a caller:
 | `calvin`, `simpler`, `robocasa` | `dims`, `reference`, `max_step`, `timeout`, `notes` | `ContractEmbodiment` with `dims` where v0.1 had them. The timeout becomes the standard 10 s cut |
 | `vlabench` | `reference`, `max_step`, `notes` in the world frame | `ContractEmbodiment` with a world to base transform and `gripper=(0, 0.04)` |
 | `metaworld` | `reference=held_command`, `max_step`, 12 s timeout, `notes` | `ContractEmbodiment`, `gripper=(-1, 1)` |
-| `robolab`, `assemblebench` | `max_step`, `notes`, `timeout`, joint control | `ContractEmbodiment` serving `move_joints` |
+| `robolab`, `assemblebench` | `max_step`, `notes`, `timeout`, joint control | `ContractEmbodiment` with a `joint_abs` arm |
 | `embodiedswe` | `max_step`, `timeout`, `notes` | `ContractEmbodiment` for its action kind |
 | `drawing` | `SpecControl` subclass whose notes come from the served spec | `ContractEmbodiment`. The spec's notes move into the task prompt |
 
@@ -205,7 +207,7 @@ class Slider:
 
     def tools(self):
         schema = {"type": "object", "properties": {"dx": {"type": "number"}}}
-        return [Tool("move_by", "Move along x", schema)]
+        return [Tool("nudge", "Move along x", schema)]
 
     def reset(self):
         self.x = 0.0
@@ -222,7 +224,7 @@ Run an agent against it. `ScriptedAgent` replays fixed actions; any object with 
 ```python
 from rua import ScriptedAgent, run
 
-agent = ScriptedAgent([Action("move_by", {"dx": 1.0}), Action("move_by", {"dx": 2.0})])
+agent = ScriptedAgent([Action("nudge", {"dx": 1.0}), Action("nudge", {"dx": 2.0})])
 trajectory = run(agent, Slider())
 
 trajectory.success  # True

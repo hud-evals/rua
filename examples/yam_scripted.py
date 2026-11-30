@@ -1,9 +1,10 @@
 """Play a JSON list of direct-control calls on the YAM sim and keep what happened.
 
-    uv run python examples/yam_scripted.py calls.json out/
+    uv run python examples/yam_scripted.py calls.json out/ [ee_abs|ee_delta|joint_abs]
 
-``calls.json`` is a list of calls, each with a ``tool``, its ``waypoints`` and a ``note``.
-Dimensions a keyframe leaves out go in as null. The run writes ``replies.txt`` (one reply per
+``calls.json`` is a list of ``move`` calls, each with its ``keyframes`` and a ``note``. A part or
+dimension a keyframe leaves out goes in as null. The arm's space is the optional third argument
+(default ``ee_abs``). The run writes ``replies.txt`` (one reply per
 call), ``actions.npy`` (every action row the sim was sent) and one PNG per returned image.
 Settings come from ``RUA_DC_*`` variables. Set ``MUJOCO_GL=egl`` on a machine with no display.
 """
@@ -17,12 +18,12 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, get_args
 
 import numpy as np
 from fastmcp import Client
 
-from rua.embodiments.yam import YamEmbodiment
+from rua.embodiments.yam import Reference, YamEmbodiment
 from rua.embodiments.yam_sim import YamReach, yam_contract
 from rua.environment import DirectControl, GymBridge, RobotEndpoint
 from rua.environment.control import Settings
@@ -49,18 +50,24 @@ class Played(NamedTuple):
     tools: dict[str, dict[str, Any]]
 
 
-def fill(schema: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
-    """The call with every property its tool lists, unset ones null."""
-    properties = schema["properties"]
-    arguments = {name: call.get(name) for name in properties}
-    if "waypoints" in properties and "waypoints" in call:
-        keys = properties["waypoints"]["items"]["properties"]
-        arguments["waypoints"] = [{key: w.get(key) for key in keys} for w in call["waypoints"]]
-    return arguments
+def fill(schema: dict[str, Any], value: Any) -> Any:
+    """``value`` with every property the schema lists at every depth, unset ones null.
+
+    Keys the schema does not list are kept, so the server refuses them as the model would see.
+    """
+    if isinstance(value, dict) and "properties" in schema:
+        listed = schema["properties"]
+        return {**value, **{name: fill(sub, value.get(name)) for name, sub in listed.items()}}
+    if isinstance(value, list) and "items" in schema:
+        return [fill(schema["items"], item) for item in value]
+    return value
 
 
 async def play(
-    calls: list[dict[str, Any]], out: Path, environ: Mapping[str, str] | None = None
+    calls: list[dict[str, Any]],
+    out: Path,
+    environ: Mapping[str, str] | None = None,
+    reference: Reference = "ee_abs",
 ) -> Played:
     """Run ``calls`` on a fresh sim, write the files, and return what they hold."""
     out.mkdir(parents=True, exist_ok=True)
@@ -72,7 +79,8 @@ async def play(
     server = await sim.serve_control()
     endpoint = RobotEndpoint.remote("127.0.0.1", server.sockets[0].getsockname()[1])
     control = DirectControl(
-        YamEmbodiment(), settings=Settings.from_env(os.environ if environ is None else environ)
+        YamEmbodiment(reference),
+        settings=Settings.from_env(os.environ if environ is None else environ),
     )
     control.attach(endpoint)
     await endpoint.start()
@@ -84,7 +92,7 @@ async def play(
             tools = {tool.name: tool.input_schema for tool in await client.list_tools()}
             for number, call in enumerate(calls, start=1):
                 result = await client.call_tool(
-                    call["tool"], fill(tools[call["tool"]], call), raise_on_error=False
+                    "move", fill(tools["move"], call), raise_on_error=False
                 )
                 text = []
                 for block in result.content:
@@ -114,7 +122,10 @@ async def play(
 
 def main() -> None:
     calls_path, out = Path(sys.argv[1]), Path(sys.argv[2])
-    asyncio.run(play(json.loads(calls_path.read_text()), out))
+    reference = sys.argv[3] if len(sys.argv) > 3 else "ee_abs"
+    if reference not in get_args(Reference):
+        sys.exit(f"reference must be one of {get_args(Reference)}, not {reference!r}")
+    asyncio.run(play(json.loads(calls_path.read_text()), out, reference=reference))
 
 
 if __name__ == "__main__":

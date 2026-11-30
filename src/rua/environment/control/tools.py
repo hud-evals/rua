@@ -1,17 +1,28 @@
-"""The schema and description of each tool, generated from the spaces a robot serves."""
+"""The schema and description of the ``move`` tool, generated from the robot's spec."""
 
 from __future__ import annotations
 
+import json
 import math
 from typing import TYPE_CHECKING, Any
 
-from rua.environment.control.spaces import TOOLS
+from rua.environment.control.spaces import SPACES
 
 if TYPE_CHECKING:
     from rua.environment.control.settings import Settings
-    from rua.environment.control.spaces import Dim, Space, ToolName
+    from rua.environment.control.spaces import Dim, Part, RobotSpec, SpaceKind
 
 NOTE = "What you see in the frames and why you chose this. One or two plain sentences, or null."
+
+_UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
+MEANING: dict[SpaceKind, str] = {
+    "ee_abs": "the hand pose to be at at time t",
+    "ee_delta": "the hand offset from its pose at the call start, not from the previous keyframe",
+    "joint_abs": "the joint values to be at at time t",
+    "grip": "a bare number, the closure to be at at time t, 0 open to 1 closed",
+    "base_vel": "the velocity to be at at time t, ramping linearly between keyframes",
+    "base_abs": "the base pose to be at at time t, in the odom frame",
+}
 
 
 def object_schema(properties: dict[str, Any]) -> dict[str, Any]:
@@ -24,64 +35,103 @@ def object_schema(properties: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def motion_schema(tool: ToolName, space: Space, settings: Settings) -> dict[str, Any]:
-    keyframe: dict[str, Any] = {}
+def move_schema(spec: RobotSpec, settings: Settings) -> dict[str, Any]:
+    """The ``move`` arguments. Parts and dimensions are optional and each also admits null.
+
+    Null means hold, which lets a strict-mode client that forces every property required still
+    leave things out. The schema checks fields and ranges. Increasing ``t`` and everything
+    physical is checked after parsing.
+    """
+    keyframe: dict[str, Any] = {
+        "type": "object",
+        "properties": {part.name: _part_schema(part) for part in spec.parts},
+        "additionalProperties": False,
+    }
+    array: dict[str, Any] = {"type": "array", "minItems": 1, "items": keyframe}
     if settings.path_density == "keyframes":
-        keyframe["t"] = {"type": ["number", "null"], "description": "Seconds from the call start."}
-    offsets = TOOLS[tool][1]
-    for dim in space.dims:
-        keyframe[dim.name] = {
-            "type": ["number", "null"],
-            "description": _range(dim, offsets),
+        keyframe["properties"] = {
+            "t": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Seconds from the call start.",
+            },
+            **keyframe["properties"],
         }
-    properties: dict[str, Any] = {"waypoints": {"type": "array", "items": object_schema(keyframe)}}
+        keyframe["required"] = ["t"]
+        array["maxItems"] = settings.max_keyframes
+    properties: dict[str, Any] = {"keyframes": array}
     if settings.notes:
         properties["note"] = {"type": ["string", "null"], "description": NOTE}
-    return object_schema(properties)
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": ["keyframes"],
+        "additionalProperties": False,
+    }
 
 
-def describe(tool: ToolName, space: Space, settings: Settings) -> str:
-    offsets = TOOLS[tool][1]
-    if tool == "move_joints":
-        what = "Move the arm through timed keyframes to absolute joint angles"
-    elif offsets:
-        what = "Move the hand through timed keyframes by offsets from its pose at the call start"
-    else:
-        what = "Move the hand through timed keyframes to absolute poses"
-    sentences = [f"{what}, then return the measured pose and the camera frames."]
-    sentences.append(_units(space))
-    if any(dim.name == "roll" for dim in space.dims):
-        sentences.append(
-            "The frame is the robot base frame, ROS style, with x forward, y left and z up. "
-            "Roll, pitch and yaw rotate about the fixed base axes X, then Y, then Z."
+def describe(spec: RobotSpec, settings: Settings) -> str:
+    """One line per part, the keyframe rules, and an example that names every part type."""
+    lines = [
+        "Move the robot through timed keyframes, then return each part's measured state and "
+        "the camera frames.",
+        "",
+        "Parts:",
+        *part_lines(spec),
+        "",
+        "Values: " + "; ".join(f"{space} is {MEANING[space]}" for space in _spaces(spec)) + ".",
+        frames_text(spec),
+        _rules(spec, settings),
+        "Example: " + json.dumps(_example(spec, settings)),
+    ]
+    return "\n".join(lines)
+
+
+def part_lines(spec: RobotSpec) -> list[str]:
+    """One line per part: its name, space, frame, and dimensions with ranges and units."""
+    lines = []
+    for part in spec.parts:
+        frame = "" if part.frame == "none" else f", {part.frame} frame"
+        lines.append(f"- {part.name} ({part.space}{frame}): {_dims(part)}")
+    return lines
+
+
+def motion_text(spec: RobotSpec, step: str = "keyframe") -> str:
+    """How parts move through each `step` and what a part or dimension left out does."""
+    velocity = {part.name for part in spec.parts if SPACES[part.space].velocity}
+    lines = []
+    if len(velocity) < len(spec.parts):
+        lines.append(
+            f"A position part moves on a smooth path through every {step} and comes to rest at "
+            "the last one. A position part or dimension left out or null keeps its last "
+            "command, so a closed hand stays closed."
         )
-    ranges = ", ".join(f"{dim.name} {_range(dim, offsets)}" for dim in space.dims)
-    sentences.append(f"Ranges: {ranges}.")
-    if offsets:
-        sentences.append(
-            "Every offset is from the pose at the call start, not from the previous keyframe. "
-            "Null means no offset."
+    if velocity:
+        names = ", ".join(sorted(velocity))
+        lines.append(
+            f"A velocity part ({names}) ramps linearly to each {step}'s velocity and, after "
+            f"its last {step}, ramps down to zero as fast as it is allowed to. The call runs on "
+            f"until the base has stopped, or 1 s more at most. A dimension a {step} leaves out "
+            f"or sets to null keeps the previous {step}'s velocity, so to stop by a time, give "
+            "zero at that time. A velocity part or dimension the whole call leaves out ramps "
+            "down to zero."
         )
-    if settings.path_density == "keyframes":
-        sentences.append(
-            "Each keyframe's t is the seconds from the call start, above 0, and must increase. "
-            "To pause, repeat a pose at a later t. A null t takes a safe default step. "
-            f"A call takes up to {settings.max_keyframes} keyframes and plays at most "
-            f"{settings.max_call_s:g} s of motion."
+    return " ".join(lines)
+
+
+def frames_text(spec: RobotSpec) -> str:
+    """The frames the spec's spaces use, and the units."""
+    spaces = _spaces(spec)
+    frames = []
+    if any(SPACES[space].frame == "base" for space in spaces):
+        frames.append(
+            "The base frame is ROS style, with x forward, y left and z up. Roll, pitch and yaw "
+            "rotate about the fixed base axes X, then Y, then Z."
         )
-    else:
-        sentences.append(
-            f"Each keyframe plays as one control step and t is not accepted. A call plays at "
-            f"most {settings.max_call_s:g} s of motion."
-        )
-    if not offsets:
-        sentences.append("A dimension set to null keeps the previous keyframe's value.")
-    sentences.append(
-        "Grip keeps its last command when you leave it null. The path is smooth and ends at rest."
-    )
-    if settings.notes:
-        sentences.append("Set note to what you see and why, or null.")
-    return " ".join(sentences)
+    if "base_abs" in spaces or "base_vel" in spaces:
+        frames.append("The odom frame is where the base started the episode, fixed in the world.")
+    frames.append("Distances are in metres and angles in degrees.")
+    return " ".join(frames)
 
 
 def done_schema() -> dict[str, Any]:
@@ -105,28 +155,105 @@ def hindsight_schema() -> dict[str, Any]:
 HINDSIGHT_DESCRIPTION = "Report what was difficult and what did not work, once, after the task."
 
 
-def _units(space: Space) -> str:
-    parts = []
-    if any(dim.unit == "m" for dim in space.dims):
-        parts.append("positions in metres")
-    if any(dim.is_angle for dim in space.dims):
-        parts.append("angles in degrees")
-    if any(dim.unit == "1" for dim in space.dims):
-        parts.append("grip from 0 (open) to 1 (closed)")
-    return "Units: " + ", ".join(parts) + "."
-
-
-def _range(dim: Dim, offsets: bool) -> str:
+def bounds(part: Part, dim: Dim) -> tuple[float, float]:
+    """The range a keyframe value may take, in the tool's units (degrees for angles)."""
+    offsets = SPACES[part.space].offsets
     if dim.is_angle:
-        low, high = (
-            (-180.0, 180.0) if dim.wraps else (math.degrees(dim.low), math.degrees(dim.high))
+        if dim.wraps or offsets:
+            return -180.0, 180.0
+        return math.degrees(dim.low), math.degrees(dim.high)
+    if offsets:
+        return -(dim.high - dim.low), dim.high - dim.low
+    return dim.low, dim.high
+
+
+def _part_schema(part: Part) -> dict[str, Any]:
+    if part.space == "grip":
+        return {
+            "type": ["number", "null"],
+            "minimum": 0,
+            "maximum": 1,
+            "description": f"{part.space}: 0 open, 1 closed",
+        }
+    properties = {}
+    for dim in part.dims:
+        low, high = bounds(part, dim)
+        properties[dim.name] = {
+            "type": ["number", "null"],
+            "minimum": round(low, 6),
+            "maximum": round(high, 6),
+            "description": _UNITS[dim.unit],
+        }
+    frame = "" if part.frame == "none" else f", {part.frame} frame"
+    return {
+        "type": ["object", "null"],
+        "properties": properties,
+        "additionalProperties": False,
+        "description": f"{part.space}{frame}",
+    }
+
+
+def _dims(part: Part) -> str:
+    if part.space == "grip":
+        return "a bare number from 0 (open) to 1 (closed)"
+    out = []
+    for dim in part.dims:
+        low, high = bounds(part, dim)
+        unit = f" {_UNITS[dim.unit]}" if _UNITS[dim.unit] else ""
+        out.append(f"{dim.name} [{low:.4g}, {high:.4g}]{unit}")
+    return ", ".join(out)
+
+
+def _spaces(spec: RobotSpec) -> list[SpaceKind]:
+    return list(dict.fromkeys(part.space for part in spec.parts))
+
+
+def _rules(spec: RobotSpec, settings: Settings) -> str:
+    if settings.path_density == "keyframes":
+        timing = (
+            "Each keyframe has t, the seconds from the call start, above 0 and increasing, "
+            "and names parts. All parts share one clock, so everything named at one t arrives "
+            f"together. A call takes up to {settings.max_keyframes} keyframes and plays at most "
+            f"{settings.max_call_s:g} s of motion."
         )
-        unit = " deg"
     else:
-        low, high = dim.low, dim.high
-        unit = " m" if dim.unit == "m" else ""
-    if offsets and dim.relative:
-        if dim.is_angle:
-            return "offset in degrees"
-        return f"offset in metres, the result stays within [{low:g}, {high:g}]"
-    return f"[{low:.4g}, {high:.4g}]{unit}"
+        timing = (
+            "Each keyframe names parts and plays as one control step, and t is not accepted. "
+            f"A call plays at most {settings.max_call_s:g} s of motion."
+        )
+    rules = [timing, motion_text(spec)]
+    rules.append(
+        "To pause, repeat a value at a later t. A call that asks for more speed or acceleration "
+        "than the robot can give is vetoed, and the reply names the least time that works."
+    )
+    if settings.notes:
+        rules.append("Set note to what you see and why, or null.")
+    return " ".join(rules)
+
+
+def _example(spec: RobotSpec, settings: Settings) -> list[dict[str, Any]]:
+    """Two keyframes: the first names the first part of every space, the second one dimension."""
+    chosen: dict[str, Part] = {}
+    for part in spec.parts:
+        chosen.setdefault(part.space, part)
+    timed = settings.path_density == "keyframes"
+    first: dict[str, Any] = {"t": 2.0} if timed else {}
+    first.update({part.name: _sample(part, 0) for part in chosen.values()})
+    lead = next(iter(chosen.values()))
+    second: dict[str, Any] = {"t": 3.0} if timed else {}
+    second[lead.name] = _sample(lead, 1, only=1)
+    return [first, second]
+
+
+def _sample(part: Part, which: int, only: int = 2) -> Any:
+    if part.space == "grip":
+        return 1.0 - which
+    values = {}
+    for dim in part.dims[:only]:
+        low, high = bounds(part, dim)
+        if part.space == "base_vel":
+            value = 0.0 if which else 0.25 * high
+        else:
+            value = low + (high - low) * (0.4 if which else 0.75)
+        values[dim.name] = round(value, 2)
+    return values

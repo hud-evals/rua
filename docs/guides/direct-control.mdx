@@ -1,10 +1,10 @@
 ---
 title: "Direct Control"
-description: "Let an LLM drive a robot: attach DirectControl to an endpoint so the agent gets move tools, then point a tool-calling agent at it."
+description: "Let an LLM drive a robot: attach DirectControl to an endpoint so the agent gets the `move` tool, then point a tool-calling agent at it."
 icon: "hand-pointer"
 ---
 
-This guide outlines how to let an LLM drive a robot. `DirectControl` reads the robot's contract and serves its action space as MCP move tools, following [Direct Control](/interfaces/direct-control).
+This guide outlines how to let an LLM drive a robot. `DirectControl` reads the robot's contract and serves its action space as one MCP `move` tool, following [Direct Control](/interfaces/direct-control).
 
 <Steps>
 <Step title="Write a single-env bridge">
@@ -46,7 +46,7 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` reads the r
       yield await sim.result()
   ```
 
-  `ContractEmbodiment` builds the move tools from the contract alone, so it has no model of the arm's reach or collisions. It checks the contract's limits and the speeds you give it. A robot with its own embodiment, such as `YamEmbodiment`, can veto more. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
+  `ContractEmbodiment` builds the arm and gripper parts from the contract alone, with the arm in the contract's own space (`space=` picks `ee_delta` for a hand-pose contract), so it has no model of the arm's reach or collisions. It checks the contract's limits and the speeds you give it. A robot with its own embodiment, such as `YamEmbodiment`, can veto more. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
 </Step>
 <Step title="Point a tool-calling agent at it">
   Any agent that opens `control` and calls its tools works:
@@ -55,9 +55,9 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` reads the r
   control = await run.client.open("control")
   tools = await control.list_tools()
   result = await control.call_tool(
-      "move_to",
+      "move",
       {
-          "waypoints": [{"t": 2.0, "x": 0.5}],
+          "keyframes": [{"t": 2.0, "arm": {"x": 0.5}}],
           "note": "the gripper is left of the goal",
       },
   )
@@ -65,4 +65,4 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` reads the r
 </Step>
 </Steps>
 
-The agent now has move tools and replies as described in the [reference](/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.
+The agent now has `move` and replies as described in the [reference](/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.

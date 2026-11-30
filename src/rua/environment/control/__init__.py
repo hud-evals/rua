@@ -10,11 +10,25 @@ from .keyframes import Call, Refusal, parse
 from .recording import Recording, Task, Tick, grade
 from .reply import Content, Outcome, render
 from .settings import Settings
-from .spaces import TOOLS, Dim, Space, SpaceName, ToolName
+from .spaces import (
+    CLASSES,
+    FINGERS,
+    SPACES,
+    Column,
+    Dim,
+    Part,
+    RobotSpec,
+    SpaceKind,
+    SpaceRule,
+    finger_joint,
+)
 
 __all__ = [
-    "TOOLS",
+    "CLASSES",
+    "FINGERS",
+    "SPACES",
     "Call",
+    "Column",
     "Content",
     "Curve",
     "Dim",
@@ -22,15 +36,17 @@ __all__ = [
     "Embodiment",
     "Frame",
     "Outcome",
+    "Part",
     "Recording",
     "Refusal",
+    "RobotSpec",
     "Settings",
-    "Space",
-    "SpaceName",
+    "SpaceKind",
+    "SpaceRule",
     "Task",
     "Tick",
-    "ToolName",
     "Veto",
+    "finger_joint",
     "grade",
     "parse",
     "render",

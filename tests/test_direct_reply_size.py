@@ -28,7 +28,7 @@ async def test_a_long_call_returns_over_a_mebibyte_of_full_size_frames(
     monkeypatch.setattr(SSE_AFTER_S, 0.01)  # every call is now one the server would stream
 
     agent, _ = await drive(
-        world, tmp_path, move("move_joints", {"t": 2.0, "joint1": 20}), noise=True
+        world, tmp_path, move({"t": 2.0, "arm": {"j1": 20}}), noise=True, reference="joint_abs"
     )
 
     (result,) = agent.results
