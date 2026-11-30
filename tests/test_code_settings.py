@@ -38,6 +38,7 @@ def test_the_defaults_are_the_plans() -> None:
         "depth_url": None,
         "service_timeout_s": 60.0,
         "service_retries": 2,
+        "preview": True,
     }
 
 

@@ -40,6 +40,7 @@ from PIL import Image
 from rua.capabilities import RobotClient
 from rua.environment.code import sandbox, services, wire
 from rua.environment.code.cameras import CameraSource, observed_cameras
+from rua.environment.code.preview import serve_preview
 from rua.environment.code.settings import CodeSettings
 from rua.environment.code.step import Stepper, serve_step
 from rua.environment.control import direct
@@ -119,7 +120,7 @@ REQUESTS: dict[str, Request] = {
     "spec": Request(serve_spec),
     "observe": Request(serve_observe),
     "move": Request(serve_move),
-    # preview: "preview": Request(serve_preview, lambda s: s.preview),
+    "preview": Request(serve_preview, lambda s: s.preview),
     "step": Request(serve_step, lambda s: s.step),
     "segment": Request(services.serve_segment, lambda s: "segment" in s.services),
     "track": Request(services.serve_track, lambda s: "track" in s.services),
@@ -128,7 +129,7 @@ REQUESTS: dict[str, Request] = {
 # The manual is these files of ``manual/``, joined in order, for the sections that are on.
 MANUAL: list[tuple[str, Callable[[CodeSettings], bool]]] = [
     ("basics", lambda _settings: True),
-    # preview: ("preview", lambda s: s.preview),
+    ("preview", lambda s: s.preview),
     ("step", lambda s: s.step),
     ("cameras", lambda _settings: True),
     ("hybrid", lambda s: s.hybrid),

@@ -148,6 +148,25 @@ class StepResult:
 
 
 @dataclass(frozen=True)
+class Preview:
+    """What ``robot.move`` would do with the same keyframes from the state now, with nothing
+    played. When ``ok`` is false, ``reason`` is the text ``move`` would raise with, and
+    ``min_duration_s`` is the least time a veto names. Otherwise ``steps`` and ``duration_s`` are
+    the planned setpoints, ``end`` the planned end value of each part, and ``path`` the setpoint
+    of each tick, one row per tick and one column per entry of ``columns`` (``"arm.x"``), in the
+    units of ``robot.spec``."""
+
+    ok: bool
+    reason: str | None
+    min_duration_s: float | None
+    duration_s: float | None
+    steps: int
+    end: dict[str, Any] | None
+    path: np.ndarray | None
+    columns: list[str]
+
+
+@dataclass(frozen=True)
 class Spec:
     """The robot's parts with ranges, units and frames, the same text the move tool states."""
 
@@ -272,3 +291,10 @@ class Robot:
         """
         plain = json.loads(json.dumps(targets, default=_plain))
         return StepResult(**self._call("step", targets=plain))
+
+    @request("preview")
+    def preview(self, keyframes: list[dict[str, Any]]) -> Preview:
+        """Check keyframes as ``robot.move`` would and play nothing. A refusal or a veto comes
+        back as ``ok=False`` with its reason, and is not raised."""
+        plain = json.loads(json.dumps(keyframes, default=_plain))
+        return Preview(**self._call("preview", keyframes=plain))

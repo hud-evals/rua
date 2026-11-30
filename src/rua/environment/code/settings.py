@@ -40,7 +40,7 @@ class CodeSettings:
     # Each feature replaces its own comment with its field. The blank lines keep two features'
     # edits from touching the same hunk.
 
-    # preview: bool = True
+    preview: bool = True
 
     step: bool = False
 
@@ -129,7 +129,7 @@ _PARSERS = {
     "cell_timeout_s": float,
     "output_chars": int,
     "max_images_per_cell": int,
-    # preview: "preview": _flag,
+    "preview": _flag,
     "step": _flag,
     "hybrid": _flag,
     # services: "segment_url" .. "service_retries"
