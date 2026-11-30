@@ -27,7 +27,7 @@ flowchart LR
 
     subgraph EN["<b>robot environment</b>"]
         direction TB
-        DC["<b>DirectControl</b><br/>MCP motion tools"]
+        DC["<b>DirectControl</b><br/>one move tool"]
         S["<b>simulator</b><br/>RobotBridge"]
         DC --> S
     end
@@ -54,7 +54,7 @@ flowchart LR
 - **Agents** (`rua.agents`) drive a robot environment with a policy. `RobotAgent` runs an open-loop
   action-chunk queue; a `Model` is the policy and an `Adapter` translates between the env's spaces and the
   policy's. OpenPI and LeRobot policies are built in.
-- **Direct control** (`rua.environment.DirectControl`) exposes the robot's action space as MCP motion tools,
+- **Direct control** (`rua.environment.DirectControl`) serves the robot as one MCP `move` tool,
   so an LLM can drive the same simulator.
 - **Telemetry** (`rua.telemetry`) records each run onto its HUD trace: numeric state, action chunks, and
   per-camera H.264 video.
