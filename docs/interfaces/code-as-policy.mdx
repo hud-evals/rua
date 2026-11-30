@@ -103,6 +103,27 @@ robot.Vetoed: arm, keyframe 1: position moves too fast between t=0 s and t=0.1 s
 
 The agent sees an image only when a cell calls `show`, which puts it in the reply under a caption that names its saved path. The agent's context keeps the most recent images. Older ones stay on disk, and `view_image` brings one back. A long reply is cut in the middle and the full text is saved in `outputs/`, and the reply names the file.
 
+## Reacting between ticks
+
+`robot.move` plays a whole motion before it returns. For a controller that reads the state every tick, `robot.step(targets)` plays one control tick toward `targets` and returns. It is off by default: set `step` in `CodeSettings`, and without it `robot.step` does not exist. `targets` is one keyframe without `t`, in the same units. This cell lowers the hand 2 mm below where it measures it, tick by tick, until it is at 0.1 m:
+
+```python
+for _ in range(100):
+    height = robot.observe().state["arm"]["pose"]["z"]
+    if height <= 0.1:
+        break
+    last = robot.step({"arm": {"z": height - 0.002}})
+print(last.step, round(last.t, 2), last.state["arm"]["pose"]["z"])
+```
+
+A step is checked like a move, one tick at a time, and a tick that is not allowed raises and plays nothing. Its reason says what one tick allows:
+
+```text
+robot.Vetoed: arm: position changes by 0.202 m in one step, past the limit of 0.5 m/s. The largest change one step allows is 0.03333 m.
+```
+
+The speed check compares with the previous command, not with where the robot is, so a robot that lags does not hide a jump. A part a step leaves out keeps its last command, including a base's velocity. When a cell ends, raises or is interrupted, every velocity part ramps to zero, so a cell never leaves a base moving. Those ticks are in that cell's reply.
+
 ## Pixels to world points
 
 An env can give its cameras calibration. Then each `Camera` from `robot.observe()` also has `K` (the intrinsics), `pose` (camera to world) and `depth`, so code can turn a pixel into a point the robot can move to. This cell finds the red cube in the front camera and returns its position in the robot's base frame:

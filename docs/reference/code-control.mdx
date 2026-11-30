@@ -99,6 +99,7 @@ The workspace holds `MANUAL.md`, which documents every call the settings serve, 
 | `robot.spec` | A `Spec`: `str(robot.spec)` is the text of the parts, ranges, units and frames that the `move` tool states, `.control_rate` is the control rate, and `.parts` is the same as data. |
 | `robot.observe() -> Observation` | The robot's state and cameras now. It plays no tick. |
 | `robot.move(keyframes) -> MoveResult` | Plays keyframes exactly as the `move` tool does, and returns when the motion has ended. |
+| `robot.step(targets) -> StepResult` | Plays one control tick toward `targets`. Only there when the `step` setting is on. |
 
 `keyframes` is the `move` tool's: a list of `{"t": seconds, "<part>": ...}`, with every limit and check of the [`move` tool](/reference/direct-control#tools). A numpy number or array in it is converted. Anything else that is not a number, a string, a list or a dict is a `TypeError`.
 
@@ -137,6 +138,17 @@ A field is `None` unless the [camera source](#cameras) gives it.
 
 The JSON body of a `move` reply, as attributes: `status` (`completed`, `cut_short` or `ended`), `elapsed_s`, `steps`, `parts`, `state`, `reason` and `settle`. A part is also an attribute, so `result.arm` is `result.parts["arm"]`. A part that the move named has a `gap` to its target. A `MoveResult` has no images.
 
+#### `StepResult`
+
+| Field | Description |
+|-------|-------------|
+| `state` | As in an `Observation`. |
+| `step` | Control ticks played in the episode. |
+| `t` | Episode seconds. |
+| `ended` | `True` when the episode has ended. |
+
+A step returns no images. Use `robot.observe()` for the cameras.
+
 #### Errors
 
 A move that does not play raises, and the robot does not move. All of these are subclasses of `robot.MoveError`, which has the reason as `.reason`.
@@ -172,6 +184,21 @@ A source that names a camera the robot does not have, a field that is not one of
 
 `rua.environment.code.yam_cameras.YamCameras(sim, depth=False)` is the source for the YAM reference sim. `sim` is the `YamReach`, or a function that returns it. It reads the sim in the same process and writes nothing to it, and renders depth only when `depth=True`. It needs `mujoco`, the `yam` extra, so `rua.environment.code` does not import it. An env whose sim runs in a spawned process needs another source.
 
+### `step`
+
+`robot.step(targets)` plays exactly one control tick, `1 / robot.spec.control_rate` seconds, and returns. `targets` is one keyframe without `t`: a dict of parts and dimensions in the units of `robot.spec`, with the ranges of the `move` tool's `per_tick` mode. A `t` in it is refused. Each step is checked in this order, and the first failure raises and plays nothing.
+
+1. The schema and the ranges, which raise `robot.Refused`.
+2. Speed, against the previous command and not the measured value. The first step of an episode has no previous command and starts from the measured value.
+3. Acceleration, on position parts: how much the speed changes from the previous step to this one.
+4. The embodiment's own checks, such as reach, joint limits and self-collision.
+
+A failure of 2 to 4 raises `robot.Vetoed`. Its reason is worded for one tick and names the largest change one step allows. It has no keyframe, time or `min_duration_s`.
+
+A part or dimension a step leaves out keeps its last command, and a velocity part keeps its last velocity until a step changes it. A step after `done` is refused, and a step after the episode has ended raises `robot.EpisodeOver`.
+
+When a cell ends, raises or is interrupted, every velocity part ramps to zero at its `max_accel` and the call waits for it to rest. The ticks that takes are part of that cell's `elapsed_s` and `steps`. If the robot cannot be braked, the reply says the velocity parts may still be moving. A robot with no velocity part has nothing to brake.
+
 ### `show`
 
 `show(image, caption=None)` saves the image as `images/NNN.png`, numbered across the episode, and returns the path. The reply shows it unless the cell has already shown `max_images_per_cell` images. The path of a later image is in the reply's note and the file is saved either way.
@@ -185,7 +212,9 @@ A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInter
 ## `CodeSettings`
 
 ```python
-CodeSettings(control=Settings(), sandbox="auto", cell_timeout_s=300.0, output_chars=20000, max_images_per_cell=8)
+CodeSettings(
+    control=Settings(), sandbox="auto", cell_timeout_s=300.0, output_chars=20000, max_images_per_cell=8, step=False
+)
 ```
 
 `CodeSettings.from_env(os.environ)` reads a `RUA_CC_<NAME>` variable for each field, and direct control's `RUA_DC_<NAME>` variables into `control`. A value that does not parse raises a `ValueError` that names the variable.
@@ -197,6 +226,7 @@ CodeSettings(control=Settings(), sandbox="auto", cell_timeout_s=300.0, output_ch
 | `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Must be positive. |
 | `output_chars` | 20000 | Characters of text a reply keeps before the middle is cut. At least 1. |
 | `max_images_per_cell` | 8 | Images a reply shows per cell. 0 shows none. |
+| `step` | `False` | Serve `robot.step`. `RUA_CC_STEP` takes `0`, `1`, `true`, `false`, `yes`, `no`, `on` or `off`. |
 
 ### The sandbox
 
@@ -211,7 +241,7 @@ With `sandbox` on `auto` or `none`, the kernel is a process of the env's contain
 | `sandbox` | The mode that ran: `none` today. |
 | `cells` | Cells run. |
 | `kernels_started` | Kernels started. More than 1 means a kernel was killed or exited. |
-| `robot_calls` | A dict: `total` calls to the robot, `most_in_one_cell`, `rejected` (moves refused or vetoed), and `uncorrected`. |
+| `robot_calls` | A dict: `total` calls to the robot of any kind, `most_in_one_cell`, `rejected` (moves refused or vetoed), and `uncorrected`. |
 
 `uncorrected` counts the rejected moves that come after the last move that played. A cancelled call counts as a call. An episode with `uncorrected` above 0 ended with the agent's last move still rejected.
 
