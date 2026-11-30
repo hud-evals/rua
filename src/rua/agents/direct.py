@@ -37,7 +37,7 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
         "This robot's parts, with each dimension's range and unit:\n" + "\n".join(part_lines(spec)),
         frames_text(spec),
-        _reply(),
+        _reply(settings),
         "A call that is refused or vetoed does not move the robot, and its reply says why. Read "
         "the reason and plan again.",
     ]
@@ -131,10 +131,14 @@ def _path(settings: Settings, spec: RobotSpec) -> str:
     )
 
 
-def _reply() -> str:
+def _reply(settings: Settings) -> str:
+    cameras = (
+        "every camera now"
+        if len(settings.frame_history) == 1
+        else "every camera at several recent moments, oldest first and ending with now"
+    )
     return (
         "Every reply is JSON with each part's measured state and, for the parts the call named, "
-        "the gap to the target. It is followed by every camera at several recent moments, "
-        "oldest first and ending with now. Look at the frames and the measured state, then "
-        "choose the next call from where the robot is."
+        f"the gap to the target. It is followed by {cameras}. Look at the frames and the "
+        "measured state, then choose the next call from where the robot is."
     )

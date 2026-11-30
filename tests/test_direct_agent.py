@@ -36,6 +36,7 @@ CAMERAS = 2
 PLAYED = '{"status"'
 TURNS = 15
 SCRIPTED_MAX_TURNS = 37
+MOTION = Settings(frame_history=(-14.0, -7.0, 0.0))
 
 
 CATALOG = {"claude-test": "claude", "gpt-test": "openai"}
@@ -155,10 +156,18 @@ def test_a_claude_agent_keeps_the_images_of_ten_turns() -> None:
         "claude-test", spec=SPEC, settings=Settings(), cameras=CAMERAS, max_turns=SCRIPTED_MAX_TURNS
     )
 
-    assert agent.config.max_tool_result_images == 60
+    assert agent.config.max_tool_result_images == 20
     assert agent.config.max_steps == SCRIPTED_MAX_TURNS
     assert agent.config.system_prompt == overview(Settings(), SPEC)
     assert agent.config.thinking == {"type": "adaptive"}
+
+
+def test_motion_frames_triple_the_image_limit() -> None:
+    agent = create_direct_agent(
+        "claude-test", spec=SPEC, settings=MOTION, cameras=CAMERAS, max_turns=5
+    )
+
+    assert agent.config.max_tool_result_images == 60
 
 
 def test_the_image_limit_follows_the_cameras_and_the_frame_history() -> None:
@@ -234,24 +243,32 @@ def test_done_is_in_the_prompt_only_when_notes_are_on() -> None:
     assert "`hindsight`" in overview(Settings(hindsight=True), SPEC)
 
 
+def test_the_prompt_says_which_moments_the_cameras_show() -> None:
+    assert "every camera now." in overview(Settings(), SPEC)
+    assert "recent moments" not in overview(Settings(), SPEC)
+    assert "several recent moments, oldest first and ending with now" in overview(MOTION, SPEC)
+
+
 def test_the_prompt_follows_the_path_density() -> None:
     assert "keyframe" in overview(Settings(), SPEC)
     assert "keyframe" not in overview(Settings(path_density="per_tick"), SPEC)
 
 
+@pytest.mark.parametrize(("settings", "per_turn"), [(Settings(), 2), (MOTION, 6)])
 async def test_after_ten_turns_older_images_become_stubs_and_all_text_stays(
-    tmp_path: Path,
+    tmp_path: Path, settings: Settings, per_turn: int
 ) -> None:
-    fake = await play(tmp_path)
+    fake = await play(tmp_path, settings=settings)
 
     last = fake.requests[TURNS]
     assert len(fake.requests) == TURNS + 1
-    assert fake.images_in(last) == 60
+    assert fake.images_in(last) == 10 * per_turn
     texts = fake.texts_in(last)
     assert sum(text.startswith(PLAYED) for text in texts) == TURNS
-    assert sum("omitted by image-history policy" in text for text in texts) == (TURNS - 10) * 6
-    assert [fake.images_in(r) for r in fake.requests[1:11]] == [6 * n for n in range(1, 11)]
-    assert max(fake.images_in(r) for r in fake.requests) == 60
+    stubs = sum("omitted by image-history policy" in text for text in texts)
+    assert stubs == (TURNS - 10) * per_turn
+    assert [fake.images_in(r) for r in fake.requests[1:11]] == [per_turn * n for n in range(1, 11)]
+    assert max(fake.images_in(r) for r in fake.requests) == 10 * per_turn
 
 
 async def test_every_earlier_reply_text_survives_in_the_last_request(tmp_path: Path) -> None:
@@ -263,16 +280,10 @@ async def test_every_earlier_reply_text_survives_in_the_last_request(tmp_path: P
     assert earlier <= set(fake.texts_in(fake.requests[TURNS]))
 
 
-async def test_a_frame_history_of_one_keeps_twenty_images(tmp_path: Path) -> None:
-    fake = await play(tmp_path, settings=Settings(frame_history=(0.0,)))
-
-    assert max(fake.images_in(r) for r in fake.requests) == 20
-
-
 async def test_no_horizon_keeps_every_image(tmp_path: Path) -> None:
     fake = await play(tmp_path, image_turns=None)
 
-    assert fake.images_in(fake.requests[TURNS]) == TURNS * 6
+    assert fake.images_in(fake.requests[TURNS]) == TURNS * 2
 
 
 async def test_the_model_is_served_move_and_done_and_nothing_else(
