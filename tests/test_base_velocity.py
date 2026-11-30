@@ -143,6 +143,14 @@ async def test_the_next_call_ramps_from_the_measured_velocity() -> None:
     np.testing.assert_allclose(rows[40:, 0], np.linspace(0.2, 0.0, 5), atol=1e-9)
 
 
+async def test_a_keyframe_that_leaves_a_velocity_out_keeps_the_previous_keyframes() -> None:
+    sim, _ = await drive(move({"t": 1.0, "base": {"vx": 0.5}}, {"t": 2.0}))
+
+    rows = np.array(sim.actions)
+    np.testing.assert_allclose(rows[10:20, 0], 0.5)
+    np.testing.assert_allclose(rows[20:, 0], np.linspace(0.45, 0.0, 10), atol=1e-9)
+
+
 async def test_a_base_the_call_leaves_out_comes_to_rest() -> None:
     sim, agent = await drive(move({"t": 1.0}))
 

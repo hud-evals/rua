@@ -111,8 +111,10 @@ def motion_text(spec: RobotSpec, step: str = "keyframe") -> str:
         lines.append(
             f"A velocity part ({names}) ramps linearly to each {step}'s velocity and, after "
             f"its last {step}, ramps down to zero as fast as it is allowed to. The call runs on "
-            "until the base has stopped, or 1 s more at most. A velocity part or dimension left "
-            "out or null ramps down to zero."
+            f"until the base has stopped, or 1 s more at most. A dimension a {step} leaves out "
+            f"or sets to null keeps the previous {step}'s velocity, so to stop by a time, give "
+            "zero at that time. A velocity part or dimension the whole call leaves out ramps "
+            "down to zero."
         )
     return " ".join(lines)
 
