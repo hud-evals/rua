@@ -134,6 +134,24 @@ class CodeWorld:
         assert self.env is not None
         return self.env.actions
 
+    @property
+    def joints(self) -> np.ndarray:
+        """The sim's own arm joint angles, read from its physics state."""
+        assert self.env is not None
+        return self.env._data.qpos[:6].copy()  # noqa: SLF001 - ground truth, not the control's view
+
+    @property
+    def cube(self) -> np.ndarray:
+        """The sim's own cube position."""
+        assert self.env is not None
+        at = self.env._cube  # noqa: SLF001
+        return self.env._data.qpos[at : at + 3].copy()  # noqa: SLF001
+
+    def frame(self, camera: str) -> np.ndarray:
+        """A fresh render of ``camera`` from the sim's current state."""
+        assert self.env is not None
+        return self.env._render(camera)  # noqa: SLF001
+
 
 @asynccontextmanager
 async def code_env(

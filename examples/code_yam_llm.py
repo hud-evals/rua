@@ -14,7 +14,9 @@ The run passes when all of these hold, and the script exits 1 when one does not:
 * in every episode, every refused or vetoed ``move`` was followed by a ``move`` that was not
   refused, and none was left standing (``robot_calls.uncorrected`` is 0).
 
-It reports the job link, the success count, and the tokens the agent used. Give ``--price-in``
+Each episode's result also has ``sim``: what the sim itself did, read from its own state (the
+most each arm joint moved, the cube's heights, how far it slid, the rows it was sent). It reports
+the job link, the success count, and the tokens the agent used. Give ``--price-in``
 and ``--price-out`` (dollars per million tokens) for a cost estimate, and ``--max-cost`` stops
 starting episodes once that estimate is reached. The job page shows the billed cost.
 """
@@ -31,6 +33,7 @@ import uuid
 from pathlib import Path
 from typing import Any, get_args
 
+import numpy as np
 from hud import Environment
 from hud import Task as HudTask
 from hud.agents.types import AgentStep
@@ -45,6 +48,47 @@ from rua.embodiments.yam_sim import LIFT_TASK, YamReach, yam_contract
 from rua.environment import GymBridge, RobotEndpoint
 from rua.environment.code import CodeControl, CodeSettings
 from rua.environment.control import grade
+
+
+class Probed(YamReach):
+    """``YamReach`` that keeps what the sim itself did in the episode, whatever the agent says.
+
+    ``summary`` is the largest each arm joint moved from where it began (radians), the cube's
+    first, lowest, highest and last height and how far it slid (metres), and the rows sent.
+    """
+
+    def reset(self, **kwargs: Any) -> Any:
+        out = super().reset(**kwargs)
+        self.rows = 0
+        self.first_q = self._data.qpos[:6].copy()
+        self.cube_z: list[float] = [float(self._data.qpos[self._cube + 2])]
+        self.first_xy = self._data.qpos[self._cube : self._cube + 2].copy()
+        self.travel = np.zeros(6)
+        self.slid = 0.0
+        return out
+
+    def step(self, action: Any) -> Any:
+        out = super().step(action)
+        self.rows += 1
+        self.travel = np.maximum(self.travel, np.abs(self._data.qpos[:6] - self.first_q))
+        self.cube_z.append(float(self._data.qpos[self._cube + 2]))
+        slid = np.linalg.norm(self._data.qpos[self._cube : self._cube + 2] - self.first_xy)
+        self.slid = max(self.slid, float(slid))
+        return out
+
+    @property
+    def summary(self) -> dict[str, Any]:
+        return {
+            "rows": self.rows,
+            "joint_travel_rad": [round(float(x), 3) for x in self.travel],
+            "cube_z": {
+                "first": round(self.cube_z[0], 4),
+                "min": round(min(self.cube_z), 4),
+                "max": round(max(self.cube_z), 4),
+                "last": round(self.cube_z[-1], 4),
+            },
+            "cube_slid_m": round(self.slid, 4),
+        }
 
 
 def tokens(trace: Any) -> tuple[int, int]:
@@ -71,7 +115,13 @@ async def run(
     settings = CodeSettings.from_env(os.environ)
     contract = Path(tempfile.mkdtemp()) / "contract.json"
     contract.write_text(json.dumps(yam_contract()))
-    sim = GymBridge(YamReach, contract=contract)
+    probed: list[Probed] = []
+
+    def build() -> Probed:
+        probed.append(Probed())
+        return probed[-1]
+
+    sim = GymBridge(build, contract=contract)
     await sim.start()
     server = await sim.serve_control()
     env = Environment("arm")
@@ -124,6 +174,7 @@ async def run(
                 "success": trace.reward == 1.0,
                 "trace": trace.trace_id,
                 "tokens": {"prompt": prompt, "completion": completion},
+                "sim": probed[-1].summary,
                 **control.result_extra(),
             }
             results.append(result)

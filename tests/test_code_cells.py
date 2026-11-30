@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import pytest
@@ -395,3 +396,100 @@ async def test_images_too_big_for_one_reply_are_shown_smaller_and_saved_whole(
     assert f"shown at {sent[1]}x{sent[0]}; the saved file is larger" in "\n".join(out.texts)
     saved = Image.open(tmp_path / "workspaces/episode-001/images/001.png")
     assert saved.size == (1200, 1200)
+
+
+class SpyRecorder:
+    """Stands in for the trace telemetry recorder and keeps what the control sends it."""
+
+    opened: ClassVar[list[SpyRecorder]] = []
+
+    def __init__(self, **kwargs: Any) -> None:
+        self.trace_id = kwargs["trace_id"]
+        self.ticks: list[int] = []
+        self.frames: list[np.ndarray] = []
+        self.opened.append(self)
+
+    def record_observation(self, data: dict[str, Any], *, tick: int) -> None:
+        self.ticks.append(tick)
+        self.frames.append(np.array(data["observation/front"]))
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.fixture
+def traced(monkeypatch: pytest.MonkeyPatch) -> list[SpyRecorder]:
+    SpyRecorder.opened = []
+    monkeypatch.setattr("rua.environment.control.direct.TraceRecorder", SpyRecorder)
+    return SpyRecorder.opened
+
+
+async def test_moves_from_cells_are_recorded_in_the_trace_like_the_move_tool_s(
+    world: CodeWorld, tmp_path: Path, traced: list[SpyRecorder]
+) -> None:
+    direct = World(embodiment=YamEmbodiment())
+    _, direct_trace = await drive(direct, folder(tmp_path, "direct"), move(*REACH))
+    [by_tool] = traced
+    traced.clear()
+    async with code_env(world, folder(tmp_path, "code")) as run:
+        _, trace = await run(cell(f"robot.move({REACH!r})"))
+
+    [by_cell] = traced
+    assert by_tool.trace_id == direct_trace.trace_id
+    assert by_cell.trace_id == trace.trace_id
+    assert by_cell.ticks == by_tool.ticks == list(range(46))
+    assert not np.array_equal(by_cell.frames[0], by_cell.frames[-1])
+    for ours, theirs in zip(by_cell.frames, by_tool.frames, strict=True):
+        np.testing.assert_array_equal(ours, theirs)
+
+
+async def test_each_episode_records_moves_under_its_own_trace(
+    world: CodeWorld, tmp_path: Path, traced: list[SpyRecorder]
+) -> None:
+    async with code_env(world, tmp_path) as run:
+        _, first = await run(cell(f"robot.move({REACH!r})"))
+        _, second = await run(cell("robot.observe()"), cell(f"robot.move({REACH!r})"))
+
+    assert [(r.trace_id, len(r.ticks)) for r in traced] == [
+        (first.trace_id, 46),
+        (second.trace_id, 46),
+    ]
+
+
+async def test_cells_drive_the_sim_and_observe_reports_what_the_sim_shows(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    """The sim's own joints, cube and rendered frames, read after a real MCP client's calls."""
+    read = (
+        "import hashlib\n"
+        "view = robot.observe()\n"
+        "print(view.state['arm']['joints']['j2'], "
+        "hashlib.md5(view.cameras['front'].rgb.tobytes()).hexdigest())"
+    )
+    start: dict[str, np.ndarray] = {}
+
+    def remember() -> None:
+        start["joints"], start["cube"] = world.joints, world.cube
+
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(
+            remember,
+            cell(
+                "robot.move([{'t': 3.0, 'arm': {'x': 0.35, 'y': 0.0, 'z': 0.15, "
+                "'roll': 180, 'pitch': 0, 'yaw': 0}, 'gripper': 0.0}])"
+            ),
+            cell(
+                "robot.move([{'t': 2.0, 'arm': {'z': 0.02}}])\n"
+                "robot.move([{'t': 1.0, 'gripper': 1.0}])\n"
+                "robot.move([{'t': 2.0, 'arm': {'z': 0.12}}])"
+            ),
+            cell(read),
+        )
+        joints, cube, frame = world.joints, world.cube, world.frame("front")
+
+    assert np.abs(joints - start["joints"]).max() > 0.2
+    assert cube[2] - start["cube"][2] > 0.08
+    assert np.linalg.norm(cube[:2] - start["cube"][:2]) < 0.02
+    j2, digest = replies(agent)[2].text.split()
+    assert float(j2) == pytest.approx(np.degrees(joints[1]), abs=0.1)
+    assert digest == hashlib.md5(frame.tobytes()).hexdigest()
