@@ -249,6 +249,7 @@ async def test_a_value_measured_past_a_limit_may_be_brought_back_inside() -> Non
 
     assert agent.bodies()[0]["status"] == "completed"
     assert sim.actions[-1][1] == pytest.approx(-0.9)
+    assert min(row[1] for row in sim.actions) >= -1.0
 
 
 async def test_a_rotated_base_frame_turns_base_x_into_native_y() -> None:

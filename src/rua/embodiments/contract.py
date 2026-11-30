@@ -333,7 +333,8 @@ class ContractEmbodiment:
 
     def _within(self, rows: NDArray[np.float64], curve: Curve) -> NDArray[np.float64] | Veto:
         """Veto rows outside the controller's limits. An absolute column measured past a limit
-        may stay out as far as it was, so a call can bring it back inside."""
+        passes the check as far out as it was, so a call can bring it back inside, and its rows
+        are clipped into the declared limits, which the controller enforces."""
         low, high = self._low, self._high
         if not self._delta and self._native is not None:
             low, high = np.minimum(low, self._native), np.maximum(high, self._native)
@@ -341,6 +342,8 @@ class ContractEmbodiment:
         values = rows[:, self._checked]
         outside = (values < low - _LIMIT_SLACK) | (values > high + _LIMIT_SLACK)
         if not outside.any():
+            checked = self._checked
+            rows[:, checked] = np.clip(values, self._low[checked], self._high[checked])
             return rows
         tick, index = np.argwhere(outside)[0]
         column = self._checked[index]
