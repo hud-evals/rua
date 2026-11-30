@@ -14,7 +14,7 @@ Each call is one move. The interface checks it, plays it on the arm, and replies
 
 `move` is the only motion tool. Each keyframe names the body parts it moves, such as `arm` and `gripper`. A part has one space, fixed for the run: a hand pose, a hand pose change, joint angles, or a grip value. A different robot has different parts, so the tool's schema lists them with their ranges.
 
-A call names only what it changes. A part or dimension left out holds, the gripper included. Positions are in metres in the robot's base frame (x forward, y left, z up), angles are in degrees, and `grip` runs from 0 (open) to 1 (closed).
+A call names only what it changes. A part or dimension left out keeps its last command, the gripper included, and a moving base left out comes to rest. Positions are in metres in the robot's base frame (x forward, y left, z up), angles are in degrees, and `grip` runs from 0 (open) to 1 (closed).
 
 ## A move is a few keyframes
 

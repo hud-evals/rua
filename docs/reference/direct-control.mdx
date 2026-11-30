@@ -16,7 +16,7 @@ icon: "hand-pointer"
 | `ee_delta` | Hand pose change from the pose at the call start | `x`, `y`, `z`, `roll`, `pitch`, `yaw` |
 | `joint_abs` | Joint angles at `t` | `j1`, `j2`, and so on |
 | `grip` | Closure at `t`, a bare number from 0 (open) to 1 (closed) | none |
-| `base_vel` | Base velocity at `t`, ramping linearly between keyframes | `vx`, `vy`, `vz`, `wz`, as the robot lists them |
+| `base_vel` | Base velocity at `t`, ramping linearly between keyframes and down to zero after the last | `vx`, `vy`, `vz`, `wz`, as the robot lists them |
 | `base_abs` | Base pose at `t` in the odom frame | `x`, `y`, `yaw` |
 
 ```json
@@ -28,16 +28,16 @@ icon: "hand-pointer"
 | `done` | Ends the episode. It takes `reason` and is served only when notes are on. |
 | `hindsight` | Served only when `hindsight` is on. It asks what was hard and what did not work. |
 
-A part or dimension a keyframe leaves out holds, and so does one set to null. A grip part keeps its last command. All parts share one clock, so everything named at one `t` arrives together. There is no `wait` tool.
+A part or dimension a keyframe leaves out holds, and so does one set to null. A position part or dimension the whole call leaves out keeps its last command, not the measured value, so a closed hand stays closed and an arm that sags under load does not drift down call by call. An `ee_delta` offset left out stays at zero. A `base_vel` part or dimension the call leaves out ramps down to zero. All parts share one clock, so everything named at one `t` arrives together. There is no `wait` tool.
 
 | Quantity | Convention |
 |----------|------------|
-| Frame | Robot base: x forward, y left, z up |
+| Frame | Robot base: x forward, y left, z up. A mobile base's pose is in the odom frame, fixed where the episode began. |
 | Position | Metres |
-| Angles | Degrees. Roll, pitch, and yaw about the fixed base axes X, Y, then Z. A yaw or roll that wraps takes the shortest turn. |
+| Angles | Degrees. Roll, pitch, and yaw about the fixed base axes X, Y, then Z. The hand turns along the shortest arc between keyframe orientations. |
 | `grip` | 0 open to 1 closed |
 
-`t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A `base_vel` part ramps linearly instead, from the measured velocity. The next call starts from the measured velocity.
+`t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A dimension the call sets starts from its measured value. A `base_vel` part ramps linearly instead, from the measured velocity, and after its last keyframe ramps down to zero at its acceleration limit, so the call runs on until the base stops.
 
 ## Replies and vetoes
 
@@ -51,10 +51,20 @@ A reply opens with a JSON block, then a caption and an image per camera for each
 
 | Case | Result |
 |------|--------|
-| Bad call | Refused. The arm holds, and the reason names the part and keyframe. A schema error names its path, such as `keyframes/1/arm/x`. |
-| Joint limit, self-collision, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed or acceleration veto gives the minimum feasible time. |
+| Bad call | Refused with a JSON reply and the camera frames, not a tool error. The arm holds, and the reason names the part and keyframe. A schema error names its path, such as `keyframes/1/arm/x`. |
+| Joint limit, self-collision, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed or acceleration veto names the part, keyframe and limit (`position`, `rotation` or a dimension) and gives the minimum feasible time, rounded up to the hundredth of a second. |
 | Move reaches the seconds limit | Cut short at the limit, and the reply says so. |
 | The episode ends | The call that ends it plays up to that tick and says the episode ended. Any later call plays nothing, and its reply says the episode has ended. |
+
+## Robot specs
+
+A `RobotSpec` lists each part's dimensions with a range and limits. A position dimension needs `max_speed`, and its `max_accel` is optional. A `base_vel` dimension needs `max_accel`, and its range caps the speed.
+
+A part's hand position (`x`, `y`, `z`, or `vx`, `vy`, `vz`) is one group, and its `roll`, `pitch`, `yaw` are another. A group's members share one `max_speed` and one `max_accel`, and the limit caps the norm: the hand's speed in m/s, and its turn rate along the shortest arc. Joints and grip are limited one by one.
+
+Limits stop only motion that is dangerous or that the controller cannot carry out. Set each to the robot's rated maximum or to what its controller can actually track, whichever is lower, and never to a cautious comfort value. A slow limit makes the agent slow, and a benchmark then measures the limit, not the agent.
+
+Hand joints take Shadow Hand names: a finger, `TH`, `FF`, `MF`, `RF` or `LF`, then `J` and a number counted from the tip, so `FFJ1` is the index fingertip joint. A hand with fewer joints uses the numbers of the joints it has. `rua.environment.control.finger_joint("FF", 1)` returns `FFJ1`.
 
 ## Settings
 
