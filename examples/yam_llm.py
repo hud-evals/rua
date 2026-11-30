@@ -3,8 +3,8 @@
     HUD_API_KEY=... uv run python examples/yam_llm.py claude-sonnet-4-6 --turns 12 \\
         --reference ee_delta
 
-The model comes from the HUD gateway. The agent gets ``overview`` as its prompt and keeps the
-images of its 10 most recent turns. That limit applies to Claude models only. Set
+The model comes from the HUD gateway. The agent gets ``overview`` as its prompt. A Claude agent
+keeps the images of its 10 most recent turns by default; other agents keep every image. Set
 ``MUJOCO_GL=egl`` on a machine with no display. Settings come from ``RUA_DC_*`` variables.
 """
 
@@ -23,7 +23,7 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.agents import create_direct_agent
+from rua.agents import create_direct_agent, supports_image_turns
 from rua.embodiments.yam import Reference, YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK, YamReach, yam_contract
 from rua.environment import DirectControl, GymBridge, RobotEndpoint
@@ -98,8 +98,7 @@ def main() -> None:
     parser.add_argument(
         "--image-turns",
         type=int,
-        default=10,
-        help="turns whose images are kept (Claude only); 0 keeps every image",
+        help="turns whose images are kept, Claude only (default 10); 0 keeps every image",
     )
     parser.add_argument(
         "--reference",
@@ -108,7 +107,12 @@ def main() -> None:
         help="the arm's space: absolute hand pose, hand pose offsets, or joint angles",
     )
     args = parser.parse_args()
-    result = asyncio.run(run(args.model, args.turns, args.image_turns or None, args.reference))
+    image_turns = args.image_turns
+    if image_turns is None:
+        image_turns = 10 if supports_image_turns(args.model) else 0
+        if not image_turns:
+            print(f"{args.model} keeps every image: the image limit applies to Claude agents only")
+    result = asyncio.run(run(args.model, args.turns, image_turns or None, args.reference))
     print(f"success={result['success']} turns={result['turns']} trace={result['trace']}")
 
 

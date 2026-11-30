@@ -149,6 +149,7 @@ The image horizon keeps the images of the `image_turns` most recent turns. A tur
 > **Known limitation: the image horizon is Claude only.**
 > OpenAI agents keep context server-side, so today they do NOT get the image memory limit and behave differently; fixing that needs a hud-python change.
 > `create_direct_agent` raises `ValueError` for any other agent type unless `image_turns=None`, so the difference is never silent.
+> `rua.agents.supports_image_turns(model)` says which case a model is in.
 
 `examples/yam_llm.py` runs one `YamReach` episode with `create_direct_agent` (`--reference` picks the arm's space), then prints `success`, `turns` and the trace id. It needs `HUD_API_KEY`.
 

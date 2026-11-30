@@ -93,6 +93,11 @@ def create_direct_agent(
     return create_agent(model, **{**options, **kwargs})
 
 
+def supports_image_turns(model: str) -> bool:
+    """Whether ``create_direct_agent`` takes an ``image_turns`` limit for ``model``."""
+    return _agent_type(model) is AgentType.CLAUDE
+
+
 def _agent_type(model: str) -> AgentType:
     if model in {member.value for member in AgentType}:
         return AgentType(model)
