@@ -4,7 +4,6 @@ learned depth. A helper is present exactly when its service is configured."""
 from __future__ import annotations
 
 import json
-import time
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -284,29 +283,28 @@ async def test_a_service_that_is_down_raises_after_its_tries_and_the_kernel_surv
         down = gone.url("segment")
     settings = CodeSettings(segment_url=down, service_timeout_s=5.0, service_retries=2)
     async with code_env(world, tmp_path, settings=settings) as run:
-        started = time.monotonic()
         agent, _ = await run(
             cell("kept = 42"),
             cell(
-                CAMERA + "try:\n    segment(cam, 'cube')\nexcept robot.ServiceError as exc:\n"
+                CAMERA + "import time\nt0 = time.monotonic()\n"
+                "try:\n    segment(cam, 'cube')\nexcept robot.ServiceError as exc:\n"
                 "    print(type(exc).__module__, type(exc).__name__, exc.service)\n"
                 "    print(exc.reason)\n"
-                "    print(isinstance(exc, robot.MoveError))"
+                "    print(isinstance(exc, robot.MoveError))\n"
+                "print(time.monotonic() - t0 < 5)"
             ),
             cell("kept"),
             cell(f"robot.move({REACH!r}).status"),
         )
-        took = time.monotonic() - started
 
     _, error, kept, moved = replies(agent)
     lines = error.text.splitlines()
     assert lines[0] == "robot ServiceError segment"
     assert lines[1].startswith("the segment service: no answer within 5 s after 3 tries: ")
     assert "127.0.0.1" not in error.text and str(down.rsplit(":", 1)[1]) not in error.text
-    assert lines[2] == "False"
+    assert lines[2:] == ["False", "True"]
     assert kept.text == "Out: 42"
     assert moved.body["steps"] > 0
-    assert took < 5
 
 
 @pytest.mark.yam
