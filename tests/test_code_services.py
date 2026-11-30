@@ -230,6 +230,37 @@ async def test_learned_depth_fills_a_camera_with_none_and_marks_it_learned(
 
 
 @pytest.mark.yam
+async def test_learned_depth_keeps_the_sims_sensor_depth_and_sends_calibration(
+    world: CodeWorld, tmp_path: Path, fake: FakeServices
+) -> None:
+    async with code_env(
+        world, tmp_path, settings=configured(fake, learned_depth=True), depth=True
+    ) as run:
+        agent, _ = await run(
+            cell(
+                "for cam in robot.observe().cameras.values():\n"
+                "    print(cam.depth_source, cam.depth.dtype, cam.K is not None)"
+            )
+        )
+
+    assert fake.count("depth") == 0
+    assert set(replies(agent)[0].text.splitlines()) == {"sensor float32 True"}
+
+    (tmp_path / "plain").mkdir()
+    async with code_env(
+        CodeWorld(),
+        tmp_path / "plain",
+        settings=configured(fake, learned_depth=True),
+        calibrated=True,
+    ) as run:
+        agent, _ = await run(cell("robot.observe().cameras['front'].depth_source"))
+
+    assert replies(agent)[0].text == "Out: 'learned'"
+    sent = fake.requests("depth")
+    assert sent and all(np.asarray(item["K"]).shape == (3, 3) for item in sent)
+
+
+@pytest.mark.yam
 async def test_a_url_with_learned_depth_off_leaves_depth_none_and_asks_nothing(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
