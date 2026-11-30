@@ -5,7 +5,7 @@ from rua import Action, Agent, Observation, Robot, ScriptedAgent, Tool, run
 
 class Slider:
     def tools(self):
-        return [Tool("move_by")]
+        return [Tool("nudge")]
 
     def reset(self):
         self.x = 0.0
@@ -18,7 +18,7 @@ class Slider:
 
 
 def moves(*dxs):
-    return ScriptedAgent([Action("move_by", {"dx": dx}) for dx in dxs])
+    return ScriptedAgent([Action("nudge", {"dx": dx}) for dx in dxs])
 
 
 def test_protocols():

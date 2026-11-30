@@ -205,7 +205,7 @@ class Slider:
 
     def tools(self):
         schema = {"type": "object", "properties": {"dx": {"type": "number"}}}
-        return [Tool("move_by", "Move along x", schema)]
+        return [Tool("nudge", "Move along x", schema)]
 
     def reset(self):
         self.x = 0.0
@@ -222,7 +222,7 @@ Run an agent against it. `ScriptedAgent` replays fixed actions; any object with 
 ```python
 from rua import ScriptedAgent, run
 
-agent = ScriptedAgent([Action("move_by", {"dx": 1.0}), Action("move_by", {"dx": 2.0})])
+agent = ScriptedAgent([Action("nudge", {"dx": 1.0}), Action("nudge", {"dx": 2.0})])
 trajectory = run(agent, Slider())
 
 trajectory.success  # True

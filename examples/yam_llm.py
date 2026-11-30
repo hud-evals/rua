@@ -1,6 +1,7 @@
 """Run one language-model episode on the YAM reference sim and grade it from its recording.
 
-    HUD_API_KEY=... uv run python examples/yam_llm.py claude-sonnet-4-6 --turns 12
+    HUD_API_KEY=... uv run python examples/yam_llm.py claude-sonnet-4-6 --turns 12 \\
+        --reference ee_delta
 
 The model comes from the HUD gateway. The agent gets ``overview`` as its prompt and keeps the
 images of its 10 most recent turns. That limit applies to Claude models only. Set
@@ -15,7 +16,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from hud import Environment
 from hud import Task as HudTask
@@ -23,7 +24,7 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
 from rua.agents import create_direct_agent
-from rua.embodiments.yam import YamEmbodiment
+from rua.embodiments.yam import Reference, YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK, YamReach, yam_contract
 from rua.environment import DirectControl, GymBridge, RobotEndpoint
 from rua.environment.control import Settings, grade
@@ -31,7 +32,13 @@ from rua.environment.control import Settings, grade
 CAMERAS = 2
 
 
-async def run(model: str, turns: int, image_turns: int | None = 10, **agent: Any) -> dict[str, Any]:
+async def run(
+    model: str,
+    turns: int,
+    image_turns: int | None = 10,
+    reference: Reference = "ee_abs",
+    **agent: Any,
+) -> dict[str, Any]:
     """One episode. Returns ``success``, ``turns`` (the model's responses) and ``trace``."""
     settings = Settings.from_env(os.environ)
     contract = Path(tempfile.mkdtemp()) / "contract.json"
@@ -41,7 +48,8 @@ async def run(model: str, turns: int, image_turns: int | None = 10, **agent: Any
     server = await sim.serve_control()
     env = Environment("arm")
     endpoint = RobotEndpoint.remote("127.0.0.1", server.sockets[0].getsockname()[1]).attach(env)
-    control = DirectControl(YamEmbodiment(), settings=settings)
+    embodiment = YamEmbodiment(reference)
+    control = DirectControl(embodiment, settings=settings)
     control.attach(endpoint)
 
     @env.initialize
@@ -62,6 +70,7 @@ async def run(model: str, turns: int, image_turns: int | None = 10, **agent: Any
 
     agent_ = create_direct_agent(
         model,
+        spec=embodiment.spec(),
         settings=settings,
         cameras=CAMERAS,
         max_turns=turns,
@@ -92,8 +101,14 @@ def main() -> None:
         default=10,
         help="turns whose images are kept (Claude only); 0 keeps every image",
     )
+    parser.add_argument(
+        "--reference",
+        choices=get_args(Reference),
+        default="ee_abs",
+        help="the arm's space: absolute hand pose, hand pose offsets, or joint angles",
+    )
     args = parser.parse_args()
-    result = asyncio.run(run(args.model, args.turns, args.image_turns or None))
+    result = asyncio.run(run(args.model, args.turns, args.image_turns or None, args.reference))
     print(f"success={result['success']} turns={result['turns']} trace={result['trace']}")
 
 

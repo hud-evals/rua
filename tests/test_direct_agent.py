@@ -224,7 +224,7 @@ def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> 
         assert str(SCRIPTED_MAX_TURNS) not in prompt
         assert not re.search(r"budget|\bturns?\b|limit|remaining|at most", prompt, re.I)
         assert "example" not in prompt.lower()
-        assert not re.search(r"\bmove_to\(|\{", prompt)
+        assert not re.search(r"\bmove\(|\{", prompt)
 
 
 def test_done_is_in_the_prompt_only_when_notes_are_on() -> None:
