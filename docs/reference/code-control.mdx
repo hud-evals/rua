@@ -53,10 +53,11 @@ An episode starts with the endpoint's `reset` and ends with its `result`. Each e
 |------|-----------|--------------|
 | `python` | `code` (string), `note` (string, when `notes` is on) | Runs one cell in the episode's kernel and returns the reply described below. |
 | `view_image` | `path` (string) | Returns one image saved in the workspace, such as `images/001.png`. A path outside the workspace, a missing file, or a file that is not an image is an error. |
+| `move` | `keyframes`, `note` | Direct control's own tool, with its schema, checks and reply. Served only when `hybrid` is on. |
 | `done` | `reason` | Direct control's own tool. Moves are refused after it. |
 | `hindsight` | | Direct control's own tool, served when `hindsight` is on. |
 
-There is no `move` tool. The agent moves the robot with `robot.move` in a cell.
+`move` is served only when `hybrid` is on. See [hybrid](#hybrid). Otherwise the agent moves the robot with `robot.move` in a cell.
 
 ### The `python` reply
 
@@ -99,6 +100,8 @@ The workspace holds `MANUAL.md`, which documents every call the settings serve, 
 | `robot.spec` | A `Spec`: `str(robot.spec)` is the text of the parts, ranges, units and frames that the `move` tool states, `.control_rate` is the control rate, and `.parts` is the same as data. |
 | `robot.observe() -> Observation` | The robot's state and cameras now. It plays no tick. |
 | `robot.move(keyframes) -> MoveResult` | Plays keyframes exactly as the `move` tool does, and returns when the motion has ended. |
+| `robot.preview(keyframes) -> Preview` | Checks keyframes as `robot.move` does and plays nothing. Only there when the `preview` setting is on, which it is by default. |
+| `robot.step(targets) -> StepResult` | Plays one control tick toward `targets`. Only there when the `step` setting is on. |
 
 `keyframes` is the `move` tool's: a list of `{"t": seconds, "<part>": ...}`, with every limit and check of the [`move` tool](/reference/direct-control#tools). A numpy number or array in it is converted. Anything else that is not a number, a string, a list or a dict is a `TypeError`.
 
@@ -131,11 +134,33 @@ The observation never carries a feature that the contract marks `privileged`.
 | `depth` | Height by width `float32` z-depth in metres, `NaN` where nothing was hit, or `None`. |
 | `depth_source` | `"sensor"` or `"learned"` when `depth` is there, else `None`. |
 
-A field is `None` unless the [camera source](#cameras) gives it.
+A field is `None` unless the [camera source](#cameras) gives it. `depth` and `depth_source` can also come from a [depth service](#learned-depth).
 
 #### `MoveResult`
 
 The JSON body of a `move` reply, as attributes: `status` (`completed`, `cut_short` or `ended`), `elapsed_s`, `steps`, `parts`, `state`, `reason` and `settle`. A part is also an attribute, so `result.arm` is `result.parts["arm"]`. A part that the move named has a `gap` to its target. A `MoveResult` has no images.
+
+#### `Preview`
+
+| Field | Description |
+|-------|-------------|
+| `ok` | `True` when `robot.move` with the same keyframes would not raise. |
+| `reason` | The text `robot.move` would raise with when `ok` is `False`, and `None` otherwise. |
+| `min_duration_s` | The least time the whole motion needs, when it is vetoed as too fast. `None` otherwise. |
+| `steps`, `duration_s` | The planned setpoints: ticks and seconds. A real move can run a little longer, because it holds at the end until the robot settles. `0` and `None` when not `ok`. |
+| `end` | The planned end value of each part, `{part: {dimension: value}}`, in the units of `robot.spec`. `None` when not `ok`. |
+| `path`, `columns` | The planned setpoint of every tick, a ticks x columns array, and the names of its columns (`"arm.x"`). Angles are in degrees. `None` and `[]` when not `ok`. |
+
+#### `StepResult`
+
+| Field | Description |
+|-------|-------------|
+| `state` | As in an `Observation`. |
+| `step` | Control ticks played in the episode. |
+| `t` | Episode seconds. |
+| `ended` | `True` when the episode has ended. |
+
+A step returns no images. Use `robot.observe()` for the cameras.
 
 #### Errors
 
@@ -148,6 +173,8 @@ A move that does not play raises, and the robot does not move. All of these are 
 | `robot.EpisodeOver` | The episode has ended, so the call played nothing. |
 | `robot.CellEnded` | A thread called the robot after its cell ended. |
 | `robot.MoveError` | Any other failure of a request, with `<ExceptionType>: <message>` as the reason. |
+
+`robot.ServiceError` is raised by a [model service](#model-services) that gives no usable answer. It is not a `MoveError`: the robot is unaffected. It has `.reason` and `.service`, the name of the service.
 
 A `robot.move` that is cut short by the call limit is not an error. It returns with `status` `cut_short`.
 
@@ -172,6 +199,83 @@ A source that names a camera the robot does not have, a field that is not one of
 
 `rua.environment.code.yam_cameras.YamCameras(sim, depth=False)` is the source for the YAM reference sim. `sim` is the `YamReach`, or a function that returns it. It reads the sim in the same process and writes nothing to it, and renders depth only when `depth=True`. It needs `mujoco`, the `yam` extra, so `rua.environment.code` does not import it. An env whose sim runs in a spawned process needs another source.
 
+### `preview`
+
+`robot.preview(keyframes)` takes what `robot.move` takes and runs the same checks in the same order, against a fresh observation of the robot: the schema and ranges, the speed and acceleration vetoes, and the embodiment's `realize`. It stops before the first tick. No recording is opened, no frame is pushed, and no held value changes, so the episode is as it was. Nothing is raised for a refusal or a veto. `ok` is `True` exactly when the same `robot.move` would not raise, and `reason` and `min_duration_s` are what it would raise with. Once the episode has ended, a preview says `the episode has ended`.
+
+A preview counts as a call to the robot in `robot_calls.total` and never as `rejected`. The `python` tool's description names `robot.preview` while the setting is on, and the kernel's `MANUAL.md` has a section for it.
+
+### `step`
+
+`robot.step(targets)` plays exactly one control tick, `1 / robot.spec.control_rate` seconds, and returns. `targets` is one keyframe without `t`: a dict of parts and dimensions in the units of `robot.spec`, with the ranges of the `move` tool's `per_tick` mode. A `t` in it is refused. Each step is checked in this order, and the first failure raises and plays nothing.
+
+1. The schema and the ranges, which raise `robot.Refused`.
+2. Speed, against the previous command and not the measured value. The first step of an episode has no previous command and starts from the measured value.
+3. Acceleration, on position parts: how much the speed changes from the previous step to this one.
+4. The embodiment's own checks, such as reach, joint limits and self-collision.
+
+A failure of 2 to 4 raises `robot.Vetoed`. Its reason is worded for one tick and names the largest change one step allows. It has no keyframe, time or `min_duration_s`.
+
+A part or dimension a step leaves out keeps its last command, and a velocity part keeps its last velocity until a step changes it. A step after `done` is refused, and a step after the episode has ended raises `robot.EpisodeOver`.
+
+When a cell ends, raises or is interrupted, every velocity part ramps to zero at its `max_accel` and the call waits for it to rest. The ticks that takes are part of that cell's `elapsed_s` and `steps`. If the robot cannot be braked, the reply says the velocity parts may still be moving. A robot with no velocity part has nothing to brake.
+
+### Model services
+
+`segment`, `track` and learned depth call HTTP services that you run and configure in `CodeSettings`. The kernel opens no connection to them. A helper sends its request to the control over the kernel's socket, and the control posts to the URL with a deadline and retries and returns the decoded answer. A helper whose service is not configured is not in the kernel's namespace and not in `MANUAL.md`.
+
+| Setting | Turns on |
+|---------|----------|
+| `segment_url` | `segment`. |
+| `track` and `track_url` | `track`. `track` must be on and `track_url` set. |
+| `learned_depth` and `depth_url` | Learned depth. `learned_depth` must be on and `depth_url` set. |
+
+A URL is `http` or `https`. A flag on without its URL raises a `ValueError`. `service_timeout_s` (60 s) is the whole deadline of one call, and `service_retries` (2) is how many more tries a failed call gets inside it. A `429` or a `5xx` is retried after a pause of 0.25 s that doubles. A connection that fails is retried the same way. Any other status raises at once, with the status and the start of the body. No environment proxy is used. A call that runs out of time raises `robot.ServiceError`.
+
+#### `segment`
+
+```python
+segment(image, text=None, points=None, box=None, point_labels=None) -> Segments
+```
+
+`image` is a `Camera`, an array or a PIL image. Give exactly one of `text` (a short noun phrase), `points` (a list of `[x, y]` pixels, with `point_labels` of 1 for on the object and 0 for off it), or `box` (`[x0, y0, x1, y1]`). Anything else is a `ValueError`.
+
+`Segments` has `masks` (`(n, height, width)` bool at the image's size), `boxes` (`(n, 4)` pixels), `scores` (`(n,)`), `labels` (a list of strings) and `len()`. No object found gives `n = 0`.
+
+#### `track`
+
+```python
+track(frames, points, query_frame=0) -> Tracks
+```
+
+`frames` are at least two images of one camera, in time order and all the same size. `points` is a list of `[x, y]` pixels in frame `query_frame`. `Tracks` has `tracks` (`(frames, points, 2)` pixels) and `visible` (`(frames, points)` bool). Where a point is not visible its track is the model's guess.
+
+#### Learned depth
+
+With a depth service on, `robot.observe()` fills `depth` for each camera that has none, and sets `depth_source` to `"learned"`. A camera with sensor depth keeps it. The service gets the image and `K` when the env gives it. An answer is kept for a camera while its image does not change, and forgotten at the start of an episode. A depth service that fails makes `robot.observe()` raise `robot.ServiceError`.
+
+#### The wire protocol of a service
+
+Every call is `POST <url>` with a JSON body, and the service answers `200` with a JSON body. An **Image** is `{"format": "png", "data": "<base64>"}` at the camera's size. A mask is a PNG of that size where a non-zero pixel is in the mask. Pixels are `[x, y]` from the top left.
+
+| Service | Request | Response |
+|---------|---------|----------|
+| `segment` | `image`, `text`, `points`, `point_labels`, `box`. Exactly one of `text`, `points` and `box` is set, the others are `null`. | `masks` (Images), `boxes`, `scores`, and `labels` (may be left out), one entry per object in ranked order. |
+| `track` | `frames` (Images), `points`, `query_frame`. | `tracks` and `visible`, one row per frame and one entry per point. |
+| `depth` | `image` and `K` (3 by 3, or `null`). | `depth`: `{"dtype": "float32", "shape": [height, width], "data": "<base64>"}`, little-endian, row-major, metres along the camera's axis. |
+
+An answer that does not match raises `robot.ServiceError` and says what was expected.
+
+### Hybrid
+
+With `hybrid` on, the `move` tool is served beside `python`, and `overview` tells the agent so and the manual has a section for it. The tool is direct control's own, so a call plays the same checks and returns the same reply, with the camera frames. `robot.move` is the same motion called from a cell.
+
+- Both set the same commands. A part a call leaves out holds the value the last call set, whichever of the two set it.
+- Calls and cells take turns, in the order they asked. A `move` call starts only when no cell is running, and a cell starts only when no `move` call is playing. While it waits for a long cell, the server sends a progress message every 60 s.
+- A refused or vetoed `move` call is a reply with the reason, like direct control's. `robot.move` raises.
+- A tick played by either is recorded once, in call order, in one recording.
+- `note` follows the `notes` setting, as it does for `python`.
+
 ### `show`
 
 `show(image, caption=None)` saves the image as `images/NNN.png`, numbered across the episode, and returns the path. The reply shows it unless the cell has already shown `max_images_per_cell` images. The path of a later image is in the reply's note and the file is saved either way.
@@ -180,12 +284,30 @@ A source that names a camera the robot does not have, a field that is not one of
 
 ### Timeouts
 
-A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`. If the kernel stops within 5 s, the namespace survives and the reply says so. If it does not, the kernel is killed, the reply says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled. While a cell runs, the server sends a progress message every 60 s, so a long cell does not look like a dead connection to the client.
+A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`, which the control asks for over a socket so it works under a sandbox. If the kernel stops within 5 s, the namespace survives and the reply says so. If it does not, the kernel is killed, the reply says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled. While a cell runs, the server sends a progress message every 60 s, so a long cell does not look like a dead connection to the client.
 
 ## `CodeSettings`
 
 ```python
-CodeSettings(control=Settings(), sandbox="auto", cell_timeout_s=300.0, output_chars=20000, max_images_per_cell=8)
+CodeSettings(
+    control=Settings(),
+    sandbox="auto",
+    sandbox_memory_mb=4096,
+    sandbox_file_mb=1024,
+    cell_timeout_s=300.0,
+    output_chars=20000,
+    max_images_per_cell=8,
+    preview=True,
+    step=False,
+    hybrid=False,
+    segment_url=None,
+    track=False,
+    track_url=None,
+    learned_depth=False,
+    depth_url=None,
+    service_timeout_s=60.0,
+    service_retries=2,
+)
 ```
 
 `CodeSettings.from_env(os.environ)` reads a `RUA_CC_<NAME>` variable for each field, and direct control's `RUA_DC_<NAME>` variables into `control`. A value that does not parse raises a `ValueError` that names the variable.
@@ -193,14 +315,37 @@ CodeSettings(control=Settings(), sandbox="auto", cell_timeout_s=300.0, output_ch
 | Field | Default | Description |
 |-------|---------|-------------|
 | `control` | `Settings()` | Direct control's [`Settings`](/reference/direct-control#settings), used unchanged. `notes`, `hindsight` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's reply carries no frames of a move. |
-| `sandbox` | `auto` | How the kernel is launched: `auto`, `bwrap` or `none`. `auto` and `none` both start the kernel as a plain child process. `bwrap` raises a `RuntimeError`, because the bubblewrap sandbox is not built in yet. |
+| `sandbox` | `auto` | How the kernel is launched: `auto`, `bwrap` or `none`. See [the sandbox](#the-sandbox). |
+| `sandbox_memory_mb` | 4096 | The most memory the kernel may use under `bwrap`, in MB. At least 64. |
+| `sandbox_file_mb` | 1024 | The largest file the kernel may write under `bwrap`, in MB. At least 1. |
 | `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Must be positive. |
 | `output_chars` | 20000 | Characters of text a reply keeps before the middle is cut. At least 1. |
 | `max_images_per_cell` | 8 | Images a reply shows per cell. 0 shows none. |
+| `preview` | `True` | Serve `robot.preview`. `RUA_CC_PREVIEW` takes the same values as `RUA_CC_STEP`. |
+| `step` | `False` | Serve `robot.step`. `RUA_CC_STEP` takes `0`, `1`, `true`, `false`, `yes`, `no`, `on` or `off`. |
+| `hybrid` | `False` | Also serve direct control's `move` tool. `RUA_CC_HYBRID` takes the same values. |
+| `segment_url`, `track`, `track_url`, `learned_depth`, `depth_url` | `None`, `False`, `None`, `False`, `None` | The [model services](#model-services). Each is read from `RUA_CC_<NAME>`, and an empty URL is `None`. |
+| `service_timeout_s` | 60 | Seconds one service call may take, retries included. Must be positive. |
+| `service_retries` | 2 | Extra tries after a failed service call. At least 0. |
 
 ### The sandbox
 
-With `sandbox` on `auto` or `none`, the kernel is a process of the env's container with a cleaned environment. It does not run in an operating-system sandbox, so code in a cell can read the env's files and reach the robot's loopback ports. The container is the only isolation. The mode that ran is in [the episode result](#the-episode-result).
+The kernel runs in one of two modes.
+
+| Mode | The kernel |
+|------|------------|
+| `bwrap` | Runs under [bubblewrap](https://github.com/containers/bubblewrap). Its root is read-only and holds only the system directories and the Python prefix. It sees the four files of the kernel, a private `/tmp`, its workspace, which is writable, and the directory of the request socket. It shares no network, process list or IPC with the env, so it cannot reach the robot's ports or the internet, read the env's files or signal another process. The env's own `rua` package is hidden when it is installed inside the prefix. |
+| `none` | Runs as a plain child process of the env's container, with the cleaned environment only. Code in a cell can read the env's files and reach the robot's loopback ports. The container is the only isolation. |
+
+Under `bwrap` the kernel also caps itself with hard limits: `sandbox_memory_mb` of data, so an allocation past it raises `MemoryError` in the cell, and `sandbox_file_mb` for any one file written. Core dumps are off. A cell cannot lift the limits.
+
+The setting picks the mode:
+
+- `none` always runs as `none`.
+- `bwrap` runs under bubblewrap, or raises a `RuntimeError` when `CodeControl` is built, with the reason it cannot launch.
+- `auto` runs a short probe launch, with a 10 s limit, and takes `bwrap` when it works and `none` when it does not.
+
+Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's default seccomp profile refuses both, and so does gVisor, which is how containers run on Modal. There `auto` runs as `none`. The model services of the env are reached through the control, so the kernel needs no network for them. The mode that ran, and why `auto` fell back, are in [the episode result](#the-episode-result).
 
 ## The episode result
 
@@ -208,10 +353,12 @@ With `sandbox` on `auto` or `none`, the kernel is a process of the env's contain
 
 | Key | Description |
 |-----|-------------|
-| `sandbox` | The mode that ran: `none` today. |
+| `sandbox` | The mode that ran: `bwrap` or `none`. |
+| `sandbox_fallback` | Why `auto` ran as `none`, such as `bubblewrap (bwrap) is not installed`. Only there when it did. |
 | `cells` | Cells run. |
 | `kernels_started` | Kernels started. More than 1 means a kernel was killed or exited. |
-| `robot_calls` | A dict: `total` calls to the robot, `most_in_one_cell`, `rejected` (moves refused or vetoed), and `uncorrected`. |
+| `move_tool_calls` | Calls of the `move` tool. Only there when `hybrid` is on. |
+| `robot_calls` | A dict: `total` calls to the robot of any kind, `most_in_one_cell`, `rejected` (moves refused or vetoed), and `uncorrected`. |
 
 `uncorrected` counts the rejected moves that come after the last move that played. A cancelled call counts as a call. An episode with `uncorrected` above 0 ended with the agent's last move still rejected.
 
