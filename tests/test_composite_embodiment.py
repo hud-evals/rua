@@ -146,7 +146,7 @@ def test_a_veto_from_one_arms_controller_names_the_robots_part() -> None:
     )
 
     assert isinstance(veto, Veto)
-    assert veto.reason.startswith("right_arm, keyframe 1: dx would need a step")
+    assert veto.reason.startswith("right_arm, keyframe 1: x would need a step")
 
 
 def test_a_veto_naming_no_part_is_prefixed_with_its_member_and_keeps_its_time() -> None:
