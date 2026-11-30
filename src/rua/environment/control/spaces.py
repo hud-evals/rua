@@ -20,6 +20,23 @@ FrameKind = Literal["base", "joint", "odom", "none"]
 ROTATION_AXES = ("roll", "pitch", "yaw")
 _POSE = ("x", "y", "z", *ROTATION_AXES)
 
+FINGERS = ("TH", "FF", "MF", "RF", "LF")
+
+
+def finger_joint(finger: str, number: int) -> str:
+    """A hand joint's dimension name, Shadow Hand style: ``FFJ1``, ``THJ5``.
+
+    ``finger`` is TH (thumb), FF (first, the index), MF (middle), RF (ring) or LF (little).
+    ``number`` counts from the fingertip, so J1 is the distal joint. A hand with fewer joints
+    per finger (LEAP, Allegro, Dex3) uses the numbers of the joints it has.
+    """
+    if finger not in FINGERS:
+        raise ValueError(f"finger must be one of {FINGERS}, not {finger!r}")
+    if number < 1:
+        raise ValueError(f"joint numbers start at 1, the distal joint, not {number}")
+    return f"{finger}J{number}"
+
+
 CLASSES = (
     "single_arm",
     "bimanual",
@@ -65,6 +82,11 @@ class Dim:
     A position dimension needs ``max_speed``; its ``max_accel`` is optional. A velocity dimension
     needs ``max_accel``, the limit on how fast its value changes; its range caps the speed.
     Infinity leaves a limit unchecked.
+
+    Limits stop only motion that is dangerous or that the controller cannot carry out: set each
+    to the robot's rated maximum or what its controller can actually track, whichever is lower,
+    never a cautious comfort value. A part's position dimensions share one pair of limits, a cap
+    on the norm of their rates, and so do its roll, pitch and yaw.
     """
 
     name: str
@@ -91,6 +113,25 @@ class Part:
     @property
     def frame(self) -> FrameKind:
         return SPACES[self.space].frame
+
+    @property
+    def groups(self) -> tuple[tuple[str, tuple[int, ...]], ...]:
+        """Dimensions whose limit caps the norm of their rates, not each rate alone.
+
+        ``position`` is x, y, z (or vx, vy, vz), capped as the speed of the point (or the
+        acceleration of the base) through space. ``rotation`` is roll, pitch, yaw, capped as the
+        rate the orientation turns at. A group needs at least two of its dimensions.
+        """
+        names = [dim.name for dim in self.dims]
+        linear = ("vx", "vy", "vz") if self.space == "base_vel" else ("x", "y", "z")
+        found = []
+        if self.space != "joint_abs" and self.space != "grip":
+            position = tuple(names.index(n) for n in linear if n in names)
+            if len(position) > 1:
+                found.append(("position", position))
+        if self.rotation is not None:
+            found.append(("rotation", self.rotation))
+        return tuple(found)
 
     @property
     def rotation(self) -> tuple[int, int, int] | None:
@@ -141,6 +182,13 @@ class RobotSpec:
             limit = "max_accel" if SPACES[part.space].velocity else "max_speed"
             if unlimited := [d.name for d in part.dims if math.isinf(getattr(d, limit))]:
                 raise ValueError(f"{part.name}: {unlimited} need a finite {limit}")
+            for group, index in part.groups:
+                for name in ("max_speed", "max_accel"):
+                    if len({getattr(part.dims[i], name) for i in index}) > 1:
+                        raise ValueError(
+                            f"{part.name}: the {group} dimensions share one {name}, a cap on "
+                            "the norm of their rates"
+                        )
 
     @cached_property
     def columns(self) -> tuple[Column, ...]:

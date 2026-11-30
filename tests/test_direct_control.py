@@ -143,7 +143,7 @@ async def test_a_refusal_and_a_veto_send_no_rows_and_still_return_both_cameras(
     assert (refused["status"], refused["steps"], refused["elapsed_s"]) == ("refused", 0, 0.0)
     assert "keyframe 2: t=2 must be above the previous keyframe's 2" in refused["reason"]
     assert (vetoed["status"], vetoed["steps"]) == ("vetoed", 0)
-    assert vetoed["reason"].startswith("arm, keyframe 1: x moves too fast")
+    assert vetoed["reason"].startswith("arm, keyframe 1: position moves too fast")
     assert "the whole call lasts at least" in vetoed["reason"]
     assert "gap" not in vetoed["parts"]["arm"]
 
@@ -157,12 +157,13 @@ async def test_the_schema_reports_a_bad_value_with_its_path(world: World, tmp_pa
         move({"t": 1.0, "arm": {"x": 0.3}, "gripper": 2.0}),
     )
 
-    bad_value, no_time, bad_grip = agent.replies()
+    bad_value, no_time, bad_grip = agent.bodies()
     assert world.actions == []
-    assert all(result.isError for result in agent.results)
-    assert "keyframes/1/arm/x: 0.95 is greater than the maximum of 0.6" in bad_value
-    assert "keyframes/0/t:" in no_time
-    assert "keyframes/0/gripper: 2.0 is greater than the maximum of 1" in bad_grip
+    assert not any(result.isError for result in agent.results)
+    assert {bad_value["status"], no_time["status"], bad_grip["status"]} == {"refused"}
+    assert bad_value["reason"].startswith("keyframes/1/arm/x: 0.95 is greater than the maximum")
+    assert no_time["reason"].startswith("keyframes/0/t:")
+    assert bad_grip["reason"].startswith("keyframes/0/gripper: 2.0 is greater than the maximum")
 
 
 async def test_a_vetoed_call_plays_when_replanned_at_the_minimum_time(

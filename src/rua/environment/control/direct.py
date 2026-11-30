@@ -59,16 +59,23 @@ _DONE_REFUSAL = "you already called done. No more moves are accepted."
 
 
 class _SchemaTool(Tool):
-    """A tool that validates arguments against its advertised ``parameters``, then calls ``fn``."""
+    """A tool that validates arguments against its advertised ``parameters``, then calls ``fn``.
+
+    With ``refuse``, a call the schema rejects is answered by ``refuse(reason)``, not an error.
+    """
 
     fn: Callable[..., Any]
+    refuse: Callable[[str], Any] | None = None
 
     async def run(self, arguments: dict[str, Any]) -> ToolResult:
         try:
             validate(arguments, self.parameters)
         except ValidationError as exc:
             where = "/".join(str(step) for step in exc.absolute_path)
-            raise ToolError(f"{where}: {exc.message}" if where else exc.message) from exc
+            reason = f"{where}: {exc.message}" if where else exc.message
+            if self.refuse is None:
+                raise ToolError(reason) from exc
+            return self.convert_result(await self.refuse(reason))
         return self.convert_result(await self.fn(**arguments))
 
 
@@ -88,7 +95,8 @@ class CallTiming:
 class _Episode:
     """What one episode has done so far."""
 
-    grips: dict[str, float] = field(default_factory=dict)  # each grip part's last command
+    # Each part's last setpoint. A call holds what it leaves out here, not at the measured state.
+    commands: dict[str, NDArray[np.float64]] = field(default_factory=dict)
 
 
 class DirectControl:
@@ -169,7 +177,7 @@ class DirectControl:
         self._capability = None
 
     def begin_episode(self) -> None:
-        """Start a new episode: no grip commands, no frames, an empty recording."""
+        """Start a new episode: no commands, no frames, an empty recording."""
         self._episode = _Episode()
         self.recording = Recording()
         self._history = None
@@ -203,6 +211,7 @@ class DirectControl:
                 description=describe(self._spec, self.settings),
                 parameters=move_schema(self._spec, self.settings),
                 fn=self._move,
+                refuse=self._refuse,
             )
         ]
         if self.settings.notes:
@@ -233,7 +242,17 @@ class DirectControl:
         self.recording.hindsight = f"difficult: {difficult}\ndid not work: {did_not_work}"
         return [TextContent(type="text", text="Noted.")]
 
-    async def _move(self, keyframes: list[dict[str, Any]], note: str | None = None) -> Content:
+    async def _refuse(self, reason: str) -> Content:
+        """A call the schema rejects: nothing moves, and the reply is a refusal like any other."""
+        return await self._move([], None, invalid=reason)
+
+    async def _move(
+        self,
+        keyframes: list[dict[str, Any]],
+        note: str | None = None,
+        *,
+        invalid: str | None = None,
+    ) -> Content:
         """Observe, measure, parse, check, play, observe, and render."""
         began = time.perf_counter()
         wire = 0.0
@@ -253,7 +272,7 @@ class DirectControl:
                 if len(history) == 0:
                     history.push(self._cameras_of(obs))
                 measured = self.embodiment.measure(obs["data"])
-                outcome, rows, poses = self._plan(keyframes, note, obs, measured)
+                outcome, rows, poses = self._plan(keyframes, note, obs, measured, invalid)
                 watch = None
                 if self.settings.settle and outcome.target is not None:
                     watch = Settle(self._spec, outcome.target, self._rate)
@@ -291,9 +310,7 @@ class DirectControl:
         cut = not ended and (len(rows) > played or (watch is not None and verdict is None))
         if played and poses is not None:
             last = self._spec.split(poses[min(played, len(poses)) - 1])
-            for name in outcome.named:
-                if self._spec.part(name).space == "grip":
-                    self._episode.grips[name] = float(last[name][0])
+            self._episode.commands.update({name: values.copy() for name, values in last.items()})
         if not played and ended and outcome.status == "completed":
             outcome = Outcome("ended", 0, 0.0)
         if played:
@@ -334,31 +351,42 @@ class DirectControl:
         note: str | None,
         obs: dict[str, Any],
         measured: Mapping[str, NDArray[np.float64]],
+        invalid: str | None = None,
     ) -> tuple[Outcome, NDArray[np.float64], NDArray[np.float64] | None]:
         """The outcome if nothing plays, the rows to play, and the setpoint at each row."""
         nothing = np.zeros((0, 0))
         idle = Outcome("completed", 0, 0.0)
         if self.recording.done_reason is not None:
             return Outcome("refused", 0, 0.0, _DONE_REFUSAL), nothing, None
+        if invalid is not None:
+            return Outcome("refused", 0, 0.0, invalid), nothing, None
         if obs["terminated"]:
             return idle, nothing, None
         spec = self._spec
         start = spec.flatten(measured)
-        for name, grip in self._episode.grips.items():
-            start[spec.slices[name]] = grip
+        held = start.copy()
+        for name, command in self._episode.commands.items():
+            held[spec.slices[name]] = command
+        held[spec.velocity] = 0.0
         call = parse(
-            keyframes, note, spec=spec, start=start, settings=self.settings, rate=self._rate
+            keyframes,
+            note,
+            spec=spec,
+            start=start,
+            held=held,
+            settings=self.settings,
+            rate=self._rate,
         )
         if isinstance(call, Refusal):
             return Outcome("refused", 0, 0.0, call.reason), nothing, None
-        curve = through(call, start, spec, self._rate, self.settings.path_density)
+        curve = through(call, call.start, spec, self._rate, self.settings.path_density)
         veto = too_fast(curve, spec)
         rows: Any = veto
         if veto is None:
             rows = self.embodiment.realize(curve, measured)
         if isinstance(rows, Veto):
             return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None
-        planned = Outcome("completed", 0, 0.0, named=call.named, target=call.targets[-1])
+        planned = Outcome("completed", 0, 0.0, named=call.named, target=curve.poses[-1])
         return planned, np.asarray(rows), curve.poses
 
     async def _open_recording(self, obs: dict[str, Any]) -> None:

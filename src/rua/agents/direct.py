@@ -13,7 +13,7 @@ from hud.agents import create_agent
 from hud.types import AgentType
 from hud.utils.gateway import resolve_gateway_model
 
-from rua.environment.control.tools import MEANING, frames_text, part_lines
+from rua.environment.control.tools import MEANING, frames_text, motion_text, part_lines
 
 if TYPE_CHECKING:
     from hud.agents import GatewayAgent
@@ -32,9 +32,8 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
     paragraphs = [
         "You control a robot through one tool, `move`. Each call moves the robot, then shows you "
         "the result. A call names body parts and gives numbers for each. The numbers of a part "
-        "are always in the one space its line below states, so a call never names a space. A "
-        "part or dimension a call leaves out holds.",
-        _path(settings),
+        "are always in the one space its line below states, so a call never names a space.",
+        _path(settings, spec),
         "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
         "This robot's parts, with each dimension's range and unit:\n" + "\n".join(part_lines(spec)),
         frames_text(spec),
@@ -116,20 +115,19 @@ def _unsupported(model: str, agent_type: AgentType) -> str:
     )
 
 
-def _path(settings: Settings) -> str:
+def _path(settings: Settings, spec: RobotSpec) -> str:
     if settings.path_density == "per_tick":
         return (
             "A call carries a list of rows. Each row is one control step, played in order. "
-            "The robot may end a call short of its target."
+            f"{motion_text(spec, 'row')} The robot may end a call short of its target."
         )
     return (
         "A call carries a list of keyframes. Each keyframe has a time `t`, in seconds from the "
         "start of the call, and names the parts it moves. Everything named in one keyframe "
-        "arrives together at `t`. A part moves along a smooth path through every keyframe in "
-        "order and comes to rest at the last one. Repeat a value at a later `t` to pause. You "
-        "set the speed through `t`. A call that asks for more speed or acceleration than the "
-        "robot can give is vetoed, and the reply names the least time that works. The robot "
-        "may end a call short of its target."
+        f"arrives together at `t`. {motion_text(spec)} Repeat a value at a later `t` to pause. "
+        "You set the speed through `t`. A call that asks for more speed or acceleration than "
+        "the robot can give is vetoed, and the reply names the least time that works. The "
+        "robot may end a call short of its target."
     )
 
 

@@ -79,16 +79,16 @@ async def test_the_tool_offers_one_base_part_with_velocity_dimensions() -> None:
     assert keyframe["base"]["properties"]["vx"]["maximum"] == 0.5
 
 
-async def test_a_velocity_ramps_linearly_from_rest_and_the_reply_reports_it() -> None:
+async def test_a_velocity_ramps_linearly_from_rest_then_down_to_rest_at_its_limit() -> None:
     sim, agent = await drive(move({"t": 2.0, "base": {"vx": 0.5}}))
 
     rows = np.array(sim.actions)
-    assert len(rows) == 20
-    np.testing.assert_allclose(rows[:, 0], np.linspace(0.025, 0.5, 20), atol=1e-9)
+    np.testing.assert_allclose(rows[:20, 0], np.linspace(0.025, 0.5, 20), atol=1e-9)
+    np.testing.assert_allclose(rows[20:, 0], np.linspace(0.45, 0.0, 10), atol=1e-9)
     np.testing.assert_allclose(rows[:, 1], 0.0)
     (body,) = agent.bodies()
     assert body["status"] == "completed"
-    assert body["parts"]["base"]["vel_base"]["vx"] == pytest.approx(0.5, abs=1e-3)
+    assert body["parts"]["base"]["vel_base"]["vx"] == pytest.approx(0.0, abs=1e-3)
 
 
 async def test_a_ramp_too_steep_for_the_acceleration_limit_is_vetoed_with_a_time() -> None:
@@ -118,4 +118,13 @@ async def test_the_next_call_ramps_from_the_measured_velocity() -> None:
     )
 
     rows = np.array(sim.actions)
-    np.testing.assert_allclose(rows[20:, 0], np.linspace(0.475, 0.25, 10), atol=1e-9)
+    np.testing.assert_allclose(rows[30:40, 0], np.linspace(0.025, 0.25, 10), atol=1e-9)
+    np.testing.assert_allclose(rows[40:, 0], np.linspace(0.2, 0.0, 5), atol=1e-9)
+
+
+async def test_a_base_the_call_leaves_out_comes_to_rest() -> None:
+    sim, agent = await drive(move({"t": 1.0}))
+
+    assert np.array(sim.actions)[:, :2].tolist() == [[0.0, 0.0]] * 10
+    (body,) = agent.bodies()
+    assert body["status"] == "completed"

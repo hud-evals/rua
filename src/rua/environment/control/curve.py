@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
+
+from rua.environment.control.spaces import SPACES
+from rua.environment.orientation import (
+    angular_distance,
+    euler_to_xyzw,
+    slerp,
+    wrap_angle,
+    xyzw_to_euler,
+)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -56,32 +66,174 @@ class Veto:
 def through(
     call: Call, start: NDArray[np.float64], spec: RobotSpec, rate: float, density: str
 ) -> Curve:
-    """Setpoints for ``call`` from ``start``. The last one equals the last keyframe exactly.
+    """Setpoints for ``call`` from ``start``. Position columns end exactly at the last keyframe.
 
     A position column follows a monotone Hermite curve that rests at the last keyframe. A
-    velocity column ramps linearly between keyframes from its start value.
+    velocity column ramps linearly between keyframes from its start value, then down to zero
+    at its ``max_accel`` after the last keyframe; one the call never sets brakes to zero from
+    its start value at once. The ticks run on until every velocity is zero, and ``duration``
+    stays the last keyframe's time. An end-effector part's rotation turns along the shortest
+    arc between keyframes, with the timing of the Hermite curves.
     """
+    ramp = spec.velocity
+    brake = ramp & ~call.moved
+    targets = np.array(call.targets, dtype=np.float64)
+    targets[:, brake] = start[brake]
     if density == "per_tick":
-        ticks = np.arange(1, len(call.times) + 1) / rate
-        poses = np.array(call.targets, dtype=np.float64)
-        steps = np.abs(np.diff(np.vstack([start, poses]), axis=0)) * rate
-        knots = np.concatenate([[0.0], ticks])
-        return Curve(ticks, poses, steps.max(axis=0), float(ticks[-1]), knots, steps)
+        knots = np.concatenate([[0.0], np.arange(1, len(targets) + 1) / rate])
+        steps = np.abs(np.diff(np.vstack([start, targets]), axis=0)) * rate
+        _group_steps(spec, np.vstack([start, targets]), rate, steps)
+        ticks, poses = _stop(spec, brake, start, targets, knots, rate, knots[1:], targets.copy())
+        return Curve(ticks, poses, steps.max(axis=0), float(knots[-1]), knots, steps)
     knots = np.concatenate([[0.0], call.times])
-    values = np.vstack([start, call.targets])
-    count = math.ceil(call.times[-1] * rate - 1e-9)
-    ticks = np.arange(1, count + 1) / rate
-    at = np.minimum(ticks, knots[-1])
+    values = np.vstack([start, targets])
     slopes = _slopes(knots, values)
-    poses = _hermite(knots, values, slopes, at)
     segments = _segment_peaks(knots, values, slopes)
     accels = _segment_accels(knots, values, slopes)
-    if (ramp := spec.velocity).any():
-        poses[:, ramp] = np.column_stack([np.interp(at, knots, v) for v in values[:, ramp].T])
+    count = math.ceil(knots[-1] * rate - 1e-9)
+    planned = np.arange(1, count + 1) / rate
+    poses = _hermite(knots, values, slopes, planned)
+    if ramp.any():
+        poses[:, ramp] = np.column_stack([np.interp(planned, knots, v) for v in values[:, ramp].T])
         segments[:, ramp] = np.abs(np.diff(values[:, ramp], axis=0)) / np.diff(knots)[:, None]
         accels[:, ramp] = 0.0
-    poses[-1] = call.targets[-1]
+    _group_rates(spec, knots, values, slopes, segments, accels)
+    poses[-1] = targets[-1]
+    _turn_on_arcs(spec, knots, values, planned, poses)
+    ticks, poses = _stop(spec, brake, start, targets, knots, rate, planned, poses)
     return Curve(ticks, poses, segments.max(axis=0), float(knots[-1]), knots, segments, accels)
+
+
+def _turn_on_arcs(
+    spec: RobotSpec,
+    knots: NDArray[np.float64],
+    values: NDArray[np.float64],
+    at: NDArray[np.float64],
+    poses: NDArray[np.float64],
+) -> None:
+    """Set each end-effector rotation on the shortest arc between its keyframes, in place.
+
+    Eased one Euler angle at a time, a rotation can swing through orientations far from both
+    ends and out of reach. The arc advances as a monotone Hermite curve through the summed
+    turn angles, so it keeps the curve's timing and passes every keyframe. The last tick stays
+    exactly on the last keyframe."""
+    for part in spec.parts:
+        if part.rotation is None:
+            continue
+        cols = [spec.slices[part.name].start + i for i in part.rotation]
+        turns, angles, summed = _turns(values[:, cols])
+        if angles.sum() < 1e-9:
+            continue
+        along = _hermite(knots, summed, _slopes(knots, summed), at)[:, 0]
+        segment = np.clip(np.searchsorted(knots, at, side="right") - 1, 0, len(knots) - 2)
+        for tick in range(len(at) - 1):
+            k = segment[tick]
+            fraction = 1.0 if angles[k] < 1e-12 else (along[tick] - summed[k, 0]) / angles[k]
+            roll, pitch, yaw = xyzw_to_euler(
+                slerp(turns[k], turns[k + 1], min(max(fraction, 0), 1))
+            )
+            eased = poses[tick, cols]
+            options = [
+                np.array([roll, pitch, yaw]),
+                np.array([roll + np.pi, np.pi - pitch, yaw + np.pi]),
+            ]
+            near = [eased + wrap_angle(option - eased) for option in options]
+            poses[tick, cols] = min(near, key=lambda option: float(np.abs(option - eased).sum()))
+
+
+def _turns(
+    rows: NDArray[np.float64],
+) -> tuple[list[NDArray[np.float64]], NDArray[np.float64], NDArray[np.float64]]:
+    """Quaternions of roll, pitch, yaw rows, the angle between neighbours, and the running sum
+    of those angles as a column starting at 0."""
+    turns = [euler_to_xyzw(*row) for row in rows]
+    angles = np.array([angular_distance(a, b) for a, b in itertools.pairwise(turns)])
+    return turns, angles, np.concatenate([[0.0], np.cumsum(angles)])[:, None]
+
+
+def _group_rates(
+    spec: RobotSpec,
+    knots: NDArray[np.float64],
+    values: NDArray[np.float64],
+    slopes: NDArray[np.float64],
+    segments: NDArray[np.float64],
+    accels: NDArray[np.float64],
+) -> None:
+    """Replace each group's per-column peaks with the peak of its norm, in place.
+
+    A position group's speed is the norm of its rate vector, sampled along each segment, and
+    its acceleration peaks at a segment end. A rotation group's rate is how fast the shortest
+    arc turns. A velocity group's rate is the norm of its linear ramps."""
+    lengths = np.diff(knots)[:, None]
+    for part in spec.parts:
+        first = spec.slices[part.name].start
+        velocity = SPACES[part.space].velocity
+        for group, index in part.groups:
+            cols = [first + i for i in index]
+            if group == "rotation":
+                _, _, summed = _turns(values[:, cols])
+                turned = _slopes(knots, summed)
+                segments[:, cols] = _segment_peaks(knots, summed, turned)
+                accels[:, cols] = _segment_accels(knots, summed, turned)
+            elif velocity:
+                step = np.linalg.norm(np.diff(values[:, cols], axis=0), axis=1, keepdims=True)
+                segments[:, cols] = step / lengths
+            else:
+                a, b, c, h = _rate_terms(knots, values[:, cols], slopes[:, cols])
+                u = np.linspace(0.0, 1.0, 33)[:, None, None]
+                rates = np.linalg.norm((a * u**2 + b * u + c) / h, axis=2)
+                segments[:, cols] = rates.max(axis=0)[:, None]
+                start, end = _accel_ends(knots, values[:, cols], slopes[:, cols])
+                ends = np.maximum(np.linalg.norm(start, axis=1), np.linalg.norm(end, axis=1))
+                accels[:, cols] = ends[:, None]
+
+
+def _group_steps(
+    spec: RobotSpec, rows: NDArray[np.float64], rate: float, steps: NDArray[np.float64]
+) -> None:
+    """Per-tick rates of each group as the norm of its step, or the turn angle, in place."""
+    for part in spec.parts:
+        first = spec.slices[part.name].start
+        for group, index in part.groups:
+            cols = [first + i for i in index]
+            if group == "rotation":
+                steps[:, cols] = (_turns(rows[:, cols])[1] * rate)[:, None]
+            else:
+                norm = np.linalg.norm(np.diff(rows[:, cols], axis=0), axis=1, keepdims=True)
+                steps[:, cols] = norm * rate
+
+
+def _stop(
+    spec: RobotSpec,
+    brake: NDArray[np.bool_],
+    start: NDArray[np.float64],
+    targets: NDArray[np.float64],
+    knots: NDArray[np.float64],
+    rate: float,
+    ticks: NDArray[np.float64],
+    poses: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Bring every velocity column to zero at its ``max_accel`` after the last keyframe.
+
+    A ``brake`` column, one the call never set, slows from its start value from the call start
+    instead. Position columns hold their last keyframe."""
+    ramp = spec.velocity
+    if not ramp.any():
+        return ticks, poses
+    limit = np.array([column.dim.max_accel for column in spec.columns])
+    end = float(knots[-1])
+    begins = np.where(brake, 0.0, end)
+    speeds = np.where(brake, start, targets[-1])
+    finish = float(np.max(np.where(ramp, begins + np.abs(speeds) / limit, 0.0)))
+    count = max(len(ticks), math.ceil(max(finish, end) * rate - 1e-9))
+    times = np.arange(1, count + 1) / rate
+    out = np.vstack([poses, np.repeat(poses[-1:], count - len(ticks), axis=0)])
+    for i in np.flatnonzero(ramp):
+        after = times >= begins[i] if brake[i] else times > end
+        left = np.maximum(np.abs(speeds[i]) - limit[i] * (times - begins[i]), 0.0)
+        out[after, i] = (np.sign(speeds[i]) * left)[after]
+    out[-1, ramp] = 0.0
+    return times, out
 
 
 def too_fast(curve: Curve, spec: RobotSpec) -> Veto | None:
@@ -118,28 +270,42 @@ def _veto(
         return None
     column = columns[worst]
     dim = column.dim
+    name = _label(column)
     verb = "accelerates too hard" if accel or dim.unit.endswith("/s") else "moves too fast"
     scale = math.degrees(1.0) if dim.is_angle else 1.0
     unit = _per_second(dim.unit, 2 if accel else 1)
     peak = f"peak {peaks[worst] * scale:.3g} against a limit of {limits[worst] * scale:.3g} {unit}"
-    minimum = curve.duration * float(ratios[worst]) ** root * SPEED_MARGIN
+    minimum = _up(curve.duration * float(ratios[worst]) ** root * SPEED_MARGIN)
     call = f"the whole call lasts at least {minimum:.2f} s instead of {curve.duration:.2f} s"
-    reason = f"{column.part.name}: {dim.name} {verb}, {peak}. Slowed down, {call}."
+    reason = f"{column.part.name}: {name} {verb}, {peak}. Slowed down, {call}."
     if curve.knots is not None and segments is not None:
         over = ((segments / limits) ** root).max(axis=1)
         lengths = np.diff(curve.knots)
-        minimum = curve.duration + float((lengths * np.maximum(over * SPEED_MARGIN - 1, 0)).sum())
+        stretch = float((lengths * np.maximum(over * SPEED_MARGIN - 1, 0)).sum())
+        minimum = _up(curve.duration + stretch)
         call = f"the whole call lasts at least {minimum:.2f} s instead of {curve.duration:.2f} s"
         slow = int((segments[:, worst] / limits[worst]).argmax())
         start, end = float(curve.knots[slow]), float(curve.knots[slow + 1])
-        needed = (end - start) * float(over[slow]) * SPEED_MARGIN
+        needed = _up((end - start) * float(over[slow]) * SPEED_MARGIN)
         reason = (
-            f"{column.part.name}, keyframe {slow + 1}: {dim.name} {verb} between "
+            f"{column.part.name}, keyframe {slow + 1}: {name} {verb} between "
             f"t={start:g} s and t={end:g} s, {peak}. Give that segment at least {needed:.2f} s "
             f"instead of {end - start:.2f} s. With every segment that is too fast stretched "
             f"the same way, {call}."
         )
     return Veto(reason, minimum)
+
+
+def _up(seconds: float) -> float:
+    """``seconds`` rounded up to the hundredth shown, so replaying it clears the limit."""
+    return math.ceil(seconds * 100 - 1e-9) / 100
+
+
+def _label(column: Column) -> str:
+    """The dimension's name, or its group's when its limit caps the group's norm."""
+    index = column.part.dims.index(column.dim)
+    group = next((name for name, members in column.part.groups if index in members), None)
+    return group or column.dim.name
 
 
 def _per_second(unit: str, order: int) -> str:
@@ -191,11 +357,7 @@ def _segment_peaks(
     knots: NDArray[np.float64], values: NDArray[np.float64], slopes: NDArray[np.float64]
 ) -> NDArray[np.float64]:
     """Largest ``|dy/dt|`` per segment and dimension. A segment's speed is a quadratic in ``u``."""
-    h = np.diff(knots)[:, None]
-    y0, y1, m0, m1 = values[:-1], values[1:], slopes[:-1], slopes[1:]
-    a = 6 * (y0 - y1) + 3 * h * (m0 + m1)
-    b = -6 * (y0 - y1) - h * (4 * m0 + 2 * m1)
-    c = h * m0
+    a, b, c, h = _rate_terms(knots, values, slopes)
     ends = np.maximum(np.abs(c), np.abs(a + b + c)) / h
     with np.errstate(divide="ignore", invalid="ignore"):
         peak_at = np.where(a != 0, -b / (2 * a), 0.0)
@@ -208,8 +370,27 @@ def _segment_accels(
     knots: NDArray[np.float64], values: NDArray[np.float64], slopes: NDArray[np.float64]
 ) -> NDArray[np.float64]:
     """Largest ``|d2y/dt2|`` per segment and dimension. It is linear in ``u``: peaks at an end."""
+    first, last = _accel_ends(knots, values, slopes)
+    return np.maximum(np.abs(first), np.abs(last))
+
+
+def _rate_terms(
+    knots: NDArray[np.float64], values: NDArray[np.float64], slopes: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """``a``, ``b``, ``c`` and ``h`` per segment: ``dy/dt = (a u^2 + b u + c) / h``."""
+    h = np.diff(knots)[:, None]
+    y0, y1, m0, m1 = values[:-1], values[1:], slopes[:-1], slopes[1:]
+    a = 6 * (y0 - y1) + 3 * h * (m0 + m1)
+    b = -6 * (y0 - y1) - h * (4 * m0 + 2 * m1)
+    return a, b, h * m0, h
+
+
+def _accel_ends(
+    knots: NDArray[np.float64], values: NDArray[np.float64], slopes: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Signed ``d2y/dt2`` at the start and the end of each segment."""
     h = np.diff(knots)[:, None]
     y0, y1, m0, m1 = values[:-1], values[1:], slopes[:-1], slopes[1:]
     first = 6 * (y1 - y0) - h * (4 * m0 + 2 * m1)
     last = 6 * (y0 - y1) + h * (2 * m0 + 4 * m1)
-    return np.maximum(np.abs(first), np.abs(last)) / h**2
+    return first / h**2, last / h**2

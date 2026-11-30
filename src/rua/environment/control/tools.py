@@ -96,6 +96,27 @@ def part_lines(spec: RobotSpec) -> list[str]:
     return lines
 
 
+def motion_text(spec: RobotSpec, step: str = "keyframe") -> str:
+    """How parts move through each `step` and what a part or dimension left out does."""
+    velocity = {part.name for part in spec.parts if SPACES[part.space].velocity}
+    lines = []
+    if len(velocity) < len(spec.parts):
+        lines.append(
+            f"A position part moves on a smooth path through every {step} and comes to rest at "
+            "the last one. A position part or dimension left out or null keeps its last "
+            "command, so a closed hand stays closed."
+        )
+    if velocity:
+        names = ", ".join(sorted(velocity))
+        lines.append(
+            f"A velocity part ({names}) ramps linearly to each {step}'s velocity and, after "
+            f"its last {step}, ramps down to zero as fast as it is allowed to, so the call "
+            "runs on until it stops. A velocity part or dimension left out or null ramps down "
+            "to zero."
+        )
+    return " ".join(lines)
+
+
 def frames_text(spec: RobotSpec) -> str:
     """The frames the spec's spaces use, and the units."""
     spaces = _spaces(spec)
@@ -105,7 +126,7 @@ def frames_text(spec: RobotSpec) -> str:
             "The base frame is ROS style, with x forward, y left and z up. Roll, pitch and yaw "
             "rotate about the fixed base axes X, then Y, then Z."
         )
-    if "base_abs" in spaces:
+    if "base_abs" in spaces or "base_vel" in spaces:
         frames.append("The odom frame is where the base started the episode, fixed in the world.")
     frames.append("Distances are in metres and angles in degrees.")
     return " ".join(frames)
@@ -198,14 +219,7 @@ def _rules(spec: RobotSpec, settings: Settings) -> str:
             "Each keyframe names parts and plays as one control step, and t is not accepted. "
             f"A call plays at most {settings.max_call_s:g} s of motion."
         )
-    rules = [
-        timing,
-        "A part left out or null holds, and so does a dimension left out or null.",
-    ]
-    if any(part.space != "base_vel" for part in spec.parts):
-        rules.append("Position parts move on a smooth path through every keyframe and end at rest.")
-    if any(part.space == "grip" for part in spec.parts):
-        rules.append("A grip part keeps its last command.")
+    rules = [timing, motion_text(spec)]
     rules.append(
         "To pause, repeat a value at a later t. A call that asks for more speed or acceleration "
         "than the robot can give is vetoed, and the reply names the least time that works."

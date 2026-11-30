@@ -178,9 +178,30 @@ async def test_a_joint_past_its_limit_is_refused_naming_the_joint_and_the_arm_ho
 
     agent = await drive(sim, embodiment_of(sim), move({"t": 1.0, "arm": {"j2": 100}}))
 
-    assert agent.results[0].isError
-    assert "keyframes/0/arm/j2: 100 is greater than the maximum of 57.29" in agent.replies()[0]
+    (body,) = agent.bodies()
+    assert body["status"] == "refused"
+    assert body["reason"].startswith("keyframes/0/arm/j2: 100 is greater than the maximum of 57.29")
     assert sim.actions == []
+
+
+async def test_a_joint_the_call_leaves_out_keeps_its_last_command_and_not_where_it_sagged() -> None:
+    names = ["j1", "j2", "j3", "gripper"]
+
+    def sag(_: Arm, action: np.ndarray) -> np.ndarray:
+        return action * [0.9, 1.0, 1.0, 1.0]
+
+    sim = Arm(contract("joint_pos", [-1.0] * 3 + [0.0], [1.0] * 3 + [1.0], names), follow=sag)
+
+    await drive(
+        sim,
+        embodiment_of(sim),
+        move({"t": 1.0, "arm": {"j1": 30}}),
+        move({"t": 1.0, "arm": {"j2": 10}}),
+    )
+
+    second = np.array(sim.actions[10:])
+    np.testing.assert_allclose(second[:, 0], math.radians(30))
+    assert second[-1, 1] == pytest.approx(math.radians(10))
 
 
 async def test_a_step_beyond_the_controllers_per_step_box_is_vetoed() -> None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from rua.environment.control import Dim, Part, RobotSpec
+from rua.environment.control import FINGERS, Dim, Part, RobotSpec, finger_joint
 from tests.control.conftest import arm_spec, base_spec
 
 GRIP = Part("gripper", "grip", (Dim("grip", "1", 0.0, 1.0, 2.0),))
@@ -58,8 +58,32 @@ def test_an_end_effector_part_with_all_three_angles_has_a_rotation_group():
             (Part("base", "base_vel", (Dim("vx", "m/s", -1, 1, max_speed=1),)),),
             "max_accel",
         ),
+        (
+            "single_arm",
+            (
+                Part(
+                    "arm",
+                    "ee_abs",
+                    (
+                        Dim("x", "m", -1, 1, 0.5),
+                        Dim("y", "m", -1, 1, 0.5),
+                        Dim("z", "m", 0, 1, 0.3),
+                    ),
+                ),
+            ),
+            "share one max_speed",
+        ),
     ],
 )
 def test_a_spec_that_breaks_the_rules_is_refused_at_construction(robot_class, parts, mention):
     with pytest.raises(ValueError, match=mention):
         RobotSpec(robot_class, "ee_abs", parts)
+
+
+def test_finger_joints_take_shadow_names_with_j1_at_the_tip():
+    assert FINGERS == ("TH", "FF", "MF", "RF", "LF")
+    assert [finger_joint("FF", n) for n in (1, 4)] == ["FFJ1", "FFJ4"]
+    with pytest.raises(ValueError, match="finger"):
+        finger_joint("index", 1)
+    with pytest.raises(ValueError, match="number"):
+        finger_joint("TH", 0)

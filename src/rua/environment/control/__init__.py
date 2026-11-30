@@ -10,10 +10,22 @@ from .keyframes import Call, Refusal, parse
 from .recording import Recording, Task, Tick, grade
 from .reply import Content, Outcome, render
 from .settings import Settings
-from .spaces import CLASSES, SPACES, Column, Dim, Part, RobotSpec, SpaceKind, SpaceRule
+from .spaces import (
+    CLASSES,
+    FINGERS,
+    SPACES,
+    Column,
+    Dim,
+    Part,
+    RobotSpec,
+    SpaceKind,
+    SpaceRule,
+    finger_joint,
+)
 
 __all__ = [
     "CLASSES",
+    "FINGERS",
     "SPACES",
     "Call",
     "Column",
@@ -34,6 +46,7 @@ __all__ = [
     "Task",
     "Tick",
     "Veto",
+    "finger_joint",
     "grade",
     "parse",
     "render",

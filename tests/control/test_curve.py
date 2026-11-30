@@ -72,7 +72,7 @@ def test_too_fast_reports_a_time_that_passes(spec, start):
     call, curve = curve_of(spec, start, keyframes)
     veto = too_fast(curve, spec)
     assert isinstance(veto, Veto)
-    assert veto.reason.startswith("arm, keyframe 1: x moves too fast")
+    assert veto.reason.startswith("arm, keyframe 1: position moves too fast")
     assert veto.min_duration_s is not None
 
     scale = veto.min_duration_s / call.times[-1]
@@ -83,11 +83,23 @@ def test_too_fast_reports_a_time_that_passes(spec, start):
     assert isinstance(too_fast(shorter, spec), Veto)
 
 
-def test_too_fast_names_the_fastest_dimension(spec, start):
-    _, curve = curve_of(spec, start, [{"t": 0.5, "arm": {"x": 0.6, "y": 0.45}}])
-    veto = too_fast(curve, spec)
+def test_the_speed_limit_caps_the_hand_speed_not_each_axis(spec, start):
+    step = 0.4 / 1.5  # one axis alone peaks at 0.4 m/s, under the 0.5 m/s limit
+    _, alone = curve_of(spec, start, [{"t": 1.0, "arm": {"x": 0.30 + step}}])
+    assert too_fast(alone, spec) is None
+
+    _, both = curve_of(spec, start, [{"t": 1.0, "arm": {"x": 0.30 + step, "y": step}}])
+    veto = too_fast(both, spec)
     assert veto is not None
-    assert veto.reason.startswith("arm, keyframe 1: y")
+    assert veto.reason.startswith("arm, keyframe 1: position moves too fast")
+    assert both.peak_speeds[0] == pytest.approx(0.4 * math.sqrt(2), rel=1e-3)
+
+
+def test_the_rotation_limit_caps_the_turn_rate_along_the_shortest_arc(spec, start):
+    _, curve = curve_of(spec, start, [{"t": 1.0, "arm": {"roll": 60, "pitch": 60}}])
+    half = math.cos(math.radians(60))
+    turned = math.acos((2 * half + half**2 - 1) / 2)  # roll then pitch, as one rotation
+    assert curve.peak_speeds[3:6] == pytest.approx([1.5 * turned] * 3, rel=1e-3)
 
 
 def test_a_slow_path_is_not_vetoed(spec, start):
@@ -110,7 +122,8 @@ def test_a_keyframe_between_ticks_is_passed_within_a_millimetre(spec, start):
 
 
 def _wrist_limited():
-    dims = tuple(replace(d, max_speed=1.0) if d.name == "pitch" else d for d in pose_dims())
+    rotation = ("roll", "pitch", "yaw")
+    dims = tuple(replace(d, max_speed=1.0) if d.name in rotation else d for d in pose_dims())
     return arm_spec(dims=dims)
 
 
@@ -125,7 +138,9 @@ def test_the_minimum_duration_covers_only_the_fast_segment(start):
     veto = too_fast(curve, wrist)
 
     assert isinstance(veto, Veto)
-    assert veto.reason.startswith("arm, keyframe 1: pitch moves too fast between t=0 s and t=0.5 s")
+    assert veto.reason.startswith(
+        "arm, keyframe 1: rotation moves too fast between t=0 s and t=0.5 s"
+    )
     assert "Give that segment at least 2.38 s instead of 0.50 s" in veto.reason
     assert "the whole call lasts at least 4.5" in veto.reason
     assert veto.min_duration_s == pytest.approx(2.7 + 2.38 - 0.5, abs=0.02)
@@ -154,11 +169,13 @@ def test_the_veto_names_the_keyframe_of_the_fast_segment(start):
     veto = too_fast(curve_of(wrist, start, keyframes)[1], wrist)
 
     assert veto is not None
-    assert veto.reason.startswith("arm, keyframe 2: pitch moves too fast between t=2 s and t=2.5 s")
+    assert veto.reason.startswith(
+        "arm, keyframe 2: rotation moves too fast between t=2 s and t=2.5 s"
+    )
 
 
 def _jerky():
-    dims = tuple(replace(d, max_accel=1.0) if d.name == "x" else d for d in pose_dims())
+    dims = tuple(replace(d, max_accel=1.0) if d.name in ("x", "y", "z") else d for d in pose_dims())
     return arm_spec(dims=dims)
 
 
@@ -168,9 +185,9 @@ def test_an_acceleration_veto_names_a_time_that_passes(start):
     veto = too_fast(curve, jerky)
 
     assert veto is not None and veto.min_duration_s is not None
-    assert veto.reason.startswith("arm, keyframe 1: x accelerates too hard")
+    assert veto.reason.startswith("arm, keyframe 1: position accelerates too hard")
     assert "m/s\u00b2" in veto.reason
-    assert veto.min_duration_s == pytest.approx(math.sqrt(1.8) * 1.01, rel=1e-3)
+    assert veto.min_duration_s == math.ceil(math.sqrt(1.8) * 1.01 * 100) / 100
 
     _, slower = curve_of(jerky, start, [{"t": veto.min_duration_s, "arm": {"x": 0.6}}])
     assert too_fast(slower, jerky) is None
@@ -199,13 +216,33 @@ def test_a_velocity_part_ramps_linearly_between_keyframes():
     keyframes = [{"t": 2.0, "base": {"vx": 0.5}}, {"t": 4.0, "base": {"vx": 0.0, "wz": 1.0}}]
     call, curve = curve_of(spec, start, keyframes)
 
-    assert curve.poses[:, 0] == pytest.approx(
-        np.interp(curve.times, [0.0, 2.0, 4.0], [0.1, 0.5, 0.0])
+    during = curve.times <= 4.0 + 1e-9
+    assert curve.poses[during, 0] == pytest.approx(
+        np.interp(curve.times[during], [0.0, 2.0, 4.0], [0.1, 0.5, 0.0])
     )
-    assert curve.poses[:, 1] == pytest.approx(
-        np.interp(curve.times, [0.0, 2.0, 4.0], [0, 0, math.radians(1.0)])
+    assert curve.poses[during, 1] == pytest.approx(
+        np.interp(curve.times[during], [0.0, 2.0, 4.0], [0, 0, math.radians(1.0)])
     )
-    assert curve.poses[-1].tolist() == call.targets[-1].tolist()
+    assert curve.duration == call.times[-1]
+    assert curve.poses[-1].tolist() == [0.0, 0.0]
+    assert too_fast(curve, spec) is None
+
+
+def test_a_velocity_part_ramps_down_to_zero_at_its_limit_after_the_last_keyframe():
+    spec = base_spec()
+    _, curve = curve_of(spec, np.zeros(2), [{"t": 1.0, "base": {"vx": 0.5}}])
+
+    after = curve.times > 1.0
+    assert curve.poses[after, 0] == pytest.approx(np.maximum(0.5 - (curve.times[after] - 1), 0))
+    assert curve.times[-1] == pytest.approx(23 / 15)  # the tick on or after 1.5 s
+    assert curve.poses[-1, 0] == 0.0
+
+
+def test_a_velocity_left_out_brakes_from_where_it_is_at_its_limit():
+    spec = base_spec()
+    _, curve = curve_of(spec, np.array([0.4, 0.0]), [{"t": 2.0, "base": {"wz": 10}}])
+
+    assert curve.poses[:, 0] == pytest.approx(np.maximum(0.4 - curve.times, 0))
     assert too_fast(curve, spec) is None
 
 
@@ -218,7 +255,7 @@ def test_a_velocity_part_is_vetoed_for_accelerating_too_hard():
     assert veto is not None and veto.min_duration_s is not None
     assert veto.reason.startswith("base, keyframe 1: vx accelerates too hard")
     assert "limit of 1 m/s\u00b2" in veto.reason
-    assert veto.min_duration_s == pytest.approx(0.4 / 1.0 * 1.01, rel=1e-3)
+    assert veto.min_duration_s == 0.41  # 0.404 rounded up, so replaying it passes
 
     _, slower = curve_of(spec, start, [{"t": veto.min_duration_s, "base": {"vx": 0.4}}])
     assert too_fast(slower, spec) is None
