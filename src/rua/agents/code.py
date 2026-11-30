@@ -7,6 +7,7 @@ no time limit, because the interface hides them from the agent.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hud.agents import create_agent
@@ -20,6 +21,15 @@ if TYPE_CHECKING:
 
     from rua.environment.code.settings import CodeSettings
     from rua.environment.control import RobotSpec
+
+
+SKILL = Path(__file__).parents[1] / "environment" / "code" / "skill" / "SKILL.md"
+
+
+def skill_text() -> str:
+    """The ``code-control`` skill without its front matter: how to operate the interface."""
+    text = SKILL.read_text()
+    return text.split("\n---\n", 1)[1].strip() if text.startswith("---\n") else text.strip()
 
 
 def overview(settings: CodeSettings, spec: RobotSpec) -> str:
@@ -63,6 +73,7 @@ def create_code_agent(
     settings: CodeSettings,
     max_turns: int,
     images_kept: int | None = 10,
+    skill: bool = False,
     **kwargs: Any,
 ) -> GatewayAgent:
     """A HUD gateway agent with the Code Control prompt and a turn cap.
@@ -79,12 +90,19 @@ def create_code_agent(
        applies to Claude agents only. For any other agent type this raises ``ValueError``
        unless ``images_kept`` is ``None``, so the difference is never silent.
 
+    ``skill`` appends the ``code-control`` skill (``environment/code/skill/SKILL.md``) to the
+    system prompt: how to operate the interface, with nothing about any task. It is off by
+    default so a run can be compared with and without it.
+
     ``kwargs`` go to ``hud.agents.create_agent``. The agent needs ``HUD_API_KEY``.
     """
     if images_kept is not None and images_kept < 1:
         raise ValueError("images_kept must be at least 1, or None to keep every image")
     agent_type = _agent_type(model)
-    options: dict[str, Any] = {"system_prompt": overview(settings, spec), "max_steps": max_turns}
+    prompt = overview(settings, spec)
+    if skill:
+        prompt = f"{prompt}\n\n{skill_text()}"
+    options: dict[str, Any] = {"system_prompt": prompt, "max_steps": max_turns}
     if images_kept is not None:
         if agent_type is not AgentType.CLAUDE:
             raise ValueError(_unsupported(model, agent_type).replace("image_turns", "images_kept"))
