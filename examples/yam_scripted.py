@@ -51,9 +51,13 @@ class Played(NamedTuple):
 
 
 def fill(schema: dict[str, Any], value: Any) -> Any:
-    """``value`` with every property the schema lists at every depth, unset ones null."""
+    """``value`` with every property the schema lists at every depth, unset ones null.
+
+    Keys the schema does not list are kept, so the server refuses them as the model would see.
+    """
     if isinstance(value, dict) and "properties" in schema:
-        return {name: fill(sub, value.get(name)) for name, sub in schema["properties"].items()}
+        listed = schema["properties"]
+        return {**value, **{name: fill(sub, value.get(name)) for name, sub in listed.items()}}
     if isinstance(value, list) and "items" in schema:
         return [fill(schema["items"], item) for item in value]
     return value
