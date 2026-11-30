@@ -156,6 +156,10 @@ class YamReach(gymnasium.Env):  # type: ignore[type-arg]
 def _build_model() -> mujoco.MjModel:
     spec = mujoco.MjSpec.from_file(str(menagerie("i2rt_yam") / "scene.xml"))
     spec.option.timestep = 1.0 / RATE / PHYSICS_STEPS_PER_TICK
+    # The default pyramidal cone at impratio 1 lets a pinched cube creep down the fingers at about
+    # 2 mm/s, though the grip holds it statically with margin to spare.
+    spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
+    spec.option.impratio = 10.0
     cube = spec.worldbody.add_body(name="cube", pos=[*CUBE_HOME_XY, CUBE_HALF - 0.01])
     cube.add_freejoint(name="cube")
     cube.add_geom(

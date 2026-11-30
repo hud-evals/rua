@@ -67,6 +67,16 @@ async def test_a_lifted_cube_is_a_success(world: World, tmp_path: Path) -> None:
     assert played(agent) == len(ticks)
 
 
+async def test_a_held_cube_rises_with_the_hand_and_does_not_creep(
+    world: World, tmp_path: Path
+) -> None:
+    agent, _ = await drive(world, tmp_path, *lift(0.07), move({"t": 4.0, "arm": {"z": 0.07}}))
+
+    ticks = ticks_of(world)
+    _, grasped, _, _, held = (body["parts"]["arm"]["pose"]["z"] for body in agent.bodies())
+    assert cube_height(ticks[-1]) - cube_height(ticks[0]) == pytest.approx(held - grasped, abs=2e-3)
+
+
 async def test_a_cube_left_on_the_table_is_a_failure(world: World, tmp_path: Path) -> None:
     _, trace = await drive(world, tmp_path, move({"t": 1.0, "arm": {"z": 0.15}}), task=LIFT_TASK)
 
