@@ -47,12 +47,18 @@ def main() -> None:
     signal.signal(signal.SIGINT, signal.default_int_handler)
     channel = socket.socket(fileno=args.channel_fd)
 
+    served = args.enabled.split(",")
+    handle = robot.Robot(args.socket, served)
     namespace: dict[str, Any] = {
         "__name__": "__main__",
         "np": np,
-        "robot": robot.Robot(args.socket, args.enabled.split(",")),
+        "robot": handle,
         "show": helpers.Shower(workspace, args.max_images),
     }
+    if "segment" in served:
+        namespace["segment"] = helpers.Segment(handle._call)  # noqa: SLF001
+    if "track" in served:
+        namespace["track"] = helpers.Track(handle._call)  # noqa: SLF001
     streams = _Streams()
     while True:
         try:
