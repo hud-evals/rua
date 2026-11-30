@@ -109,7 +109,7 @@ class Stepper:
         control = self.control
         spec = control._spec  # noqa: SLF001
         ramp = spec.velocity
-        if not ramp.any() or self._recording is not control.recording:
+        if not ramp.any():
             return []
         try:
             async with control._lock:  # noqa: SLF001
@@ -261,7 +261,13 @@ class Stepper:
         if obs["terminated"]:
             return
         await self._begin(obs)
-        pose = self._held(spec.flatten(control.embodiment.measure(obs["data"])))
+        start = spec.flatten(control.embodiment.measure(obs["data"]))
+        start[at_rest(spec, start)] = 0.0
+        pose = self._held(start)
+        if not self._counts():
+            # A move or a cancelled call played the last tick, so its command is unknown here:
+            # start from the velocity the robot has.
+            pose[spec.velocity] = start[spec.velocity]
         extra = math.ceil(STOP_S * rate)
         while not obs["terminated"]:
             measured = control.embodiment.measure(obs["data"])

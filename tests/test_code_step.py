@@ -270,6 +270,20 @@ async def test_a_cell_that_ends_on_a_zero_step_still_waits_for_a_late_base_to_st
     assert replies(agent)[0].body["steps"] == len(sim.actions)
 
 
+async def test_a_cell_that_only_moves_and_times_out_still_brakes_a_velocity_part(
+    tmp_path: Path,
+) -> None:
+    sim = wheels_sim()
+    settings = CodeSettings(step=True, cell_timeout_s=1.0)
+    async with fake_env(sim, Wheels(), tmp_path, settings) as (run, _):
+        await run(cell("robot.move([{'t': 5.0, 'base': {'vx': 0.5}}])"))
+
+    vx = [row[0] for row in sim.actions]
+    assert max(vx) > 0.05
+    assert vx[-1] == 0.0
+    assert abs(float(sim.state[0])) < 0.05 * 0.5
+
+
 async def test_with_the_flag_off_there_is_no_step_and_the_manual_does_not_mention_it(
     world: CodeWorld, tmp_path: Path
 ) -> None:
