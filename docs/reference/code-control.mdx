@@ -1,0 +1,240 @@
+---
+title: "Code Control"
+description: "Reference for rua.environment.code: CodeControl, its python and view_image tools, the robot and show names in the kernel, CodeSettings, the episode result, and create_code_agent."
+icon: "code"
+---
+
+`CodeControl` serves a robot to an agent that writes Python. The interface is [Code Control](/interfaces/code-as-policy) and the guide is [Code Control](/guides/code-control).
+
+```python
+from rua.agents.code import create_code_agent
+from rua.environment.code import CodeControl, CodeSettings
+```
+
+Code Control is not part of `rua.environment` or `rua.agents`. Import it from the two modules above. Values are in metres, degrees and a grip from 0 (open) to 1 (closed), as in [Direct Control](/reference/direct-control).
+
+## `CodeControl`
+
+```python
+CodeControl(
+    embodiment: Embodiment,
+    *,
+    settings: CodeSettings | None = None,
+    cameras: CameraSource | None = None,
+    robot: str = "robot",
+    name: str = "control",
+    workspace_root: Path | None = None,
+)
+```
+
+`CodeControl` is a `DirectControl` that serves `python` and `view_image` instead of `move`. It takes the same [embodiments](/reference/direct-control#embodiments), and a cell's `robot.move` goes through direct control's own `move` tool, so it has the same checks, playback and recording.
+
+| Parameter | Description |
+|-----------|-------------|
+| `embodiment` | What the robot is, as for `DirectControl`. |
+| `settings` | A `CodeSettings`. Default: all defaults. |
+| `cameras` | A function that gives the cameras' calibration. See [cameras](#cameras). Default: none, so `K`, `pose` and `depth` are `None`. |
+| `robot` | The name of the `robot` capability to control. Default `robot`. |
+| `name` | The name of the MCP capability it serves. Default `control`. |
+| `workspace_root` | A folder that keeps each episode's workspace as `episode-001`, `episode-002` and so on. Default: a temporary folder that is deleted when the episode ends. |
+
+| Member | Description |
+|--------|-------------|
+| `attach(endpoint) -> CodeControl` | Serve beside the robot wire, as `DirectControl.attach` does. After it, `endpoint.capabilities()` has `control`. |
+| `result_extra() -> dict` | What an episode result records. See [the episode result](#the-episode-result). |
+| `workspace` | The running episode's workspace, or `None`. |
+| `code` | The `CodeSettings` in use. |
+
+An episode starts with the endpoint's `reset` and ends with its `result`. Each episode gets its own kernel and an empty workspace, and the kernel starts with the first `python` call.
+
+## Tools
+
+| Tool | Arguments | What it does |
+|------|-----------|--------------|
+| `python` | `code` (string), `note` (string, when `notes` is on) | Runs one cell in the episode's kernel and returns the reply described below. |
+| `view_image` | `path` (string) | Returns one image saved in the workspace, such as `images/001.png`. A path outside the workspace, a missing file, or a file that is not an image is an error. |
+| `done` | `reason` | Direct control's own tool. Moves are refused after it. |
+| `hindsight` | | Direct control's own tool, served when `hindsight` is on. |
+
+There is no `move` tool. The agent moves the robot with `robot.move` in a cell.
+
+### The `python` reply
+
+A reply has these blocks, in order. A block that has nothing in it is left out.
+
+1. What the cell printed, to stdout and stderr, including what a subprocess printed.
+2. The error, if the cell raised, with the traceback cut to the cell's own frames. A cell is named `<cell 3>`.
+3. `Out: ` and the value of the cell's last expression, if it is not `None`.
+4. A line naming the images that were saved and not shown, when the cell showed more than `max_images_per_cell`.
+5. Notices: the cell ran past `cell_timeout_s`, or the kernel exited. See [timeouts](#timeouts).
+6. One JSON body: `elapsed_s` and `steps` the cell played, then `parts` (each part's measured value, as in a `move` reply), `state` (the embodiment's readouts, when it has any), and `"episode": "ended"` when the episode has ended. A body that could not read the robot has `state_error` instead of the parts.
+7. For each image the cell showed: a caption line `image images/001.png` and the caption the cell gave, then the image.
+
+Text past `output_chars` is cut in the middle:
+
+```text
+[1180 characters cut. The full text is in outputs/007.txt]
+```
+
+The whole text is saved to that file. A shown image is saved whole to `images/NNN.png`. When a reply's images together would not fit in one MCP message, they are shrunk by one factor, and the caption ends `(shown at 410x410; the saved file is larger)`.
+
+## In the kernel
+
+The kernel is a Python process that lives for one episode. Names, imports, threads and files in the working directory carry over between cells. The working directory is the workspace, and `HOME` is set to it.
+
+| Name | What it is |
+|------|------------|
+| `robot` | The one handle on the robot. |
+| `np` | numpy. |
+| `show(image, caption=None)` | Saves an image and puts it in the reply. |
+
+The agent may import anything installed in the env's Python. The kernel starts with a cleaned environment: `PATH`, `HOME`, `TMPDIR`, `MPLCONFIGDIR`, `LANG` and `PYTHONUNBUFFERED`, and none of the env's variables, so a token in the env's environment does not reach it.
+
+The workspace holds `MANUAL.md`, which documents every call the settings serve, an `images/` folder, and an `outputs/` folder.
+
+### `robot`
+
+| Member | Description |
+|--------|-------------|
+| `robot.spec` | A `Spec`: `str(robot.spec)` is the text of the parts, ranges, units and frames that the `move` tool states, `.control_rate` is the control rate, and `.parts` is the same as data. |
+| `robot.observe() -> Observation` | The robot's state and cameras now. It plays no tick. |
+| `robot.move(keyframes) -> MoveResult` | Plays keyframes exactly as the `move` tool does, and returns when the motion has ended. |
+
+`keyframes` is the `move` tool's: a list of `{"t": seconds, "<part>": ...}`, with every limit and check of the [`move` tool](/reference/direct-control#tools). A numpy number or array in it is converted. Anything else that is not a number, a string, a list or a dict is a `TypeError`.
+
+`robot` takes a call only while a cell is running. A thread that a cell leaves behind gets `robot.CellEnded` if it calls the robot after the cell has ended.
+
+#### `Spec`
+
+`spec.parts` maps each part name to `{"space", "frame", "dims"}`, and `dims` maps each dimension name to `{"low", "high", "unit"}`. The unit is `m`, `deg`, `m/s`, `deg/s` or `""` for a grip.
+
+#### `Observation`
+
+| Field | Description |
+|-------|-------------|
+| `state` | Each part's name to its dimensions and values, in the units of `move`, with the embodiment's readouts, such as an arm's `joints`. |
+| `cameras` | Each camera's name to a `Camera`. |
+| `t` | Episode seconds. |
+| `step` | Control ticks played. |
+| `ended` | `True` when the episode has ended. |
+
+The observation never carries a feature that the contract marks `privileged`.
+
+#### `Camera`
+
+| Field | Description |
+|-------|-------------|
+| `rgb` | Height by width by 3 `uint8` array. |
+| `K` | The 3 by 3 pinhole intrinsics in pixels, or `None`. |
+| `pose` | The 4 by 4 transform from the camera to `frame`, or `None`. |
+| `frame` | The name of the frame `pose` maps into, such as `base`, or `None`. |
+| `depth` | Height by width `float32` z-depth in metres, `NaN` where nothing was hit, or `None`. |
+| `depth_source` | `"sensor"` or `"learned"` when `depth` is there, else `None`. |
+
+A field is `None` unless the [camera source](#cameras) gives it.
+
+#### `MoveResult`
+
+The JSON body of a `move` reply, as attributes: `status` (`completed`, `cut_short` or `ended`), `elapsed_s`, `steps`, `parts`, `state`, `reason` and `settle`. A part is also an attribute, so `result.arm` is `result.parts["arm"]`. A part that the move named has a `gap` to its target. A `MoveResult` has no images.
+
+#### Errors
+
+A move that does not play raises, and the robot does not move. All of these are subclasses of `robot.MoveError`, which has the reason as `.reason`.
+
+| Error | Raised when |
+|-------|-------------|
+| `robot.Refused` | The call is malformed or outside what the spec allows. The reason is the one a `refused` reply of `move` gives. |
+| `robot.Vetoed` | The robot cannot do the motion as asked. The reason is the one a `vetoed` reply of `move` gives (see [replies and vetoes](/reference/direct-control#replies-and-vetoes)), and `.min_duration_s` is the least time the whole call needs, or `None` when the reason names none. |
+| `robot.EpisodeOver` | The episode has ended, so the call played nothing. |
+| `robot.CellEnded` | A thread called the robot after its cell ended. |
+| `robot.MoveError` | Any other failure of a request, with `<ExceptionType>: <message>` as the reason. |
+
+A `robot.move` that is cut short by the call limit is not an error. It returns with `status` `cut_short`.
+
+### Cameras
+
+`CodeControl` takes calibration from a **camera source** that the env passes as `cameras=`. Nothing in the robot's contract carries calibration, so an env that serves direct control alone is unchanged. The source is a function from one observation's arrays, by feature name, to the fields it knows for each camera it can calibrate. A camera is named by its name in the contract, `front` for `observation/front`.
+
+```python
+def source(data: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]]: ...
+```
+
+Each camera's dict may hold `K`, `pose`, `frame`, `depth` and `depth_source`. `pose` needs `frame`, and `depth` needs `depth_source`. A field the source leaves out is `None`. The source runs, in a worker thread, only when a cell calls `robot.observe()`, so a depth image is rendered only when a cell asks for an observation.
+
+| Field | Convention |
+|-------|------------|
+| `K` | Pinhole intrinsics in pixels: `u = fx * x / z + cx`, with pixel centres at integers and row 0 at the top. Positive focal lengths and a last row of `0 0 1`. |
+| `pose` | A rigid transform from the camera's optical frame (x right, y down, z forward) to `frame`, for the observation it was given with. |
+| `frame` | The frame of the spec's parts, so a point from `pose` is one the robot can move to. |
+| `depth` | z-depth along the camera's axis, in the image's height and width. A trailing axis of size 1 is accepted. |
+
+A source that names a camera the robot does not have, a field that is not one of these, or a value of the wrong shape or kind makes `robot.observe()` raise a `ValueError` that names the camera.
+
+`rua.environment.code.yam_cameras.YamCameras(sim, depth=False)` is the source for the YAM reference sim. `sim` is the `YamReach`, or a function that returns it. It reads the sim in the same process and writes nothing to it, and renders depth only when `depth=True`. It needs `mujoco`, the `yam` extra, so `rua.environment.code` does not import it. An env whose sim runs in a spawned process needs another source.
+
+### `show`
+
+`show(image, caption=None)` saves the image as `images/NNN.png`, numbered across the episode, and returns the path. The reply shows it unless the cell has already shown `max_images_per_cell` images. The path of a later image is in the reply's note and the file is saved either way.
+
+`image` is a height by width array (grey), a height by width by 3 or 4 array, a PIL image, or a `Camera`. An array is `uint8`, a float array that is read as 0 to 1, or a boolean mask. Anything else is a `ValueError`.
+
+### Timeouts
+
+A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`. If the kernel stops within 5 s, the namespace survives and the reply says so. If it does not, the kernel is killed, the reply says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled. While a cell runs, the server sends a progress message every 60 s, so a long cell does not look like a dead connection to the client.
+
+## `CodeSettings`
+
+```python
+CodeSettings(control=Settings(), sandbox="auto", cell_timeout_s=300.0, output_chars=20000, max_images_per_cell=8)
+```
+
+`CodeSettings.from_env(os.environ)` reads a `RUA_CC_<NAME>` variable for each field, and direct control's `RUA_DC_<NAME>` variables into `control`. A value that does not parse raises a `ValueError` that names the variable.
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `control` | `Settings()` | Direct control's [`Settings`](/reference/direct-control#settings), used unchanged. `notes`, `hindsight` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's reply carries no frames of a move. |
+| `sandbox` | `auto` | How the kernel is launched: `auto`, `bwrap` or `none`. `auto` and `none` both start the kernel as a plain child process. `bwrap` raises a `RuntimeError`, because the bubblewrap sandbox is not built in yet. |
+| `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Must be positive. |
+| `output_chars` | 20000 | Characters of text a reply keeps before the middle is cut. At least 1. |
+| `max_images_per_cell` | 8 | Images a reply shows per cell. 0 shows none. |
+
+### The sandbox
+
+With `sandbox` on `auto` or `none`, the kernel is a process of the env's container with a cleaned environment. It does not run in an operating-system sandbox, so code in a cell can read the env's files and reach the robot's loopback ports. The container is the only isolation. The mode that ran is in [the episode result](#the-episode-result).
+
+## The episode result
+
+`control.result_extra()` returns what to merge into an episode's result, so that a run records how the agent used the interface. The env passes it on with `await endpoint.result(**control.result_extra())`.
+
+| Key | Description |
+|-----|-------------|
+| `sandbox` | The mode that ran: `none` today. |
+| `cells` | Cells run. |
+| `kernels_started` | Kernels started. More than 1 means a kernel was killed or exited. |
+| `robot_calls` | A dict: `total` calls to the robot, `most_in_one_cell`, `rejected` (moves refused or vetoed), and `uncorrected`. |
+
+`uncorrected` counts the rejected moves that come after the last move that played. A cancelled call counts as a call. An episode with `uncorrected` above 0 ended with the agent's last move still rejected.
+
+## `create_code_agent`
+
+```python
+create_code_agent(
+    model: str, *, spec: RobotSpec, settings: CodeSettings, max_turns: int, images_kept: int | None = 10, **kwargs
+) -> GatewayAgent
+```
+
+Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Code Control's system prompt. `spec` comes from `embodiment.spec()`. The prompt covers the tools, the parts and their ranges, the frames and what a reply shows. It names no budget, no turn count and no time limit, and `max_turns` caps the model's turns without telling it.
+
+| Parameter | Description |
+|-----------|-------------|
+| `max_turns` | The model's turn cap. |
+| `images_kept` | The images of the most recent turns that stay in the model's context. Older images are replaced by a text stub, and the agent gets them back with `view_image`. Default 10. `None` keeps every image. Must be at least 1. |
+| `kwargs` | Go to `hud.agents.create_agent`. |
+
+`images_kept` works with Claude agents only today. Any other agent type raises a `ValueError` unless `images_kept` is `None`. `rua.agents.code.overview(settings, spec)` returns the prompt alone.
+
+`examples/code_yam_llm.py` runs language-model episodes on the YAM sim and checks the result:
+
+```bash
+HUD_API_KEY=... uv run python examples/code_yam_llm.py claude-sonnet-4-6 --episodes 5 --turns 30
+```

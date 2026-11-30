@@ -160,6 +160,10 @@ the policy is asked again. `Adapter.chunk_size` shortens the horizon. The loop e
 
 `DirectControl` serves the same robot as one MCP `move` tool, so an LLM can drive it with keyframed moves. See [Direct Control](/interfaces/direct-control).
 
+## Code control
+
+`CodeControl` serves the same robot to an LLM that writes Python. A kernel lives for the episode, and the code moves the robot with `robot.move`, which takes the same keyframes and runs the same checks as `move`. See [Code Control](/interfaces/code-as-policy).
+
 ## Telemetry
 
 Every run records onto its HUD trace as **robot steps**, tagged with the schema `hud.robot.step.v1`:

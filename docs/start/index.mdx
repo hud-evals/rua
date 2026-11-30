@@ -56,6 +56,8 @@ flowchart LR
   policy's. OpenPI and LeRobot policies are built in.
 - **Direct control** (`rua.environment.DirectControl`) serves the robot as one MCP `move` tool,
   so an LLM can drive the same simulator.
+- **Code control** (`rua.environment.code.CodeControl`) serves it to an LLM that writes Python cells in a
+  kernel, with the same checked moves.
 - **Telemetry** (`rua.telemetry`) records each run onto its HUD trace: numeric state, action chunks, and
   per-camera H.264 video.
 
