@@ -13,6 +13,7 @@ from hud.agents import create_agent
 from hud.types import AgentType
 from hud.utils.gateway import resolve_gateway_model
 
+from rua.agents.skills import skill_text
 from rua.environment.control.tools import MEANING, frames_text, motion_text, part_lines
 
 if TYPE_CHECKING:
@@ -62,6 +63,7 @@ def create_direct_agent(
     cameras: int,
     max_turns: int,
     image_turns: int | None = 10,
+    skill: bool = False,
     **kwargs: Any,
 ) -> GatewayAgent:
     """A HUD gateway agent with the direct-control prompt, a turn cap and an image horizon.
@@ -78,12 +80,19 @@ def create_direct_agent(
        applies to Claude agents only. For any other agent type this raises ``ValueError`` unless
        ``image_turns`` is ``None``, so the difference is never silent.
 
+    ``skill`` appends the ``direct-control`` skill (``rua/agents/skills/direct-control/SKILL.md``)
+    to the system prompt: how to operate the interface, with nothing about any task. It is off by
+    default so a run can be compared with and without it.
+
     ``kwargs`` go to ``hud.agents.create_agent``. The agent needs ``HUD_API_KEY``.
     """
     if image_turns is not None and image_turns < 1:
         raise ValueError("image_turns must be at least 1, or None to keep every image")
     agent_type = _agent_type(model)
-    options: dict[str, Any] = {"system_prompt": overview(settings, spec), "max_steps": max_turns}
+    prompt = overview(settings, spec)
+    if skill:
+        prompt = f"{prompt}\n\n{skill_text('direct-control')}"
+    options: dict[str, Any] = {"system_prompt": prompt, "max_steps": max_turns}
     if image_turns is not None:
         if agent_type is not AgentType.CLAUDE:
             raise ValueError(_unsupported(model, agent_type))
