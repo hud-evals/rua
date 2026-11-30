@@ -217,8 +217,8 @@ async def test_a_part_the_robot_does_not_have_is_refused(monkeypatch: pytest.Mon
 
     sim, agent = await drive(move({"t": 1.0, "left_gripper": 1.0}))
 
-    assert agent.results[0].isError
-    assert "left_gripper" in agent.replies()[0]
+    (body,) = agent.bodies()
+    assert body["status"] == "refused" and "'left_gripper' was unexpected" in body["reason"]
     assert sim.actions == []
 
 
@@ -227,7 +227,7 @@ async def test_a_keyframe_too_fast_for_one_arm_is_vetoed_naming_it_and_the_least
 
     (body,) = agent.bodies()
     assert (body["status"], body["steps"]) == ("vetoed", 0)
-    assert body["reason"].startswith("right_arm, keyframe 1: x moves too fast")
+    assert body["reason"].startswith("right_arm, keyframe 1: position moves too fast")
     # A move from rest to rest peaks at 1.5 times its average: 2.25 m/s against 0.5 m/s.
-    assert "Allow at least 0.91 s in total." in body["reason"]
+    assert "the whole call lasts at least 0.91 s" in body["reason"]
     assert sim.actions == []
