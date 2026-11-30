@@ -61,7 +61,8 @@ def render(
     spec: RobotSpec,
 ) -> Content:
     """The reply: a JSON body with the status and every part's measured state, then each
-    camera frame after its caption. The parts the call named carry their gap to the target."""
+    camera frame after its caption. The parts the call named carry their gap to the target.
+    Readouts the report keys by a name that is not a part go under ``state``."""
     body: dict[str, Any] = {"status": outcome.status}
     if outcome.reason is not None:
         body["reason"] = outcome.reason
@@ -79,6 +80,8 @@ def render(
             entry["gap"] = _gap(part, targets[part.name], measured[part.name])
         parts[part.name] = entry
     body["parts"] = parts
+    if state := {name: values for name, values in report.items() if name not in spec.slices}:
+        body["state"] = state
     content: Content = [TextContent(type="text", text=json.dumps(body))]
     for frame in frames:
         content.append(TextContent(type="text", text=_caption(frame)))
