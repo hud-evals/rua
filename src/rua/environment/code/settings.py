@@ -39,7 +39,7 @@ class CodeSettings:
 
     # preview: bool = True
 
-    # step: bool = False
+    step: bool = False
 
     # hybrid: bool = False
 
@@ -86,7 +86,7 @@ _PARSERS = {
     "output_chars": int,
     "max_images_per_cell": int,
     # preview: "preview": _flag,
-    # step: "step": _flag,
+    "step": _flag,
     # hybrid: "hybrid": _flag,
     # services: "learned_depth": _flag, "track": _flag,
 }

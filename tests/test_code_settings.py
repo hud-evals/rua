@@ -27,6 +27,7 @@ def test_the_defaults_are_the_plans() -> None:
         "cell_timeout_s": 300.0,
         "output_chars": 20000,
         "max_images_per_cell": 8,
+        "step": False,
     }
 
 
@@ -70,7 +71,7 @@ def test_auto_and_none_run_as_none_and_bwrap_is_not_built_in_yet() -> None:
 
 
 def test_core_serves_three_requests_and_the_manual_has_its_basics() -> None:
-    assert set(REQUESTS) == {"spec", "observe", "move"}
+    assert {"spec", "observe", "move"} <= set(REQUESTS)
     manual = manual_text(CodeSettings())
     assert manual.startswith("# Controlling the robot with code")
     assert "robot.move(keyframes)" in manual

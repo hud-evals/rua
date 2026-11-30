@@ -41,6 +41,7 @@ from rua.capabilities import RobotClient
 from rua.environment.code import sandbox, wire
 from rua.environment.code.cameras import CameraSource, observed_cameras
 from rua.environment.code.settings import CodeSettings
+from rua.environment.code.step import Stepper, serve_step
 from rua.environment.control import direct
 from rua.environment.control.direct import DirectControl, _SchemaTool
 from rua.environment.control.reply import Content, Outcome, render
@@ -117,14 +118,14 @@ REQUESTS: dict[str, Request] = {
     "observe": Request(serve_observe),
     "move": Request(serve_move),
     # preview: "preview": Request(serve_preview, lambda s: s.preview),
-    # step: "step": Request(serve_step, lambda s: s.step),
+    "step": Request(serve_step, lambda s: s.step),
 }
 
 # The manual is these files of ``manual/``, joined in order, for the sections that are on.
 MANUAL: list[tuple[str, Callable[[CodeSettings], bool]]] = [
     ("basics", lambda _settings: True),
     # preview: ("preview", lambda s: s.preview),
-    # step: ("step", lambda s: s.step),
+    ("step", lambda s: s.step),
     ("cameras", lambda _settings: True),
 ]
 
@@ -228,6 +229,7 @@ class CodeControl(DirectControl):
         self.workspace_root = workspace_root
         self.cells_run = 0
         self.kernels_started = 0
+        self.stepper = Stepper(self)
         self._session: _Session | None = None
         self._episodes = 0
         self._calls: list[tuple[int, str, str | None]] = []
@@ -515,6 +517,8 @@ class CodeControl(DirectControl):
         finally:
             session.active = None
             await self._cancel(cell)
+            if self.code.step:
+                notices += await self.stepper.brake()
             if reply is None:
                 kernel.kill()
                 session.kernel = None
