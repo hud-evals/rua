@@ -72,7 +72,12 @@ ERRORS: dict[str, type[MoveError]] = {
 
 @dataclass(frozen=True)
 class Camera:
-    """One camera's image. The fields after ``rgb`` are ``None`` until the env gives them."""
+    """One camera's image. The fields after ``rgb`` are ``None`` until the env gives them.
+
+    ``K`` is the pinhole intrinsics in pixels, ``pose`` the 4 by 4 camera-to-``frame`` transform
+    (camera x right, y down, z forward) and ``depth`` the z-depth in metres, NaN where nothing
+    was hit.
+    """
 
     rgb: np.ndarray
     depth: np.ndarray | None = None
