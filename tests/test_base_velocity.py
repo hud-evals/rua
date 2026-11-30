@@ -1,7 +1,8 @@
 """A part commanded by velocity, driven through direct control on a fake wheeled base.
 
 The core serves a ``base_vel`` part before any real base exists: the velocity ramps linearly
-from the measured value, and the dimension's ``max_speed`` limits its acceleration.
+from the measured value, then down to zero, and the dimension's ``max_accel`` limits its
+acceleration.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from rua.environment.control import Dim, Part, RobotSpec
 from .sims import Arm, ScriptedLLM, arm_env, contract, move
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from numpy.typing import NDArray
 
@@ -53,6 +54,17 @@ class Wheels:
         return curve.poses
 
 
+class Holonomic(Wheels):
+    """``Wheels`` with ``vx`` and ``vy``, one linear group with a shared acceleration limit."""
+
+    def spec(self) -> RobotSpec:
+        dims = (
+            Dim("vx", "m/s", -0.5, 0.5, max_accel=1.0),
+            Dim("vy", "m/s", -0.5, 0.5, max_accel=1.0),
+        )
+        return RobotSpec("simple_mobile_base", "base_vel", (Part("base", "base_vel", dims),))
+
+
 class WheelsOnATrunk(Wheels):
     """``Wheels`` that also reports a trunk no part commands."""
 
@@ -62,8 +74,17 @@ class WheelsOnATrunk(Wheels):
         return {"base": {"pose_odom": {"x": 0.1}}, "trunk": {"orientation": {"roll": 2.0}}}
 
 
-async def drive(*calls: Any, embodiment: Wheels | None = None) -> tuple[Arm, ScriptedLLM]:
-    sim = Arm(contract("joint_pos", [-0.5, -2.0], [0.5, 2.0], ["vx", "wz"]))
+def lag(sim: Arm, action: NDArray[np.float64]) -> NDArray[np.float64]:
+    return sim.state + 0.3 * (action - sim.state)
+
+
+async def drive(
+    *calls: Any,
+    embodiment: Wheels | None = None,
+    follow: Callable[[Arm, NDArray[np.float64]], NDArray[np.float64]] | None = None,
+    home: list[float] | None = None,
+) -> tuple[Arm, ScriptedLLM]:
+    sim = Arm(contract("joint_pos", [-0.5, -2.0], [0.5, 2.0], ["vx", "wz"]), home, follow)
     agent = ScriptedLLM(*calls)
     async with arm_env(sim, DirectControl(embodiment or Wheels())) as env:
         await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
@@ -128,3 +149,43 @@ async def test_a_base_the_call_leaves_out_comes_to_rest() -> None:
     assert np.array(sim.actions)[:, :2].tolist() == [[0.0, 0.0]] * 10
     (body,) = agent.bodies()
     assert body["status"] == "completed"
+
+
+async def test_a_call_waits_for_a_lagging_base_to_stop() -> None:
+    sim, agent = await drive(move({"t": 2.0, "base": {"vx": 0.5}}), follow=lag)
+
+    rows = np.array(sim.actions)
+    assert len(rows) > 30
+    np.testing.assert_allclose(rows[30:], 0.0)
+    (body,) = agent.bodies()
+    assert body["status"] == "completed"
+    assert abs(body["parts"]["base"]["vel_base"]["vx"]) <= 0.025
+
+
+async def test_a_base_that_never_stops_is_waited_for_one_second_at_most() -> None:
+    def creeps(_: Arm, action: NDArray[np.float64]) -> NDArray[np.float64]:
+        return action + np.array([0.2, 0.0])
+
+    sim, agent = await drive(move({"t": 2.0, "base": {"vx": 0.5}}), follow=creeps)
+
+    assert len(sim.actions) == 30 + 10
+    assert agent.bodies()[0]["status"] == "completed"
+
+
+async def test_a_ramp_at_the_limit_from_a_base_all_but_at_rest_plays() -> None:
+    sim, agent = await drive(
+        move({"t": 0.5, "base": {"vx": 0.0, "vy": 0.5}}), embodiment=Holonomic(), home=[0.02, 0.0]
+    )
+
+    assert agent.bodies()[0]["status"] == "completed"
+    assert sim.actions[0].tolist() == pytest.approx([0.0, 0.1])
+
+
+async def test_a_base_veto_names_the_linear_group_and_a_peak_that_reads_above_the_limit() -> None:
+    call = move({"t": 0.5, "base": {"vx": 0.012, "vy": 0.5}})
+    _, agent = await drive(call, embodiment=Holonomic())
+
+    (body,) = agent.bodies()
+    assert body["status"] == "vetoed"
+    assert body["reason"].startswith("base, keyframe 1: linear accelerates too hard")
+    assert "peak 1.0003 against a limit of 1 " in body["reason"]

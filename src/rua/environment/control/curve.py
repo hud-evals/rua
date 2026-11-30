@@ -274,7 +274,8 @@ def _veto(
     verb = "accelerates too hard" if accel or dim.unit.endswith("/s") else "moves too fast"
     scale = math.degrees(1.0) if dim.is_angle else 1.0
     unit = _per_second(dim.unit, 2 if accel else 1)
-    peak = f"peak {peaks[worst] * scale:.3g} against a limit of {limits[worst] * scale:.3g} {unit}"
+    peak = f"peak {_over(peaks[worst] * scale, limits[worst] * scale)} against a limit of "
+    peak += f"{limits[worst] * scale:.3g} {unit}"
     minimum = _up(curve.duration * float(ratios[worst]) ** root * SPEED_MARGIN)
     call = f"the whole call lasts at least {minimum:.2f} s instead of {curve.duration:.2f} s"
     reason = f"{column.part.name}: {name} {verb}, {peak}. Slowed down, {call}."
@@ -294,6 +295,14 @@ def _veto(
             f"the same way, {call}."
         )
     return Veto(reason, minimum)
+
+
+def _over(peak: float, limit: float) -> str:
+    """``peak`` with enough digits to read above ``limit``."""
+    digits = 3
+    while digits < 9 and float(f"{peak:.{digits}g}") <= float(f"{limit:.3g}"):
+        digits += 1
+    return f"{peak:.{digits}g}"
 
 
 def _up(seconds: float) -> float:

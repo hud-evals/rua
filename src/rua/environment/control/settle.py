@@ -4,6 +4,10 @@ With ``settings.settle`` on, the call keeps sending its final row until every ju
 within tolerance, until the robot has rested short of it for a grace period, or until the hold
 cap. The tolerances are v0.1's: 1 mm, which is 0.4 degrees for a wrist and 0.023 degrees for a
 joint at the lever lengths below. Velocity and grip columns are not judged.
+
+Velocity columns have their own stop, always on: a call whose base lags its ramp to zero keeps
+sending zero until every velocity is within ``STOP_FRACTION`` of its range of zero, or for
+``STOP_S`` at most. A velocity measured that close to zero counts as zero at the call start.
 """
 
 from __future__ import annotations
@@ -34,6 +38,14 @@ WINDOW_TICKS = 3
 WINDOW_S = 0.25
 GRACE_S = 1.5
 HOLD_S = 3.0
+STOP_FRACTION = 0.05
+STOP_S = 1.0
+
+
+def at_rest(spec: RobotSpec, values: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """The velocity columns whose value is within ``STOP_FRACTION`` of their range of zero."""
+    reach = np.array([max(abs(c.dim.low), abs(c.dim.high)) for c in spec.columns])
+    return spec.velocity & (np.abs(values) <= STOP_FRACTION * reach)
 
 
 @dataclass

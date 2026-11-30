@@ -118,17 +118,19 @@ class Part:
     def groups(self) -> tuple[tuple[str, tuple[int, ...]], ...]:
         """Dimensions whose limit caps the norm of their rates, not each rate alone.
 
-        ``position`` is x, y, z (or vx, vy, vz), capped as the speed of the point (or the
-        acceleration of the base) through space. ``rotation`` is roll, pitch, yaw, capped as the
-        rate the orientation turns at. A group needs at least two of its dimensions.
+        ``position`` is x, y, z, capped as the speed of the point through space; ``linear`` is
+        vx, vy, vz, capped as the acceleration of the base. ``rotation`` is roll, pitch, yaw,
+        capped as the rate the orientation turns at. A group needs at least two of its
+        dimensions.
         """
         names = [dim.name for dim in self.dims]
-        linear = ("vx", "vy", "vz") if self.space == "base_vel" else ("x", "y", "z")
+        velocity = self.space == "base_vel"
+        linear = ("vx", "vy", "vz") if velocity else ("x", "y", "z")
         found = []
         if self.space != "joint_abs" and self.space != "grip":
             position = tuple(names.index(n) for n in linear if n in names)
             if len(position) > 1:
-                found.append(("position", position))
+                found.append(("linear" if velocity else "position", position))
         if self.rotation is not None:
             found.append(("rotation", self.rotation))
         return tuple(found)

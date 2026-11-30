@@ -37,7 +37,7 @@ A part or dimension a keyframe leaves out holds, and so does one set to null. A 
 | Angles | Degrees. Roll, pitch, and yaw about the fixed base axes X, Y, then Z. The hand turns along the shortest arc between keyframe orientations. |
 | `grip` | 0 open to 1 closed |
 
-`t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A dimension the call sets starts from its measured value. A `base_vel` part ramps linearly instead, from the measured velocity, and after its last keyframe ramps down to zero at its acceleration limit, so the call runs on until the base stops.
+`t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A dimension the call sets starts from its measured value. A `base_vel` part ramps linearly instead, from the measured velocity, and after its last keyframe ramps down to zero at its acceleration limit. The call then keeps commanding zero until every measured velocity is within 5% of its range of zero, for 1 s more at most, so a base that lags its command has stopped when the reply comes. A velocity that close to zero counts as zero at the next call's start.
 
 ## Replies and vetoes
 
@@ -52,7 +52,7 @@ A reply opens with a JSON block, then a caption and an image per camera for each
 | Case | Result |
 |------|--------|
 | Bad call | Refused with a JSON reply and the camera frames, not a tool error. The arm holds, and the reason names the part and keyframe. A schema error names its path, such as `keyframes/1/arm/x`. |
-| Joint limit, self-collision, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed or acceleration veto names the part, keyframe and limit (`position`, `rotation` or a dimension) and gives the minimum feasible time, rounded up to the hundredth of a second. |
+| Joint limit, self-collision, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed or acceleration veto names the part, keyframe and limit (`position`, `rotation`, `linear` for a base's velocities, or a dimension) and gives the minimum feasible time, rounded up to the hundredth of a second. |
 | Move reaches the seconds limit | Cut short at the limit, and the reply says so. |
 | The episode ends | The call that ends it plays up to that tick and says the episode ended. Any later call plays nothing, and its reply says the episode has ended. |
 
@@ -60,7 +60,7 @@ A reply opens with a JSON block, then a caption and an image per camera for each
 
 A `RobotSpec` lists each part's dimensions with a range and limits. A position dimension needs `max_speed`, and its `max_accel` is optional. A `base_vel` dimension needs `max_accel`, and its range caps the speed.
 
-A part's hand position (`x`, `y`, `z`, or `vx`, `vy`, `vz`) is one group, and its `roll`, `pitch`, `yaw` are another. A group's members share one `max_speed` and one `max_accel`, and the limit caps the norm: the hand's speed in m/s, and its turn rate along the shortest arc. Joints and grip are limited one by one.
+A part's hand position (`x`, `y`, `z`) or base velocity (`vx`, `vy`, `vz`, named `linear`) is one group, and its `roll`, `pitch`, `yaw` are another. A group's members share one `max_speed` and one `max_accel`, and the limit caps the norm: the hand's speed in m/s, and its turn rate along the shortest arc. Joints and grip are limited one by one.
 
 Limits stop only motion that is dangerous or that the controller cannot carry out. Set each to the robot's rated maximum or to what its controller can actually track, whichever is lower, and never to a cautious comfort value. A slow limit makes the agent slow, and a benchmark then measures the limit, not the agent.
 
