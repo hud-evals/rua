@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -77,6 +78,14 @@ async def fake_env(
 
 def slider_sim(follow: Any = None) -> Arm:
     return Arm(contract("joint_pos", [-1.0], [1.0], ["q"]), [0.0], follow)
+
+
+class SlowWheels(Arm):
+    """A base whose tick takes 20 ms, so a long move is still playing when a cell times out."""
+
+    def step(self, action: Any) -> None:
+        time.sleep(0.02)
+        super().step(action)
 
 
 def wheels_sim() -> Arm:
@@ -273,7 +282,7 @@ async def test_a_cell_that_ends_on_a_zero_step_still_waits_for_a_late_base_to_st
 async def test_a_cell_that_only_moves_and_times_out_still_brakes_a_velocity_part(
     tmp_path: Path,
 ) -> None:
-    sim = wheels_sim()
+    sim = SlowWheels(contract("joint_pos", [-0.5, -2.0], [0.5, 2.0], ["vx", "wz"]))
     settings = CodeSettings(step=True, cell_timeout_s=1.0)
     async with fake_env(sim, Wheels(), tmp_path, settings) as (run, _):
         await run(cell("robot.move([{'t': 5.0, 'base': {'vx': 0.5}}])"))
