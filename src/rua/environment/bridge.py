@@ -44,6 +44,31 @@ HUD_STATE = "__hud_state__"
 SLOTS_FULL = -32001
 
 
+# Kit setting that lets the timeline advance physics during ``app.update()``.
+PLAY_SIMULATIONS = "/app/player/playSimulations"
+
+
+def _pump_kit(kit: Any) -> None:
+    """Run one idle Kit update without letting it advance physics.
+
+    With the timeline playing, a bare ``app.update()`` steps PhysX in wall-clock time,
+    so objects would move while nobody acts. Sim time must advance only through
+    explicit steps, so the player's physics is switched off around the pump and the
+    previous value restored; explicit steps and renders run outside this pump.
+    """
+    carb_settings = sys.modules.get("carb.settings")
+    settings = carb_settings.get_settings() if carb_settings is not None else None
+    if settings is None:
+        kit.get_app().update()
+        return
+    previous = settings.get(PLAY_SIMULATIONS)
+    settings.set_bool(PLAY_SIMULATIONS, False)
+    try:
+        kit.get_app().update()
+    finally:
+        settings.set_bool(PLAY_SIMULATIONS, True if previous is None else bool(previous))
+
+
 class SlotsFull(RuntimeError):
     """Every slot of the batch is claimed; a claim may succeed once a peer results."""
 
@@ -233,7 +258,7 @@ class RobotBridge(ABC):
                         except BaseException as exc:  # propagate to the awaiting caller
                             fut.set_exception(exc)
                 if kit:
-                    kit.get_app().update()
+                    _pump_kit(kit)
             except KeyboardInterrupt:  # Ctrl-C: cancel serving, keep draining through teardown
                 _cancel()
         thread.join(timeout=30)
