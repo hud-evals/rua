@@ -119,10 +119,11 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel", "fastmcp.tools.Tool"]
 asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "-m 'not e2e'"
+addopts = "-m 'not e2e and not slow'"
 timeout = 120
 markers = [
     "e2e: needs something outside the test process; runs only when selected with -m",
     "lerobot: needs the lerobot[dataset] package",
     "yam: needs mujoco and the pinned Menagerie assets",
+    "slow: takes minutes; runs only when selected with -m slow",
 ]

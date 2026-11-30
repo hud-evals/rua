@@ -1,0 +1,103 @@
+"""The Code Control agent: its prompt, its image limit, and what a Claude model is sent.
+
+A fake Anthropic client plays a fixed script of ``python`` cells against the YAM reference sim,
+so the requests the agent builds are the real ones and no model is called.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from anthropic.types.beta import BetaTextBlock, BetaToolUseBlock
+
+from rua.agents import create_code_agent
+from rua.agents.code import overview
+from rua.agents.direct import OPENAI_LIMITATION
+from rua.embodiments.yam import YamEmbodiment
+from rua.embodiments.yam_sim import LIFT_TASK
+from rua.environment.code import CodeSettings
+
+from .code_rig import CodeWorld, code_env
+from .test_direct_agent import FakeAnthropic, Stream, gateway  # noqa: F401
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+pytestmark = pytest.mark.yam
+
+SPEC = YamEmbodiment().spec()
+CELLS = [
+    "front = robot.observe().cameras['front']\nshow(front, 'start')",
+    "robot.move([{'t': 3.0, 'arm': {'x': 0.35, 'y': 0.0, 'z': 0.15, 'roll': 180, 'pitch': 0, "
+    "'yaw': 0}, 'gripper': 0.0}])",
+    "robot.move([{'t': 2.0, 'arm': {'z': 0.02}}])\nrobot.move([{'t': 1.0, 'gripper': 1.0}])\n"
+    "robot.move([{'t': 2.0, 'arm': {'z': 0.12}}])",
+]
+
+
+class CellAnthropic(FakeAnthropic):
+    """Sends ``CELLS`` as ``python`` calls, then answers in text. Keeps every request."""
+
+    def stream(self, **request: Any) -> Stream:
+        self.requests.append(copy.deepcopy(request))
+        turn = len(self.requests)
+        if turn > len(CELLS):
+            return Stream(self.message([BetaTextBlock(type="text", text="Done.")], "end_turn"))
+        tool = next(t for t in request["tools"] if t["name"].endswith("python"))
+        call = BetaToolUseBlock(
+            type="tool_use",
+            id=f"call_{turn}",
+            name=tool["name"],
+            input={"code": CELLS[turn - 1], "note": f"cell {turn}"},
+        )
+        return Stream(self.message([call], "tool_use"))
+
+
+def test_a_claude_agent_keeps_the_last_ten_images() -> None:
+    agent = create_code_agent("claude-test", spec=SPEC, settings=CodeSettings(), max_turns=30)
+
+    assert agent.config.max_tool_result_images == 10
+    assert agent.config.max_steps == 30
+    assert agent.config.system_prompt == overview(CodeSettings(), SPEC)
+    assert agent.config.thinking == {"type": "adaptive"}
+
+
+def test_no_image_limit_leaves_it_unset() -> None:
+    agent = create_code_agent(
+        "claude-test", spec=SPEC, settings=CodeSettings(), max_turns=5, images_kept=None
+    )
+
+    assert agent.config.max_tool_result_images is None
+
+
+def test_an_openai_agent_is_refused_an_image_limit_and_told_why() -> None:
+    with pytest.raises(ValueError, match="server-side") as refused:
+        create_code_agent("gpt-test", spec=SPEC, settings=CodeSettings(), max_turns=5)
+
+    assert OPENAI_LIMITATION in str(refused.value)
+    assert "images_kept=None" in str(refused.value)
+    agent = create_code_agent(
+        "gpt-test", spec=SPEC, settings=CodeSettings(), max_turns=5, images_kept=None
+    )
+    assert agent.config.max_steps == 5
+
+
+async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
+    fake = CellAnthropic()
+    agent = create_code_agent(
+        "claude-test", spec=SPEC, settings=CodeSettings(), max_turns=10, model_client=fake
+    )
+    world = CodeWorld()
+    async with code_env(world, tmp_path, task=LIFT_TASK) as run:
+        trace = await run.play(agent)
+
+    assert trace.reward == 1.0
+    names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
+    assert names == {"python", "view_image", "done"}
+    served = str(fake.requests[0]["tools"]) + str(fake.requests[0]["system"])
+    assert "MANUAL.md" in served
+    assert not re.search(r"budget|\bturns?\b", served, re.I)
+    assert fake.images_in(fake.requests[len(CELLS)]) == 1

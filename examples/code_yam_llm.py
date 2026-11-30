@@ -1,0 +1,186 @@
+"""Run language-model episodes of Code Control on the YAM reference sim, and check the pass bar.
+
+    HUD_API_KEY=... uv run python examples/code_yam_llm.py gpt-6.2-sol --episodes 5 --turns 30
+
+The model comes from the HUD gateway and writes Python cells against ``robot``. Episodes run one
+after another under one HUD job, and each is graded by the sim: the cube must end above where
+it began. Set ``MUJOCO_GL=egl`` on a machine with no display. Settings come from ``RUA_CC_*``
+and ``RUA_DC_*`` variables. The key is read from the environment by ``hud`` and never printed.
+
+The run passes when all of these hold, and the script exits 1 when one does not:
+
+* at least one episode is graded a success;
+* at least one episode has a cell with two or more ``robot`` calls;
+* in every episode, every refused or vetoed ``move`` was followed by a ``move`` that was not
+  refused, and none was left standing (``robot_calls.uncorrected`` is 0).
+
+It reports the job link, the success count, and the tokens the agent used. Give ``--price-in``
+and ``--price-out`` (dollars per million tokens) for a cost estimate, and ``--max-cost`` stops
+starting episodes once that estimate is reached. The job page shows the billed cost.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+from typing import Any, get_args
+
+from hud import Environment
+from hud import Task as HudTask
+from hud.agents.types import AgentStep
+from hud.eval.job import Job, job_enter
+from hud.eval.run import rollout
+from hud.runtime import LocalRuntime
+from hud.settings import settings as hud_settings
+
+from rua.agents import create_code_agent
+from rua.embodiments.yam import Reference, YamEmbodiment
+from rua.embodiments.yam_sim import LIFT_TASK, YamReach, yam_contract
+from rua.environment import GymBridge, RobotEndpoint
+from rua.environment.code import CodeControl, CodeSettings
+from rua.environment.control import grade
+
+
+def tokens(trace: Any) -> tuple[int, int]:
+    """The prompt and completion tokens the agent's steps recorded."""
+    prompt = completion = 0
+    for step in trace.steps:
+        usage = step.usage if isinstance(step, AgentStep) else None
+        if usage is not None:
+            prompt += usage.prompt_tokens or 0
+            completion += usage.completion_tokens or 0
+    return prompt, completion
+
+
+async def run(
+    model: str,
+    episodes: int,
+    turns: int,
+    reference: Reference,
+    price_in: float | None,
+    price_out: float | None,
+    max_cost: float,
+) -> list[dict[str, Any]]:
+    """The episodes' results: ``success``, ``trace``, ``tokens``, and ``robot_calls``."""
+    settings = CodeSettings.from_env(os.environ)
+    contract = Path(tempfile.mkdtemp()) / "contract.json"
+    contract.write_text(json.dumps(yam_contract()))
+    sim = GymBridge(YamReach, contract=contract)
+    await sim.start()
+    server = await sim.serve_control()
+    env = Environment("arm")
+    endpoint = RobotEndpoint.remote("127.0.0.1", server.sockets[0].getsockname()[1]).attach(env)
+    embodiment = YamEmbodiment(reference)
+    control = CodeControl(embodiment, settings=settings)
+    control.attach(endpoint)
+
+    @env.initialize
+    async def up() -> None:
+        await endpoint.start()
+        for capability in await endpoint.capabilities():
+            env.add_capability(capability)
+
+    @env.shutdown
+    async def down() -> None:
+        await endpoint.stop()
+
+    @env.template()
+    async def lift() -> Any:
+        await endpoint.reset()
+        yield {"prompt": LIFT_TASK.instruction}
+        yield {**grade(LIFT_TASK, control.recording), **control.result_extra()}
+
+    job = Job(name=f"code-control-core {model}", group=episodes)
+    await job_enter(job.id, name=job.name, group=episodes)
+    print(f"job: {hud_settings.hud_web_url}/jobs/{uuid.UUID(job.id)}", flush=True)
+    results: list[dict[str, Any]] = []
+    spent = 0.0
+    try:
+        await env.start()
+        for index in range(episodes):
+            if price_in is not None and price_out is not None and spent >= max_cost:
+                print(f"stopping before episode {index + 1}: estimated cost {spent:.2f}")
+                break
+            agent = create_code_agent(
+                model, spec=embodiment.spec(), settings=settings, max_turns=turns, images_kept=None
+            )
+            trace = await rollout(
+                HudTask(env="arm", id="lift"),
+                agent,
+                runtime=LocalRuntime(env),
+                job_id=job.id,
+            )
+            prompt, completion = tokens(trace)
+            if price_in is not None and price_out is not None:
+                spent += (prompt * price_in + completion * price_out) / 1e6
+            result = {
+                "episode": index + 1,
+                "success": trace.reward == 1.0,
+                "trace": trace.trace_id,
+                "tokens": {"prompt": prompt, "completion": completion},
+                **control.result_extra(),
+            }
+            results.append(result)
+            print(json.dumps(result), flush=True)
+    finally:
+        await env.stop()
+        server.close()
+        await sim.stop()
+    return results
+
+
+def verdict(results: list[dict[str, Any]]) -> list[str]:
+    """What the run missed of the pass bar; empty when it passed."""
+    missed = []
+    if not any(result["success"] for result in results):
+        missed.append("no episode succeeded")
+    if not any(result["robot_calls"]["most_in_one_cell"] >= 2 for result in results):
+        missed.append("no cell made two robot calls")
+    left = [r["episode"] for r in results if r["robot_calls"]["uncorrected"]]
+    if left:
+        missed.append(f"a refused or vetoed move was not corrected in episodes {left}")
+    return missed
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("model", help="a HUD gateway model, e.g. gpt-6.2-sol")
+    parser.add_argument("--episodes", type=int, default=5)
+    parser.add_argument("--turns", type=int, default=30, help="the model's turn cap per episode")
+    parser.add_argument("--reference", choices=get_args(Reference), default="ee_abs")
+    parser.add_argument("--price-in", type=float, help="dollars per million prompt tokens")
+    parser.add_argument("--price-out", type=float, help="dollars per million completion tokens")
+    parser.add_argument("--max-cost", type=float, default=4.5, help="estimated dollars to stop at")
+    args = parser.parse_args()
+    results = asyncio.run(
+        run(
+            args.model,
+            args.episodes,
+            args.turns,
+            args.reference,
+            args.price_in,
+            args.price_out,
+            args.max_cost,
+        )
+    )
+    prompt = sum(r["tokens"]["prompt"] for r in results)
+    completion = sum(r["tokens"]["completion"] for r in results)
+    print(
+        f"success={sum(r['success'] for r in results)}/{len(results)} "
+        f"prompt_tokens={prompt} completion_tokens={completion}"
+    )
+    if args.price_in is not None and args.price_out is not None:
+        print(f"estimated cost ${(prompt * args.price_in + completion * args.price_out) / 1e6:.2f}")
+    missed = verdict(results)
+    print("PASS" if not missed else "FAIL: " + "; ".join(missed))
+    sys.exit(1 if missed else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,231 @@
+"""The kernel-side ``robot`` client: result types, exceptions and one method per request.
+
+A cell sees ``robot`` and nothing else of the robot. Each call is one request over a unix socket
+to the control, which checks it and plays it. The kernel loads this file as a top-level module
+next to ``wire.py``, so it names only the standard library and numpy.
+
+To add a call, write a method with ``@request("<name>")``. The method exists only when the control
+serves a request of that name, so a call a setting switches off is not in the namespace at all.
+"""
+
+from __future__ import annotations
+
+import json
+import socket
+import threading
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import wire
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+class MoveError(Exception):
+    """A request the control refused. ``reason`` is the text direct control gives."""
+
+    __module__ = "robot"
+
+    def __init__(self, reason: str, **extra: Any) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        for name, value in extra.items():
+            setattr(self, name, value)
+
+
+class Refused(MoveError):
+    """The call is not valid, or asks for something outside the robot's ranges. Nothing moved."""
+
+    __module__ = "robot"
+
+
+class Vetoed(MoveError):
+    """The robot cannot do this motion as asked. Nothing moved. ``min_duration_s`` is the least
+    time the whole motion needs, or ``None`` when the reason names none."""
+
+    __module__ = "robot"
+    min_duration_s: float | None = None
+
+
+class EpisodeOver(MoveError):
+    """The episode has ended, so the robot takes no more motion."""
+
+    __module__ = "robot"
+
+
+class CellEnded(MoveError):
+    """A call from a thread that outlived its cell. The control takes calls only from a cell
+    that is running."""
+
+    __module__ = "robot"
+
+
+ERRORS: dict[str, type[MoveError]] = {
+    "Refused": Refused,
+    "Vetoed": Vetoed,
+    "EpisodeOver": EpisodeOver,
+    "CellEnded": CellEnded,
+}
+
+
+@dataclass(frozen=True)
+class Camera:
+    """One camera's image. The fields after ``rgb`` are ``None`` until the env gives them."""
+
+    rgb: np.ndarray
+    depth: np.ndarray | None = None
+    depth_source: str | None = None
+    K: np.ndarray | None = None
+    pose: np.ndarray | None = None
+    frame: str | None = None
+
+
+@dataclass(frozen=True)
+class Observation:
+    """The robot now. ``state`` maps a part name to its dimensions and their values, in the
+    units of the ``move`` call. ``t`` is episode seconds and ``step`` the ticks played."""
+
+    state: dict[str, Any]
+    cameras: dict[str, Camera]
+    t: float
+    step: int
+    ended: bool = False
+
+
+@dataclass(frozen=True)
+class MoveResult:
+    """What direct control's reply body says about a move, as attributes. ``parts`` holds each
+    part's measured state and, for the parts the move named, its gap to the target. A part is
+    also an attribute: ``result.arm`` is ``result.parts["arm"]``."""
+
+    status: str
+    elapsed_s: float
+    steps: int
+    parts: dict[str, Any]
+    state: dict[str, Any] = field(default_factory=dict)
+    reason: str | None = None
+    settle: Any = None
+
+    def __getattr__(self, name: str) -> Any:
+        parts = self.__dict__.get("parts", {})
+        if name in parts:
+            return parts[name]
+        raise AttributeError(name)
+
+
+@dataclass(frozen=True)
+class Spec:
+    """The robot's parts with ranges, units and frames, the same text the move tool states."""
+
+    text: str
+    control_rate: float
+    parts: dict[str, Any]
+
+    def __str__(self) -> str:
+        return self.text
+
+
+def request(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Mark a ``Robot`` method as the client of the control's request ``name``."""
+
+    def mark(function: Callable[..., Any]) -> Callable[..., Any]:
+        function.request = name  # type: ignore[attr-defined]
+        return function
+
+    return mark
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"{type(value).__name__} is not a number, string, list or dict")
+
+
+def _tag_threads(robot: Robot) -> None:
+    """Make a thread carry the number of the cell that started it, so a call it makes in a later
+    cell is not taken for that cell's own."""
+    start = threading.Thread.__init__
+
+    def tagged(self: threading.Thread, *args: Any, **kwargs: Any) -> None:
+        start(self, *args, **kwargs)
+        self.rua_cell = getattr(threading.current_thread(), "rua_cell", robot._cell)  # type: ignore[attr-defined]  # noqa: SLF001
+
+    threading.Thread.__init__ = tagged  # type: ignore[method-assign]
+
+
+class Robot:
+    """The one handle on the robot. Its calls block until the control has answered."""
+
+    Refused = Refused
+    Vetoed = Vetoed
+    EpisodeOver = EpisodeOver
+    CellEnded = CellEnded
+    MoveError = MoveError
+
+    def __init__(self, path: str, enabled: list[str]) -> None:
+        self._path = path
+        self._enabled = frozenset(enabled)
+        self._cell = 0
+        self._spec: Spec | None = None
+        _tag_threads(self)
+
+    def __getattribute__(self, name: str) -> Any:
+        value = object.__getattribute__(self, name)
+        served = getattr(value, "request", None)
+        if served is not None and served not in object.__getattribute__(self, "_enabled"):
+            raise AttributeError(f"'robot' has no attribute {name!r}")
+        return value
+
+    def __dir__(self) -> list[str]:
+        served = object.__getattribute__(self, "_enabled")
+        return [
+            name
+            for name in dir(type(self))
+            if not name.startswith("_")
+            and getattr(getattr(type(self), name), "request", None) in {None, *served}
+        ]
+
+    def __repr__(self) -> str:
+        return "<robot>"
+
+    def _call(self, name: str, **args: Any) -> Any:
+        cell = getattr(threading.current_thread(), "rua_cell", self._cell)
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.connect(self._path)
+            wire.send(sock, {"name": name, "args": args, "cell": cell})
+            reply = wire.recv(sock)
+        if reply is None:
+            raise MoveError("the control closed the connection without an answer")
+        if "error" in reply:
+            error = reply["error"]
+            kind = ERRORS.get(error["kind"], MoveError)
+            raise kind(error["reason"], **error.get("extra", {}))
+        return reply["value"]
+
+    @property
+    def spec(self) -> Spec:
+        """The parts, dimensions, ranges, units, frames and control rate."""
+        if self._spec is None:
+            self._spec = Spec(**self._call("spec"))
+        return self._spec
+
+    @request("observe")
+    def observe(self) -> Observation:
+        """The state and every camera now. Plays no tick."""
+        value = self._call("observe")
+        cameras = {name: Camera(**fields) for name, fields in value.pop("cameras").items()}
+        return Observation(cameras=cameras, **value)
+
+    @request("move")
+    def move(self, keyframes: list[dict[str, Any]]) -> MoveResult:
+        """Play keyframes exactly as the ``move`` tool would, and return when the motion ends.
+
+        Raises ``robot.Refused`` or ``robot.Vetoed`` with the tool's reason, and then the robot
+        has not moved.
+        """
+        plain = json.loads(json.dumps(keyframes, default=_plain))
+        return MoveResult(**self._call("move", keyframes=plain))

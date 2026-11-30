@@ -1,0 +1,126 @@
+"""The kernel: one Python process per episode that runs the agent's cells.
+
+The control starts it as ``python -I kernel.py`` with a cleaned environment and gives it a
+channel for cells and a unix socket path for ``robot`` requests. A cell runs in this process's
+main thread with stdout and stderr, including a subprocess's, going to a file the control reads.
+Names, imports and threads carry from one cell to the next.
+
+It loads ``wire``, ``robot`` and ``helpers`` as top-level modules, so none of them may name
+``rua``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import io
+import linecache
+import os
+import signal
+import socket
+import sys
+import traceback
+from pathlib import Path
+from typing import Any
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--workspace", required=True)
+    parser.add_argument("--socket", required=True)
+    parser.add_argument("--channel-fd", type=int, required=True)
+    parser.add_argument("--enabled", required=True, help="the requests the control serves")
+    parser.add_argument("--max-images", type=int, required=True)
+    args = parser.parse_args()
+
+    workspace = Path(args.workspace)
+    here = str(Path(__file__).parent)
+    sys.path.insert(0, here)
+    import helpers  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+    import robot  # noqa: PLC0415
+    import wire  # noqa: PLC0415
+
+    sys.path.remove(here)
+    sys.path.insert(0, str(workspace))
+    os.chdir(workspace)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    channel = socket.socket(fileno=args.channel_fd)
+
+    namespace: dict[str, Any] = {
+        "__name__": "__main__",
+        "np": np,
+        "robot": robot.Robot(args.socket, args.enabled.split(",")),
+        "show": helpers.Shower(workspace, args.max_images),
+    }
+    streams = _Streams()
+    while True:
+        try:
+            message = wire.recv(channel)
+            if message is None:
+                return
+            reply = _run(message, namespace, streams)
+            wire.send(channel, reply)
+        except KeyboardInterrupt:
+            continue
+
+
+class _Streams:
+    """stdout and stderr as one file per cell. Both are unbuffered, so their order is kept."""
+
+    def __init__(self) -> None:
+        self.saved = (os.dup(1), os.dup(2))
+        sys.stdout = io.TextIOWrapper(
+            io.FileIO(1, "w", closefd=False), encoding="utf-8", errors="replace", write_through=True
+        )
+        sys.stderr = io.TextIOWrapper(
+            io.FileIO(2, "w", closefd=False), encoding="utf-8", errors="replace", write_through=True
+        )
+
+    def capture(self, path: str) -> None:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_APPEND, 0o644)
+        os.dup2(fd, 1)
+        os.dup2(fd, 2)
+        os.close(fd)
+
+    def release(self) -> None:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(self.saved[0], 1)
+        os.dup2(self.saved[1], 2)
+
+
+def _run(message: dict[str, Any], namespace: dict[str, Any], streams: _Streams) -> dict[str, Any]:
+    name = f"<cell {message['id']}>"
+    code: str = message["code"]
+    linecache.cache[name] = (len(code), None, code.splitlines(keepends=True), name)
+    namespace["robot"]._cell = message["id"]  # noqa: SLF001
+    namespace["show"].begin()
+    streams.capture(message["output"])
+    error: str | None = None
+    value: str | None = None
+    try:
+        tree = ast.parse(code, name)
+        last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
+        exec(compile(tree, name, "exec"), namespace)  # noqa: S102
+        if last is not None:
+            result = eval(compile(ast.Expression(last.value), name, "eval"), namespace)  # noqa: S307
+            value = None if result is None else repr(result)
+    except SyntaxError as exc:
+        error = "".join(traceback.format_exception_only(type(exc), exc)).rstrip()
+    except BaseException as exc:
+        own = [frame for frame in traceback.extract_tb(exc.__traceback__) if frame.filename == name]
+        error = (
+            "Traceback (most recent call last):\n"
+            + "".join(traceback.format_list(own))
+            + "".join(traceback.format_exception_only(type(exc), exc))
+        ).rstrip()
+    finally:
+        namespace["robot"]._cell = 0  # noqa: SLF001
+        streams.release()
+    shower = namespace["show"]
+    return {"error": error, "value": value, "images": shower.shown, "unshown": shower.unshown}
+
+
+if __name__ == "__main__":
+    main()
