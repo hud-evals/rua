@@ -1,41 +1,58 @@
 ---
 title: "Direct Control"
-description: "Reference for Direct Control standard v0.2: the move tools, keyframe fields, replies, vetoes, and settings."
+description: "Reference for Direct Control standard v0.2: the move tool, spaces, replies, vetoes, and settings."
 icon: "hand-pointer"
 ---
 
-**Direct Control** is the standard that serves a robot's action space to an agent as move tools. The idea is in [Direct Control](/interfaces/direct-control), and the setup is in the [guide](/guides/direct-control).
+**Direct Control** is the standard that serves a robot's action space to an agent as one move tool. The idea is in [Direct Control](/interfaces/direct-control), and the setup is in the [guide](/guides/direct-control).
 
 ## Tools
 
-Each tool takes `waypoints`, a list of keyframes, and an optional `note`.
+`move` takes `keyframes`, a list, and an optional `note`. Each keyframe has `t` and names body parts. A **part** has one space, fixed for the run by the robot's spec, and the schema lists each part with its dimensions and ranges.
 
-| Tool | Target | Keyframe fields |
-|------|--------|-----------------|
-| `move_to` | Absolute hand pose | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw`, `grip` |
-| `move_joints` | Absolute joint angles | `t`, one field per joint, `grip` |
-| `move_by` | Hand pose change from the start of the call | `t`, `x`, `y`, `z`, `roll`, `pitch`, `yaw`, `grip` (absolute) |
-| `done` | Ends the episode | `reason`. Served only when notes are on. |
+| Space | A part's value | Dimensions |
+|-------|----------------|------------|
+| `ee_abs` | Hand pose at `t` | `x`, `y`, `z`, `roll`, `pitch`, `yaw` |
+| `ee_delta` | Hand pose change from the pose at the call start | `x`, `y`, `z`, `roll`, `pitch`, `yaw` |
+| `joint_abs` | Joint angles at `t` | `j1`, `j2`, and so on |
+| `grip` | Closure at `t`, a bare number from 0 (open) to 1 (closed) | none |
+| `base_vel` | Base velocity at `t`, ramping linearly between keyframes | `vx`, `vy`, `vz`, `wz`, as the robot lists them |
+| `base_abs` | Base pose at `t` in the odom frame | `x`, `y`, `yaw` |
 
-A field a keyframe leaves out keeps its previous value, and `grip` holds its last command. There is no `wait` tool.
+```json
+{"keyframes": [{"t": 2.0, "arm": {"z": 0.15}, "gripper": 1.0}], "note": "the cube is below the hand"}
+```
+
+| Other tool | Effect |
+|------------|--------|
+| `done` | Ends the episode. It takes `reason` and is served only when notes are on. |
+| `hindsight` | Served only when `hindsight` is on. It asks what was hard and what did not work. |
+
+A part or dimension a keyframe leaves out holds, and so does one set to null. A grip part keeps its last command. All parts share one clock, so everything named at one `t` arrives together. There is no `wait` tool.
 
 | Quantity | Convention |
 |----------|------------|
 | Frame | Robot base: x forward, y left, z up |
 | Position | Metres |
-| Angles | Degrees. Roll, pitch, and yaw about the fixed base axes X, Y, then Z |
+| Angles | Degrees. Roll, pitch, and yaw about the fixed base axes X, Y, then Z. A yaw or roll that wraps takes the shortest turn. |
 | `grip` | 0 open to 1 closed |
 
-`t` is seconds from the start of the call, and speed is distance over time. The path is one smooth curve through every keyframe that rests only at the last.
+`t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A `base_vel` part ramps linearly instead, from the measured velocity. The next call starts from the measured velocity.
 
 ## Replies and vetoes
 
-A reply holds an image per camera for each frame in the history, the measured state, and the gap to the target. A move ends when its last setpoint plays, and the next one starts from the measured pose.
+A reply opens with a JSON block, then a caption and an image per camera for each frame in the history.
+
+```json
+{"status": "completed", "elapsed_s": 2.0, "steps": 30, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3, "y": 0.0, "z": 0.15, "roll": -180.0, "pitch": -0.3, "yaw": 0.0}, "gap": {"pos_mm": 0.5, "rot_deg": 0.3}}, "gripper": {"grip": 0.94, "gap": 0.06}}}
+```
+
+`status` is `completed`, `cut_short`, `refused`, `vetoed` or `ended`. `reason` is set on a refusal or veto, and `settle` when `settle` is on. Each part reports its measured state, and the gap to its target when it had one. A move ends when its last setpoint plays, and the next one starts from the measured state.
 
 | Case | Result |
 |------|--------|
-| Bad call | Refused. The arm holds, and the reply gives the reason. |
-| Joint limit, self-collision, or speed limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed veto gives the minimum feasible time. |
+| Bad call | Refused. The arm holds, and the reason names the part and keyframe. A schema error names its path, such as `keyframes/1/arm/x`. |
+| Joint limit, self-collision, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed or acceleration veto gives the minimum feasible time. |
 | Move reaches the seconds limit | Cut short at the limit, and the reply says so. |
 | The episode ends | The call that ends it plays up to that tick and says the episode ended. Any later call plays nothing, and its reply says the episode has ended. |
 
@@ -48,11 +65,10 @@ A reply holds an image per camera for each frame in the history, the measured st
 | `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
 | `frame_history` | `(-14, -7, 0)`: 14, 7, and 0 control steps ago. `frame_unit` is `steps`, or `seconds`. |
 | `max_call_s` | 10 s |
-| `max_keyframes` | 20 |
-| `default_speed` | 0.1: a tenth of a dimension's range per second. It sets the time when `t` is left out. |
-| `notes` | On. A keyframe call takes a `note`, and the `done` tool is served. |
+| `max_keyframes` | 10 |
+| `notes` | On. `move` takes a `note`, and the `done` tool is served. |
 | `hindsight` | Off. When on, `done` also asks what was hard and what did not work. |
-| `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees, rests short for 1.5 s, or 3 s pass. |
+| `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
 
 `image_turns` is not a setting. It is an argument of `rua.agents.create_direct_agent`, which keeps the images of the last 10 turns by default and works with Claude agents only today.
 
