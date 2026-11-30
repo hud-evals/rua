@@ -4,7 +4,7 @@ description: "Let an LLM drive a robot: attach DirectControl to an endpoint so t
 icon: "hand-pointer"
 ---
 
-This guide outlines how to let an LLM drive a robot. `DirectControl` reads the robot's contract and serves its action space as one MCP `move` tool, following [Direct Control](/interfaces/direct-control).
+This guide outlines how to let an LLM drive a robot. `DirectControl` serves an embodiment's parts as one MCP `move` tool, following [Direct Control](/interfaces/direct-control). The steps serve one arm, and a [later section](#two-arms) serves two.
 
 <Steps>
 <Step title="Write a single-env bridge">
@@ -64,5 +64,90 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` reads the r
   ```
 </Step>
 </Steps>
+
+## Two arms
+
+A robot with several arms is served the same way. `contract_arms` builds one `ContractEmbodiment` per arm from a contract whose action columns are named `<arm>.<column>`, and `Composite` joins them into one robot with the parts `left_arm`, `left_hand`, `right_arm` and `right_hand`. Save the bridge as `sim.py`:
+
+```python sim.py
+import numpy as np
+
+from rua.environment import RobotBridge
+
+NAMES = ["left.x", "left.y", "left.grip", "right.x", "right.y", "right.grip"]
+
+CONTRACT = {
+    "control_rate": 10,
+    "features": {
+        "observation/image": {"role": "observation", "type": "rgb"},
+        "observation/state": {"role": "observation", "names": NAMES},
+        "action": {
+            "role": "action",
+            "type": "ee_abs",
+            "names": NAMES,
+            "stats": {"min": [-1.0, -1.0, 0.0] * 2, "max": [1.0, 1.0, 1.0] * 2},
+        },
+    },
+}
+
+HOME = np.array([0.0, 0.3, 0.0, 0.0, -0.3, 0.0])
+
+
+class TwoArms(RobotBridge):
+    """Two grippers that track their commands. Success is both at x >= 0.5, closed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.contract = CONTRACT
+        self.state = HOME.copy()
+
+    def reset(self, **task_args) -> str:
+        self.state = HOME.copy()
+        self.success = False
+        return "move both grippers to x = 0.5, then close them"
+
+    def step(self, action) -> None:
+        self.state = np.asarray(action[0], dtype=np.float64)
+        arms = self.state.reshape(2, 3)
+        self.success = bool(np.all(arms[:, 0] >= 0.5) and np.all(arms[:, 2] >= 0.9))
+
+    def get_observation(self):
+        data = {
+            "observation/image": np.zeros((1, 64, 64, 3), dtype=np.uint8),
+            "observation/state": self.state[None].astype(np.float32),
+        }
+        return data, np.array([self.success])
+```
+
+In `env.py`, the embodiment is the only change. The hooks and the template are the same, with `TwoArms` in place of `PointArm`:
+
+```python env.py
+from rua.embodiments.composite import contract_arms
+from rua.environment import DirectControl, RobotEndpoint
+from sim import CONTRACT, TwoArms
+
+sim = RobotEndpoint(TwoArms).attach(env)
+robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5})
+DirectControl(robot).attach(sim)
+```
+
+One keyframe can now move both arms, and every part shares its clock:
+
+```python
+result = await control.call_tool(
+    "move",
+    {
+        "keyframes": [
+            {"t": 2.0, "left_arm": {"x": 0.5}, "right_arm": {"x": 0.5}},
+            {"t": 3.0, "left_hand": 1.0, "right_hand": 1.0},
+        ],
+        "note": "both grippers reach x = 0.5, then close",
+    },
+)
+```
+
+The reply lists all four parts. Its status is `ended`, because the task succeeds while the second keyframe plays.
+
+`contract_arms` checks each arm on its own, so nothing vetoes one arm hitting the other. Say in the task prompt that the arms can collide. Arms in different spaces, and the other options, are in the [reference](/reference/direct-control#composite).
 
 The agent now has `move` and replies as described in the [reference](/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.

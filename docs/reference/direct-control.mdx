@@ -14,7 +14,7 @@ icon: "hand-pointer"
 |-------|----------------|------------|
 | `ee_abs` | Hand pose at `t` | `x`, `y`, `z`, `roll`, `pitch`, `yaw` |
 | `ee_delta` | Hand pose change from the pose at the call start | `x`, `y`, `z`, `roll`, `pitch`, `yaw` |
-| `joint_abs` | Joint angles at `t` | `j1`, `j2`, and so on |
+| `joint_abs` | Joint values at `t`, in degrees (metres for a prismatic joint) | Any names the robot gives: `j1`, `j2`, and so on for an arm, `FFJ1` for a finger, `lift` for a torso |
 | `grip` | Closure at `t`, a bare number from 0 (open) to 1 (closed) | none |
 | `base_vel` | Base velocity at `t`, ramping linearly between keyframes and down to zero after the last | `vx`, `vy`, `vz`, `wz`, as the robot lists them |
 | `base_abs` | Base pose at `t` in the odom frame | `x`, `y`, `yaw` |
@@ -25,7 +25,7 @@ icon: "hand-pointer"
 
 | Other tool | Effect |
 |------------|--------|
-| `done` | Ends the episode. It takes `reason` and is served only when notes are on. |
+| `done` | Ends the agent's moves: a later `move` is refused. It takes `reason` and is served only when notes are on. |
 | `hindsight` | Served only when `hindsight` is on. It asks what was hard and what did not work. |
 
 A part or dimension a keyframe leaves out holds, and so does one set to null. A position part or dimension the whole call leaves out keeps its last command, not the measured value, so a closed hand stays closed and an arm that sags under load does not drift down call by call. An `ee_delta` offset left out stays at zero. A `base_vel` part or dimension the call leaves out ramps down to zero. All parts share one clock, so everything named at one `t` arrives together. There is no `wait` tool.
@@ -44,17 +44,32 @@ A part or dimension a keyframe leaves out holds, and so does one set to null. A 
 A reply opens with a JSON block, then a caption and an image per camera for each frame in the history.
 
 ```json
-{"status": "completed", "elapsed_s": 2.0, "steps": 30, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3, "y": 0.0, "z": 0.15, "roll": -180.0, "pitch": -0.3, "yaw": 0.0}, "gap": {"pos_mm": 0.5, "rot_deg": 0.3}}, "gripper": {"grip": 0.94, "gap": 0.06}}}
+{"status": "completed", "elapsed_s": 2.0, "steps": 30, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3005, "y": 0.0, "z": 0.1501, "roll": -180.0, "pitch": -0.3, "yaw": 0.0}, "joints": {"j1": 0.0, "j2": 106.1, "j3": 99.6, "j4": -83.2, "j5": -0.0, "j6": 0.0}, "gap": {"pos_mm": 0.5, "rot_deg": 0.3}}, "gripper": {"grip": 0.94, "gap": 0.06}}}
 ```
 
-`status` is `completed`, `cut_short`, `refused`, `vetoed` or `ended`. `reason` is set on a refusal or veto, and `settle` when `settle` is on. Each part reports its measured state, and the gap to its target when it had one. Readouts of something no part commands, such as a legged robot's trunk, go under `state`. A move ends when its last setpoint plays, and the next one starts from the measured state.
+`status` is `completed`, `cut_short`, `refused`, `vetoed` or `ended`. `reason` is set on a refusal or veto, and `settle` when `settle` is on. Each part reports its measured state, and the gap to its target when the call named it. A robot with several arms reports every part in the same reply, under the names the spec gives:
+
+```json
+{"status": "completed", "elapsed_s": 3.0, "steps": 30, "parts": {"left_arm": {"frame": "base", "pose": {"x": 0.4, "y": 0.2, "z": 0.3}, "gap": {"pos_mm": 0.0}}, "left_hand": {"grip": 1.0, "gap": 0.0}, "right_arm": {"frame": "base", "pose": {"x": 0.5, "y": -0.3, "z": 0.2}, "gap": {"pos_mm": 0.0}}, "right_hand": {"grip": 0.5, "gap": 0.0}}}
+```
+
+Readouts of something no part commands, such as a legged robot's trunk, go under `state`. A move ends when its last setpoint plays, and the next one starts from the measured state.
 
 | Case | Result |
 |------|--------|
-| Bad call | Refused with a JSON reply and the camera frames, not a tool error. The arm holds, and the reason names the part and keyframe. A schema error names its path, such as `keyframes/1/arm/x`. |
-| Joint limit, self-collision, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. A speed or acceleration veto names the part, keyframe and limit (`position`, `rotation`, `linear` for a base's velocities, or a dimension) and gives the minimum feasible time, rounded up to the hundredth of a second. |
-| Move reaches the seconds limit | Cut short at the limit, and the reply says so. |
-| The episode ends | The call that ends it plays up to that tick and says the episode ended. Any later call plays nothing, and its reply says the episode has ended. |
+| Bad call: an unknown part or dimension, a value outside the schema's range, a missing `t`, a `t` that is not above the previous one, more than `max_keyframes` keyframes | Refused with a JSON reply and the camera frames, not a tool error. Nothing plays and the robot holds. A schema error names its path, such as `keyframes/1/arm/x`. Every other reason names the part and keyframe, such as `keyframe 2: t=1 must be above the previous keyframe's 2.` Paths count keyframes from 0 and these reasons count from 1. |
+| A call after `done` | Refused: no more moves are accepted. |
+| Joint limit, self-collision, unreachable pose, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. The embodiment decides which of these it can check. A speed or acceleration veto names the part, keyframe and limit (`position`, `rotation`, `linear` for a base's velocities, or a dimension) and gives the minimum feasible time, rounded up to the hundredth of a second. |
+| A contract arm's controller limit | Vetoed when a row would leave the controller's declared limits, for example a step above the per-step limit of a delta controller. The reason names the part, keyframe, dimension and step. There is no minimum time. |
+| A contract arm that reads past a limit | Played, with the rows clipped. See [clipping](#clipping). |
+| Move reaches the seconds limit | Cut short at `max_call_s`, and the reply says so. Keyframes after the limit are not refused: the call plays up to the limit, and the next call starts from the measured state. |
+| The episode ends | The call that ends it plays up to that tick and says the episode ended, for example when the task succeeds mid-move. Any later call plays nothing, and its reply says the episode has ended. |
+
+The speed check runs on the whole curve, not on the average speed between keyframes. A move from rest to rest peaks at 1.5 times its average speed, so a move can be vetoed when distance divided by time looks within the limit. With several parts, the first part to fail vetoes the call for all of them, and the reason names that part.
+
+### Clipping
+
+A contract arm checks its controller rows against the limits its contract declares. An absolute column that already reads past a limit, such as a joint that drifted slightly beyond it, does not make every call fail: the check allows the column as far out as it is, so a call can move it back inside. The rows sent to the controller are then clipped into the declared limits, which the controller enforces anyway, so no row is ever outside them. A column that reads inside its limits is never clipped, because a row outside them is vetoed instead. A `ContractEmbodiment` clips only the columns a call can set.
 
 ## Robot specs
 
@@ -65,6 +80,88 @@ A part's hand position (`x`, `y`, `z`) or base velocity (`vx`, `vy`, `vz`, named
 Limits stop only motion that is dangerous or that the controller cannot carry out. Set each to the robot's rated maximum or to what its controller can actually track, whichever is lower, and never to a cautious comfort value. A slow limit makes the agent slow, and a benchmark then measures the limit, not the agent.
 
 Hand joints take Shadow Hand names: a finger, `TH`, `FF`, `MF`, `RF` or `LF`, then `J` and a number counted from the tip, so `FFJ1` is the index fingertip joint. A hand with fewer joints uses the numbers of the joints it has. `rua.environment.control.finger_joint("FF", 1)` returns `FFJ1`.
+
+A spec has a robot class from `rua.environment.control.CLASSES`: `single_arm`, `bimanual`, `dexterous_arm`, `complex_upper_body`, `simple_mobile_base`, `articulated_mobile_base`, `drone`, `mobile_manipulator` and `humanoid`. A class outside the list raises a `ValueError`. The class and the `reference` string, which says how the robot is commanded (`ee_abs`, or `base_vel + ee_abs`), are labels: neither changes what a call can do, and the agent is not shown either. The [interface page](/interfaces/direct-control#every-robot-one-tool) shows a call for each class.
+
+## Embodiments
+
+An **embodiment** is the one object that knows a robot. `DirectControl(embodiment)` serves the `move` tool for it, and a new robot is a new class with these four methods.
+
+| Method | What it does |
+|--------|--------------|
+| `spec()` | Returns the `RobotSpec`: the parts and the space each is commanded in. |
+| `measure(state)` | Returns each part's value in its own dimensions, from an observation's state. |
+| `report(state)` | Returns extra readouts per part, such as a hand pose for an arm commanded in joints. |
+| `realize(curve, measured)` | Returns the controller rows for the whole robot, or the first `Veto`. The curve has every part's setpoints, so a check can span parts. |
+
+Values are in metres, radians and a grip from 0 open to 1 closed. rua ships three embodiments:
+
+| Embodiment | Robot | What it checks |
+|------------|-------|----------------|
+| `rua.embodiments.yam.YamEmbodiment(reference="ee_abs")` | One YAM arm and gripper, modelled in full. `reference` is `ee_abs`, `ee_delta` or `joint_abs`. | Reach, joint limits, self-collision and joint speed, on top of the shared speed check. |
+| `rua.embodiments.contract.ContractEmbodiment` | One arm known only by its contract. | The contract's action bounds and the speed limits you give it. It has no model of the arm, so it cannot veto an unreachable pose or a self-collision. |
+| `rua.embodiments.composite.Composite` | Several embodiments served as one robot, such as two arms. | What each member checks, on its own. |
+
+### Composite
+
+`Composite` gives a robot with several limbs one spec and one clock. Each member keeps its own embodiment and fills its own columns of the controller's action. The members' parts are renamed `<member>_<part>`, and a single arm's `gripper` becomes `hand`. Two contract arms named `left` and `right` give `left_arm`, `left_hand`, `right_arm` and `right_hand`, listed in the order the members are given.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `members` | `Mapping[str, Embodiment]` | Each member's embodiment by part prefix, at least two. |
+| `columns` | `Mapping[str, Sequence[int]]` | The robot's action columns each member's rows fill. Together they cover every column once. |
+| `robot_class` | `str` | The class the spec shows. Default `bimanual`. |
+
+The spec's `reference` joins the members' references, so an arm in joints beside an arm in hand pose reads `joint_abs + ee_abs`. A veto from one member leads with the robot's part name, such as `left_arm, keyframe 1: x would need a step of 0.0228 at step 2, outside the controller's limits of -0.02 to 0.02.`, and keeps its minimum time.
+
+<Warning>
+Each member is checked alone, so `Composite` has no arm against arm collision check. A robot whose members are known only by their contracts has no model to check one with. Say in the task prompt that the arms can collide.
+</Warning>
+
+`contract_arms` builds a `Composite` of one `ContractEmbodiment` per arm from a contract whose action columns are named `<prefix>.<column>`, such as `left.x` or `right.grip`:
+
+```python
+from rua.embodiments.composite import contract_arms
+
+robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5})
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `contract` | `Mapping` | The robot contract. Every action column is named `<prefix>.<column>`. |
+| `arms` | `Mapping[str, str] \| None` | Each arm's contract prefix by part prefix, in the order the parts are listed, such as `{"left": "B", "right": "A"}`. Default: the contract's prefixes, in column order. |
+| `state` | `Callable \| None` | Maps the observation's state to the whole robot's pose in the action's layout. Each arm reads its own columns of it. Default: the one state vector as wide as the action. |
+| `base_from_native` | `NDArray \| None` | One 4 by 4 transform to the base frame that every arm shares. |
+| `gripper` | `tuple[float, float] \| Mapping \| None` | Required. The controller's `(open, closed)` values of the grip column, for every arm or per part prefix, or `None` when no arm has one. |
+| `max_speed` | `Mapping` | Required. Starting speed limits, for every arm or per part prefix: `position` (m/s), `rotation` and `joint` (rad/s), and optionally `grip` (per second). |
+| `space` | `SpaceKind \| Mapping \| None` | The arms' space, for every arm or per part prefix. See `ContractEmbodiment`. |
+| `robot_class` | `str` | Default `bimanual`. |
+
+A column without a prefix, or an arm without a column, raises a `ValueError` that names it. Arms may differ in space, for example one in joints and one in hand pose: build each `ContractEmbodiment` and pass them to `Composite` with their `columns`.
+
+### ContractEmbodiment
+
+`ContractEmbodiment` reads the contract's action to decide what the agent can move, and converts between the interface's frame and units and the controller's. The action's bounds are its `limits`, or its `stats` when it has none.
+
+| Action kind (`state_type`) | Arm space | Controller rows |
+|----------------------------|-----------|-----------------|
+| `EE_ABS_POSE`, `EE_ABS_POS` | `ee_abs`, or `ee_delta` with `space=` | Absolute hand targets |
+| `EE_DEL_POSE`, `EE_DEL_POS` | `ee_abs`, or `ee_delta` with `space=` | Each step of the curve as the difference from the step before. A rotation is the world-frame change. |
+| `JOINT_ABS_POS` | `joint_abs`, joints named `j1` to `jN` | Absolute joint targets |
+
+Any other kind raises a `ValueError` that lists the supported ones. The arm is the part `arm`, and a grip column adds the part `gripper`.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `contract` | `Mapping` | The robot contract, as the bridge publishes it. |
+| `state` | `Callable \| None` | Maps the observation's state to the robot's pose in the action's own layout. Default: the one state vector as wide as the action. A delta contract needs it when none is. |
+| `base_from_native` | `NDArray \| None` | A 4 by 4 transform from the controller's world frame to the ROS base frame. Default: the same frame. |
+| `gripper` | `tuple[float, float] \| None` | The controller's `(open, closed)` values of the grip column. Required when the action has one. |
+| `max_speed` | `Mapping[str, float]` | Required. Starting speed limits by quantity: `position` (m/s), `rotation` and `joint` (rad/s), and optionally `grip` (per second). A quantity the action needs must be present. |
+| `space` | `SpaceKind \| None` | The arm's space, from the table above. |
+| `dims` | `list[str] \| None` | The dimensions a call may name, by interface or contract name. The columns it leaves out hold. Needed when the action has a column with no standard name. |
+
+A contract arm serves one end effector, and a contract with two raises a `ValueError`. A contract that states only changes gives no workspace, so absolute calls to it stay within 1 m of the base origin.
 
 ## Settings
 
@@ -77,7 +174,7 @@ Hand joints take Shadow Hand names: a finger, `TH`, `FF`, `MF`, `RF` or `LF`, th
 | `max_call_s` | 10 s |
 | `max_keyframes` | 10 |
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |
-| `hindsight` | Off. When on, `done` also asks what was hard and what did not work. |
+| `hindsight` | Off. When on, a `hindsight` tool is served that asks what was hard and what did not work. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
 
 `image_turns` is not a setting. It is an argument of `rua.agents.create_direct_agent`, which keeps the images of the last 10 turns by default and works with Claude agents only today.
