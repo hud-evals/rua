@@ -62,11 +62,27 @@ class CellEnded(MoveError):
     __module__ = "robot"
 
 
-ERRORS: dict[str, type[MoveError]] = {
+class ServiceError(Exception):
+    """A model service gave no usable answer: it is down, it was too slow or it sent something
+    that does not match. ``service`` names it. The robot is unaffected and the kernel keeps
+    running, so the cell may carry on without it."""
+
+    __module__ = "robot"
+    service: str | None = None
+
+    def __init__(self, reason: str, **extra: Any) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        for name, value in extra.items():
+            setattr(self, name, value)
+
+
+ERRORS: dict[str, type[Exception]] = {
     "Refused": Refused,
     "Vetoed": Vetoed,
     "EpisodeOver": EpisodeOver,
     "CellEnded": CellEnded,
+    "ServiceError": ServiceError,
 }
 
 
@@ -181,6 +197,7 @@ class Robot:
     EpisodeOver = EpisodeOver
     CellEnded = CellEnded
     MoveError = MoveError
+    ServiceError = ServiceError
 
     def __init__(self, path: str, enabled: list[str]) -> None:
         self._path = path

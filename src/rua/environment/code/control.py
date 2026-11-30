@@ -38,7 +38,7 @@ from mcp.types import ImageContent, TextContent
 from PIL import Image
 
 from rua.capabilities import RobotClient
-from rua.environment.code import sandbox, wire
+from rua.environment.code import sandbox, services, wire
 from rua.environment.code.cameras import CameraSource, observed_cameras
 from rua.environment.code.settings import CodeSettings
 from rua.environment.code.step import Stepper, serve_step
@@ -89,9 +89,11 @@ async def serve_spec(control: CodeControl, args: dict[str, Any]) -> dict[str, An
 
 async def serve_observe(control: CodeControl, args: dict[str, Any]) -> dict[str, Any]:
     obs = await control.snapshot()
+    cameras = await control.calibrated_cameras(obs)
+    await services.add_learned_depth(control, cameras)
     return {
         "state": control.state_of(obs),
-        "cameras": await control.calibrated_cameras(obs),
+        "cameras": cameras,
         "t": len(control.recording.ticks) / control.rate,
         "step": len(control.recording.ticks),
         "ended": bool(obs["terminated"]),
@@ -119,6 +121,8 @@ REQUESTS: dict[str, Request] = {
     "move": Request(serve_move),
     # preview: "preview": Request(serve_preview, lambda s: s.preview),
     "step": Request(serve_step, lambda s: s.step),
+    "segment": Request(services.serve_segment, lambda s: "segment" in s.services),
+    "track": Request(services.serve_track, lambda s: "track" in s.services),
 }
 
 # The manual is these files of ``manual/``, joined in order, for the sections that are on.
@@ -128,6 +132,9 @@ MANUAL: list[tuple[str, Callable[[CodeSettings], bool]]] = [
     ("step", lambda s: s.step),
     ("cameras", lambda _settings: True),
     ("hybrid", lambda s: s.hybrid),
+    ("segment", lambda s: "segment" in s.services),
+    ("track", lambda s: "track" in s.services),
+    ("depth", lambda s: "depth" in s.services),
 ]
 
 
@@ -227,6 +234,7 @@ class CodeControl(DirectControl):
         self.camera_source = cameras
         super().__init__(embodiment, settings=self.code.control, robot=robot, name=name)
         self.sandbox_mode = sandbox.resolve(self.code.sandbox)
+        self.services = services.Services(self.code)
         self.workspace_root = workspace_root
         self.cells_run = 0
         self.kernels_started = 0
@@ -305,6 +313,7 @@ class CodeControl(DirectControl):
             self._session.close()
         self._session = None
         self._episodes += 1
+        self.services.reset()
         self.cells_run = 0
         self.kernels_started = 0
         self.move_tool_calls = 0
