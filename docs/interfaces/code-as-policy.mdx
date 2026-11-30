@@ -1,9 +1,130 @@
 ---
-title: "Code as Policy"
-description: "Coming soon: the agent writes code or calls helpers that pick the robot's motions."
+title: "Code Control"
+description: "Let an agent control a robot by writing Python: one kernel per episode, and the same checked moves as direct control."
 icon: "code"
 ---
 
-<Note>This page is coming soon.</Note>
+In code control, the agent writes Python. Each piece of code runs as a **cell** in a kernel that lives for the whole episode, and the code moves the robot with `robot.move`. That call takes the same keyframes as the `move` tool of [Direct Control](/interfaces/direct-control) and runs the same checks. Between moves the code can loop, branch, compute and look at images. No trained robot policy sits in between. The examples use one YAM arm on a table.
 
-In code as policy, the agent writes a short program, or calls ready-made helpers, and the code picks the motions. The agent can say "grasp the mug by its handle" instead of supplying every number, as it does in [Direct Control](/interfaces/direct-control).
+## One cell, then a look
+
+Each call runs one cell. The reply has what the cell printed, its error if it raised, the value of its last expression, and the state of every part. Images come back only when the cell asks for one with `show`. The agent reads the reply, then writes the next cell.
+
+## Two tools
+
+| Tool | What it does |
+|------|--------------|
+| `python(code, note)` | Runs one cell in the episode's kernel. |
+| `view_image(path)` | Shows an image the kernel saved, by its path. |
+
+`done` and `hindsight` are direct control's own tools and work the same way. There is no `move` tool. The agent moves the robot from inside a cell.
+
+## A kernel that lasts the episode
+
+Names, imports, threads and files in the working directory carry over from one cell to the next, so the agent can set up a helper once and use it for the rest of the episode. A new episode gets a new kernel and an empty working directory. Nothing carries over between episodes.
+
+Three names are ready in every cell: `robot`, `np` (numpy) and `show`. The agent may import anything installed in the env. A `MANUAL.md` file in the working directory documents every call, and the system prompt gives the robot's parts and ranges.
+
+## What the code can call
+
+| Call | What it does |
+|------|--------------|
+| `robot.spec` | The robot's parts with their ranges, units and frames, as the `move` tool states them. |
+| `robot.observe()` | The robot's state and every camera, now. It plays nothing. |
+| `robot.move(keyframes)` | Moves the robot and returns when the motion has ended, with a `MoveResult`. |
+| `show(image)` | Puts an image in the reply and saves it as `images/NNN.png`. |
+
+`robot.move` takes what `move` takes. Each keyframe has a time `t` in seconds from the start of the call and names the parts it moves, in metres and degrees, in the robot's base frame. The result has the call's `status`, `elapsed_s`, `steps`, and each part's measured state, with its `gap` to the target for the parts the call named.
+
+```python
+view = robot.observe()
+show(view.cameras["front"], "before")
+
+result = robot.move([{"t": 3.0, "arm": {"x": 0.35, "z": 0.15}}])
+print(result.arm["gap"])
+```
+
+## A move is checked like a direct control move
+
+A move that is malformed or asks for something the robot cannot do raises, and the robot does not move. `robot.Refused` means the call is outside what the spec allows. `robot.Vetoed` means the robot cannot do the motion as asked, such as one that is too fast, and its `min_duration_s` is the least time the call needs. Both carry the same reason text that direct control gives. The code can catch the error and try again, or let it end the cell and let the agent read it.
+
+```python
+try:
+    robot.move([{"t": 0.05, "arm": {"z": 0.15}}])
+except robot.Vetoed as veto:
+    print(veto.reason)
+    robot.move([{"t": veto.min_duration_s * 1.5, "arm": {"z": 0.15}}])
+```
+
+A retry with more time fixes a speed veto and not a joint limit or a pose out of reach. A cell can read the reason before it decides.
+
+## An example
+
+The agent below lifts a cube in three cells, as a scripted run does on the YAM sim. The first looks, the second moves above the cube, and the third lowers the hand, closes the gripper and lifts.
+
+```python
+# cell 1
+view = robot.observe()
+show(view.cameras["front"], "before")
+view.state["arm"]["pose"]
+```
+
+```python
+# cell 2
+robot.move([{"t": 3.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15,
+                               "roll": 180, "pitch": 0, "yaw": 0}, "gripper": 0.0}])
+```
+
+```python
+# cell 3
+robot.move([{"t": 2.0, "arm": {"z": 0.02}}])
+robot.move([{"t": 1.0, "gripper": 1.0}])
+robot.move([{"t": 2.0, "arm": {"z": 0.12}}])
+```
+
+The reply to cell 1 has the pose it returned, the state of the robot, and the image under its caption:
+
+```text
+Out: {'x': 0.3, 'y': 0.0, 'z': 0.12, 'roll': 180.0, 'pitch': 0.0, 'yaw': 0.0}
+{"elapsed_s": 0.0, "steps": 0, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3, "y": 0.0, "z": 0.12, "roll": 180.0, "pitch": 0.0, "yaw": 0.0}, "joints": {"j1": 0.0, "j2": 105.8, "j3": 92.3, "j4": -76.5, "j5": 0.0, "j6": -0.0}}, "gripper": {"grip": 0.0}}}
+image images/001.png: before
+```
+
+Cell 3 played three moves in one call to `python`, so its body says `"elapsed_s": 5.0, "steps": 75`. A cell that raises ends with a traceback of its own lines and the reason. Here the hand is at x 0.35, z 0.15 and a cell asks for z 0.3 in 0.1 s:
+
+```text
+Traceback (most recent call last):
+  File "<cell 3>", line 1, in <module>
+    robot.move([{'t': 0.1, 'arm': {'z': 0.3}}])
+robot.Vetoed: arm, keyframe 1: position moves too fast between t=0 s and t=0.1 s, peak 2.25 against a limit of 0.5 m/s. Give that segment at least 0.46 s instead of 0.10 s. With every segment that is too fast stretched the same way, the whole call lasts at least 0.46 s instead of 0.10 s.
+```
+
+## Seeing
+
+The agent sees an image only when a cell calls `show`, which puts it in the reply under a caption that names its saved path. The agent's context keeps the most recent images. Older ones stay on disk, and `view_image` brings one back. A long reply is cut in the middle and the full text is saved in `outputs/`, and the reply names the file.
+
+## Pixels to world points
+
+An env can give its cameras calibration. Then each `Camera` from `robot.observe()` also has `K` (the intrinsics), `pose` (camera to world) and `depth`, so code can turn a pixel into a point the robot can move to. This cell finds the red cube in the front camera and returns its position in the robot's base frame:
+
+```python
+cam = robot.observe().cameras["front"]
+r, g = cam.rgb[:, :, 0].astype(int), cam.rgb[:, :, 1].astype(int)
+ys, xs = np.nonzero((r > 90) & (r > 2 * g))
+u, v = xs.mean(), ys.mean()
+z = np.nanmedian(cam.depth[ys, xs])
+point = cam.pose @ np.append(np.linalg.inv(cam.K) @ [u, v, 1.0] * z, 1.0)
+print(point[:3])
+```
+
+The channels are cast to `int` first, because `uint8` arithmetic wraps. Depth is the distance to the nearest surface, so the point lies on the face of the cube toward the camera. A camera on the robot has a new `pose` in every observation, so read it from the observation whose image you use. A camera whose env gives no calibration has `None` in these fields.
+
+## Limitations
+
+- **A move blocks.** `robot.move` returns when the motion has ended, so the code cannot react to a change in the scene mid-move. Look between moves, as in direct control.
+- **No sandbox yet.** The kernel is a plain child process in the env's container, with a cleaned environment and no env tokens. Code in a cell can read the env's files and reach the robot's loopback ports. The container is the isolation.
+- **Calibration comes from the env.** An env that supplies none leaves a camera's `depth`, `K` and `pose` as `None`, and the code locates objects from the image alone.
+- **Long cells.** A cell that runs past `cell_timeout_s`, 300 s by default, is interrupted.
+- **Same open limits as direct control.** The agent is not told a budget, a turn count or a time limit. Dynamic scenes and reaction are open.
+
+For the setup, see the [guide](/guides/code-control). For every field and setting, see the [reference](/reference/code-control).
