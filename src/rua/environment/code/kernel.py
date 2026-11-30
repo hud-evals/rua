@@ -19,6 +19,7 @@ import os
 import signal
 import socket
 import sys
+import threading
 import traceback
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,9 @@ def main() -> None:
     parser.add_argument("--workspace", required=True)
     parser.add_argument("--socket", required=True)
     parser.add_argument("--channel-fd", type=int, required=True)
+    parser.add_argument("--interrupt-fd", type=int, required=True)
+    parser.add_argument("--memory-mb", type=int, default=0, help="data segment cap, 0 for none")
+    parser.add_argument("--file-mb", type=int, default=0, help="largest file written, 0 for none")
     parser.add_argument("--enabled", required=True, help="the requests the control serves")
     parser.add_argument("--max-images", type=int, required=True)
     args = parser.parse_args()
@@ -45,7 +49,9 @@ def main() -> None:
     sys.path.insert(0, str(workspace))
     os.chdir(workspace)
     signal.signal(signal.SIGINT, signal.default_int_handler)
+    _limit(args.memory_mb, args.file_mb)
     channel = socket.socket(fileno=args.channel_fd)
+    _interruptible(socket.socket(fileno=args.interrupt_fd))
 
     served = args.enabled.split(",")
     handle = robot.Robot(args.socket, served)
@@ -69,6 +75,33 @@ def main() -> None:
             wire.send(channel, reply)
         except KeyboardInterrupt:
             continue
+
+
+def _limit(memory_mb: int, file_mb: int) -> None:
+    """Cap this process's memory and file size. Both limits are hard, so a cell cannot lift them.
+    Memory is the data segment, so an allocation past it raises ``MemoryError`` in the cell."""
+    import resource  # noqa: PLC0415
+
+    for which, megabytes in ((resource.RLIMIT_DATA, memory_mb), (resource.RLIMIT_FSIZE, file_mb)):
+        if megabytes > 0:
+            resource.setrlimit(which, (megabytes << 20, megabytes << 20))
+    if memory_mb > 0 or file_mb > 0:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def _interruptible(interrupts: socket.socket) -> None:
+    """Raise ``KeyboardInterrupt`` in the main thread for each byte the control sends.
+
+    The control cannot signal a kernel under a pid namespace, so it asks over a socket instead.
+    """
+    main = threading.main_thread().ident
+    assert main is not None
+
+    def listen() -> None:
+        while interrupts.recv(1):
+            signal.pthread_kill(main, signal.SIGINT)
+
+    threading.Thread(target=listen, daemon=True, name="interrupts").start()
 
 
 class _Streams:
