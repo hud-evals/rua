@@ -43,6 +43,14 @@ def overview(settings: CodeSettings, spec: RobotSpec) -> str:
         "at the cameras with `show` before you decide where to move. The tool `view_image` shows "
         "a saved image again.",
     ]
+    if settings.hybrid:
+        paragraphs.append(
+            "The tool `move` is also yours. It takes the keyframes `robot.move` takes and moves "
+            "the robot the same way, and its reply has the robot's state and what the cameras "
+            "see. Use it for a motion that needs no code, and `python` for the rest. Each one "
+            "starts where the other stopped. A `move` that is refused or vetoed comes back as a "
+            "reply with its reason, and the robot does not move."
+        )
     if settings.control.notes:
         paragraphs.append(
             "Give each cell a short note saying what you see and why you chose it. When the "
