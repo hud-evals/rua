@@ -121,6 +121,17 @@ class MoveResult:
 
 
 @dataclass(frozen=True)
+class StepResult:
+    """The robot after one step: ``state`` as in an ``Observation``, ``step`` the ticks played,
+    ``t`` the episode seconds and ``ended`` whether the episode has ended."""
+
+    state: dict[str, Any]
+    step: int
+    t: float
+    ended: bool = False
+
+
+@dataclass(frozen=True)
 class Spec:
     """The robot's parts with ranges, units and frames, the same text the move tool states."""
 
@@ -234,3 +245,13 @@ class Robot:
         """
         plain = json.loads(json.dumps(keyframes, default=_plain))
         return MoveResult(**self._call("move", keyframes=plain))
+
+    @request("step")
+    def step(self, targets: dict[str, Any]) -> StepResult:
+        """Play one control tick toward ``targets``, one keyframe without ``t``.
+
+        The tick is checked against the previous command, not the measured value. Raises
+        ``robot.Refused`` or ``robot.Vetoed`` and plays nothing when it is not allowed.
+        """
+        plain = json.loads(json.dumps(targets, default=_plain))
+        return StepResult(**self._call("step", targets=plain))
