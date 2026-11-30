@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, get_args
+from urllib.parse import urlsplit
 
 from rua.environment.control.settings import Settings
 
@@ -43,7 +44,15 @@ class CodeSettings:
 
     # hybrid: bool = False
 
-    # services: learned_depth: bool = False, track: bool = False
+    # services: segment_url, track, track_url, learned_depth, depth_url, service_timeout_s,
+    # service_retries
+    segment_url: str | None = None
+    track: bool = False
+    track_url: str | None = None
+    learned_depth: bool = False
+    depth_url: str | None = None
+    service_timeout_s: float = 60.0
+    service_retries: int = 2
 
     def __post_init__(self) -> None:
         if self.sandbox not in get_args(SandboxMode):
@@ -52,6 +61,26 @@ class CodeSettings:
             raise ValueError("cell_timeout_s must be positive")
         if self.output_chars < 1 or self.max_images_per_cell < 0:
             raise ValueError("output_chars must be at least 1 and max_images_per_cell at least 0")
+        for name in ("segment_url", "track_url", "depth_url"):
+            url = getattr(self, name)
+            if url is not None and urlsplit(url).scheme not in ("http", "https"):
+                raise ValueError(f"{name} must be an http or https URL")
+        if self.track and self.track_url is None:
+            raise ValueError("track needs track_url")
+        if self.learned_depth and self.depth_url is None:
+            raise ValueError("learned_depth needs depth_url")
+        if self.service_timeout_s <= 0 or self.service_retries < 0:
+            raise ValueError("service_timeout_s must be positive and service_retries at least 0")
+
+    @property
+    def services(self) -> dict[str, str]:
+        """The model services this control calls, by name: the ones with a URL that are on."""
+        found = {
+            "segment": self.segment_url,
+            "track": self.track_url if self.track else None,
+            "depth": self.depth_url if self.learned_depth else None,
+        }
+        return {name: url for name, url in found.items() if url is not None}
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> CodeSettings:
@@ -65,10 +94,19 @@ class CodeSettings:
                 continue
             try:
                 values[name] = parse(raw)
-                cls(**{name: values[name]})  # type: ignore[arg-type]
+                if name not in _NEEDS_URL:
+                    cls(**{name: values[name]})  # type: ignore[arg-type]
             except ValueError as error:
                 raise ValueError(f"{variable}={raw!r}: {error}") from error
         return cls(**values)  # type: ignore[arg-type]
+
+
+# A flag that needs another variable is checked with the others, once all are read.
+_NEEDS_URL = frozenset({"track", "learned_depth"})
+
+
+def _url(raw: str) -> str | None:
+    return raw.strip() or None
 
 
 def _flag(raw: str) -> bool:
@@ -88,5 +126,12 @@ _PARSERS = {
     # preview: "preview": _flag,
     "step": _flag,
     # hybrid: "hybrid": _flag,
-    # services: "learned_depth": _flag, "track": _flag,
+    # services: "segment_url" .. "service_retries"
+    "segment_url": _url,
+    "track": _flag,
+    "track_url": _url,
+    "learned_depth": _flag,
+    "depth_url": _url,
+    "service_timeout_s": float,
+    "service_retries": int,
 }

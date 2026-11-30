@@ -28,6 +28,13 @@ def test_the_defaults_are_the_plans() -> None:
         "output_chars": 20000,
         "max_images_per_cell": 8,
         "step": False,
+        "segment_url": None,
+        "track": False,
+        "track_url": None,
+        "learned_depth": False,
+        "depth_url": None,
+        "service_timeout_s": 60.0,
+        "service_retries": 2,
     }
 
 
