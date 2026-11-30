@@ -126,7 +126,8 @@ def test_the_minimum_duration_covers_only_the_fast_segment(start):
 
     assert isinstance(veto, Veto)
     assert veto.reason.startswith("arm, keyframe 1: pitch moves too fast between t=0 s and t=0.5 s")
-    assert "which needs at least 2.38 s" in veto.reason
+    assert "Give that segment at least 2.38 s instead of 0.50 s" in veto.reason
+    assert "the whole call lasts at least 4.5" in veto.reason
     assert veto.min_duration_s == pytest.approx(2.7 + 2.38 - 0.5, abs=0.02)
     assert veto.min_duration_s < 0.5 * 2.7 * 4.71
 

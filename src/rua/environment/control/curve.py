@@ -119,26 +119,27 @@ def _veto(
     column = columns[worst]
     dim = column.dim
     verb = "accelerates too hard" if accel or dim.unit.endswith("/s") else "moves too fast"
-    head = f"{column.part.name}: {dim.name} {verb}"
+    scale = math.degrees(1.0) if dim.is_angle else 1.0
+    unit = _per_second(dim.unit, 2 if accel else 1)
+    peak = f"peak {peaks[worst] * scale:.3g} against a limit of {limits[worst] * scale:.3g} {unit}"
     minimum = curve.duration * float(ratios[worst]) ** root * SPEED_MARGIN
+    call = f"the whole call lasts at least {minimum:.2f} s instead of {curve.duration:.2f} s"
+    reason = f"{column.part.name}: {dim.name} {verb}, {peak}. Slowed down, {call}."
     if curve.knots is not None and segments is not None:
         over = ((segments / limits) ** root).max(axis=1)
         lengths = np.diff(curve.knots)
         minimum = curve.duration + float((lengths * np.maximum(over * SPEED_MARGIN - 1, 0)).sum())
+        call = f"the whole call lasts at least {minimum:.2f} s instead of {curve.duration:.2f} s"
         slow = int((segments[:, worst] / limits[worst]).argmax())
         start, end = float(curve.knots[slow]), float(curve.knots[slow + 1])
         needed = (end - start) * float(over[slow]) * SPEED_MARGIN
-        head = (
+        reason = (
             f"{column.part.name}, keyframe {slow + 1}: {dim.name} {verb} between "
-            f"t={start:g} s and t={end:g} s, which needs at least {needed:.2f} s"
+            f"t={start:g} s and t={end:g} s, {peak}. Give that segment at least {needed:.2f} s "
+            f"instead of {end - start:.2f} s. With every segment that is too fast stretched "
+            f"the same way, {call}."
         )
-    scale = math.degrees(1.0) if dim.is_angle else 1.0
-    unit = _per_second(dim.unit, 2 if accel else 1)
-    return Veto(
-        f"{head}, peak {peaks[worst] * scale:.3g} against a limit of "
-        f"{limits[worst] * scale:.3g} {unit}. Allow at least {minimum:.2f} s in total.",
-        minimum,
-    )
+    return Veto(reason, minimum)
 
 
 def _per_second(unit: str, order: int) -> str:

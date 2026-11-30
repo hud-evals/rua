@@ -144,7 +144,7 @@ async def test_a_refusal_and_a_veto_send_no_rows_and_still_return_both_cameras(
     assert "keyframe 2: t=2 must be above the previous keyframe's 2" in refused["reason"]
     assert (vetoed["status"], vetoed["steps"]) == ("vetoed", 0)
     assert vetoed["reason"].startswith("arm, keyframe 1: x moves too fast")
-    assert "Allow at least" in vetoed["reason"]
+    assert "the whole call lasts at least" in vetoed["reason"]
     assert "gap" not in vetoed["parts"]["arm"]
 
 
@@ -170,7 +170,7 @@ async def test_a_vetoed_call_plays_when_replanned_at_the_minimum_time(
 ) -> None:
     agent, _ = await drive(world, tmp_path, move({"t": 0.3, "arm": {"y": 0.2}}))
     (vetoed,) = agent.bodies()
-    (minimum,) = re.findall(r"Allow at least ([\d.]+) s", vetoed["reason"])
+    (minimum,) = re.findall(r"the whole call lasts at least ([\d.]+) s", vetoed["reason"])
 
     agent, _ = await drive(world, tmp_path, move({"t": float(minimum), "arm": {"y": 0.2}}))
 
