@@ -14,7 +14,7 @@ from rua.environment.code import CodeControl, CodeSettings
 from rua.environment.control import Dim, Part, RobotSpec
 
 from .code_rig import CodeWorld, Runner, cell, code_env, replies
-from .sims import Arm, contract, lag, sim_env
+from .sims import Arm, contract, delayed, lag, sim_env
 from .test_base_velocity import Wheels
 
 if TYPE_CHECKING:
@@ -255,6 +255,20 @@ async def test_a_velocity_part_keeps_its_velocity_and_is_at_zero_after_the_cell_
     assert first.body["steps"] == 12
     assert second.body["steps"] == 0
     assert len(control.recording.ticks) == 12
+
+
+async def test_a_cell_that_ends_on_a_zero_step_still_waits_for_a_late_base_to_stop(
+    tmp_path: Path,
+) -> None:
+    sim = Arm(contract("joint_pos", [-0.5, -2.0], [0.5, 2.0], ["vx", "wz"]), follow=delayed(3))
+    code = "for v in (0.04, 0.08, 0.04, 0.0):\n    robot.step({'base': {'vx': v}})"
+    async with fake_env(sim, Wheels(), tmp_path, STEP) as (run, _):
+        agent, _ = await run(cell(code))
+
+    assert [row[0] for row in sim.actions][:4] == pytest.approx([0.04, 0.08, 0.04, 0.0])
+    assert len(sim.actions) > 4
+    assert abs(float(sim.state[0])) < 0.05 * 0.5
+    assert replies(agent)[0].body["steps"] == len(sim.actions)
 
 
 async def test_with_the_flag_off_there_is_no_step_and_the_manual_does_not_mention_it(

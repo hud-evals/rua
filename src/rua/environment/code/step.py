@@ -109,7 +109,7 @@ class Stepper:
         control = self.control
         spec = control._spec  # noqa: SLF001
         ramp = spec.velocity
-        if not ramp.any() or not self._held(np.zeros(len(spec.columns)))[ramp].any():
+        if not ramp.any() or self._recording is not control.recording:
             return []
         try:
             async with control._lock:  # noqa: SLF001
