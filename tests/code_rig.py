@@ -23,6 +23,7 @@ from PIL import Image
 
 from rua.embodiments.yam import YamEmbodiment
 from rua.environment.code import CodeControl
+from rua.environment.code.yam_cameras import YamCameras
 from rua.environment.control import grade
 
 from .sims import ScriptedLLM, filled, sim_env, yam_sim
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
 
     from rua.embodiments.yam import Reference
     from rua.environment.code import CodeSettings
+    from rua.environment.code.cameras import CameraSource
     from rua.environment.control import Task
 
 Call = tuple[str, dict[str, Any]]
@@ -161,16 +163,28 @@ async def code_env(
     settings: CodeSettings | None = None,
     task: Task | None = None,
     reference: Reference = "ee_abs",
+    calibrated: bool = False,
+    depth: bool = False,
+    cameras: CameraSource | None = None,
     **build: Any,
 ) -> AsyncGenerator[Runner]:
-    """``YamReach`` with Code Control. The recording grades an episode when ``task`` is given."""
+    """``YamReach`` with Code Control. The recording grades an episode when ``task`` is given.
+
+    With ``calibrated`` the control gets the cameras' calibration from ``YamCameras`` on the sim,
+    and sensor depth with ``depth``. ``cameras`` is a camera source of the test's own instead.
+    """
 
     def make() -> Logged:
         world.env = Logged(**build)
         return world.env
 
+    if cameras is None and (calibrated or depth):
+        cameras = YamCameras(lambda: cast("Logged", world.env), depth=depth)
     control = world.control = CodeControl(
-        YamEmbodiment(reference), settings=settings, workspace_root=tmp_path / "workspaces"
+        YamEmbodiment(reference),
+        settings=settings,
+        cameras=cameras,
+        workspace_root=tmp_path / "workspaces",
     )
     async with sim_env(yam_sim(tmp_path, make), "arm", control=control) as (env, endpoint):  # type: ignore[arg-type]
 

@@ -39,6 +39,7 @@ from PIL import Image
 
 from rua.capabilities import RobotClient
 from rua.environment.code import sandbox, wire
+from rua.environment.code.cameras import CameraSource, observed_cameras
 from rua.environment.code.settings import CodeSettings
 from rua.environment.control import direct
 from rua.environment.control.direct import DirectControl, _SchemaTool
@@ -89,7 +90,7 @@ async def serve_observe(control: CodeControl, args: dict[str, Any]) -> dict[str,
     obs = await control.snapshot()
     return {
         "state": control.state_of(obs),
-        "cameras": {name: {"rgb": rgb} for name, rgb in control.cameras_of(obs).items()},
+        "cameras": await control.calibrated_cameras(obs),
         "t": len(control.recording.ticks) / control.rate,
         "step": len(control.recording.ticks),
         "ended": bool(obs["terminated"]),
@@ -124,6 +125,7 @@ MANUAL: list[tuple[str, Callable[[CodeSettings], bool]]] = [
     ("basics", lambda _settings: True),
     # preview: ("preview", lambda s: s.preview),
     # step: ("step", lambda s: s.step),
+    ("cameras", lambda _settings: True),
 ]
 
 
@@ -214,11 +216,13 @@ class CodeControl(DirectControl):
         embodiment: Embodiment,
         *,
         settings: CodeSettings | None = None,
+        cameras: CameraSource | None = None,
         robot: str = "robot",
         name: str = "control",
         workspace_root: Path | None = None,
     ) -> None:
         self.code = settings or CodeSettings()
+        self.camera_source = cameras
         super().__init__(embodiment, settings=self.code.control, robot=robot, name=name)
         self.sandbox_mode = sandbox.resolve(self.code.sandbox)
         self.workspace_root = workspace_root
@@ -370,6 +374,11 @@ class CodeControl(DirectControl):
 
     def cameras_of(self, obs: dict[str, Any]) -> dict[str, np.ndarray]:
         return {name: np.asarray(rgb) for name, rgb in self._cameras_of(obs).items()}
+
+    async def calibrated_cameras(self, obs: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """Each camera's image with the intrinsics, pose and depth the camera source gives."""
+        images = self.cameras_of(obs)
+        return await asyncio.to_thread(observed_cameras, self.camera_source, images, obs["data"])
 
     def _body(self, obs: dict[str, Any]) -> dict[str, Any]:
         measured = self.embodiment.measure(obs["data"])
