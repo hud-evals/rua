@@ -40,7 +40,11 @@ def test_an_end_effector_part_with_all_three_angles_has_a_rotation_group():
     [
         ("walker", (GRIP,), "robot_class"),
         ("single_arm", (GRIP, GRIP), "unique"),
-        ("single_arm", (Part("base", "base_vel", (Dim("x", "m/s", 0, 1, 1),)),), "base_vel"),
+        (
+            "single_arm",
+            (Part("base", "base_vel", (Dim("x", "m/s", 0, 1, max_accel=1),)),),
+            "base_vel",
+        ),
         ("single_arm", (Part("gripper", "grip", (Dim("open", "1", 0, 1, 1),)),), "allows only"),
         (
             "single_arm",
@@ -48,6 +52,12 @@ def test_an_end_effector_part_with_all_three_angles_has_a_rotation_group():
             "allows only",
         ),
         ("single_arm", (Part("arm", "joint_abs", ()),), "not empty"),
+        ("single_arm", (Part("arm", "joint_abs", (Dim("j1", "rad", -1, 1),)),), "max_speed"),
+        (
+            "simple_mobile_base",
+            (Part("base", "base_vel", (Dim("vx", "m/s", -1, 1, max_speed=1),)),),
+            "max_accel",
+        ),
     ],
 )
 def test_a_spec_that_breaks_the_rules_is_refused_at_construction(robot_class, parts, mention):

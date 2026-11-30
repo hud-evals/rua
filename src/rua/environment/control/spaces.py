@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Literal
@@ -61,15 +62,16 @@ SPACES: dict[SpaceKind, SpaceRule] = {
 class Dim:
     """One commandable dimension. Angles are radians here and degrees only at the tool boundary.
 
-    ``max_speed`` limits ``|d value / dt|``, so for a ``base_vel`` dimension it is the
-    acceleration limit. ``max_accel`` limits ``|d2 value / dt2|``; infinity leaves it unchecked.
+    A position dimension needs ``max_speed``; its ``max_accel`` is optional. A velocity dimension
+    needs ``max_accel``, the limit on how fast its value changes; its range caps the speed.
+    Infinity leaves a limit unchecked.
     """
 
     name: str
     unit: Literal["m", "rad", "1", "m/s", "rad/s"]
     low: float
     high: float
-    max_speed: float
+    max_speed: float = float("inf")
     max_accel: float = float("inf")
     wraps: bool = False
 
@@ -136,6 +138,9 @@ class RobotSpec:
                 raise ValueError(f"{part.name}: a {part.space} part allows only {allowed}")
             if part.space == "grip" and dims != ["grip"]:
                 raise ValueError(f"{part.name}: a grip part has exactly one dimension, grip")
+            limit = "max_accel" if SPACES[part.space].velocity else "max_speed"
+            if unlimited := [d.name for d in part.dims if math.isinf(getattr(d, limit))]:
+                raise ValueError(f"{part.name}: {unlimited} need a finite {limit}")
 
     @cached_property
     def columns(self) -> tuple[Column, ...]:

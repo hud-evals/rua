@@ -27,7 +27,10 @@ def arm_spec(space: SpaceKind = "ee_abs", dims: tuple[Dim, ...] | None = None) -
 
 def base_spec() -> RobotSpec:
     """A base commanded by velocity, limited in how fast its velocity may change."""
-    dims = (Dim("vx", "m/s", -0.5, 0.5, 1.0), Dim("wz", "rad/s", -2.0, 2.0, 2.0))
+    dims = (
+        Dim("vx", "m/s", -0.5, 0.5, max_accel=1.0),
+        Dim("wz", "rad/s", -2.0, 2.0, max_accel=2.0),
+    )
     return RobotSpec("simple_mobile_base", "base_vel", (Part("base", "base_vel", dims),))
 
 

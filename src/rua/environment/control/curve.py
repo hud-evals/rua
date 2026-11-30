@@ -91,12 +91,13 @@ def too_fast(curve: Curve, spec: RobotSpec) -> Veto | None:
     keeps the rest of the call as it is. A segment's acceleration falls with the square of its
     length, so an acceleration ratio lengthens it by the square root.
     """
-    columns = spec.columns
-    speeds = np.array([column.dim.max_speed for column in columns])
-    veto = _veto(curve, columns, speeds, curve.peak_speeds, curve.segment_peaks, accel=False)
+    columns, ramp = spec.columns, spec.velocity
+    accels = np.array([column.dim.max_accel for column in columns])
+    rates = np.where(ramp, accels, [column.dim.max_speed for column in columns])
+    veto = _veto(curve, columns, rates, curve.peak_speeds, curve.segment_peaks, accel=False)
     if veto is not None or curve.segment_accels is None:
         return veto
-    limits = np.array([column.dim.max_accel for column in columns])
+    limits = np.where(ramp, np.inf, accels)
     peaks = curve.segment_accels.max(axis=0)
     return _veto(curve, columns, limits, peaks, curve.segment_accels, accel=True)
 

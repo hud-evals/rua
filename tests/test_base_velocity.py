@@ -33,7 +33,10 @@ class Wheels:
     """One ``base_vel`` part, ``vx`` (m/s) and ``wz`` (rad/s), played straight into the action."""
 
     def spec(self) -> RobotSpec:
-        dims = (Dim("vx", "m/s", -0.5, 0.5, ACCELERATION), Dim("wz", "rad/s", -2.0, 2.0, 2.0))
+        dims = (
+            Dim("vx", "m/s", -0.5, 0.5, max_accel=ACCELERATION),
+            Dim("wz", "rad/s", -2.0, 2.0, max_accel=2.0),
+        )
         return RobotSpec("simple_mobile_base", "base_vel", (Part("base", "base_vel", dims),))
 
     def measure(self, state: Mapping[str, NDArray[Any]]) -> Mapping[str, NDArray[np.float64]]:
