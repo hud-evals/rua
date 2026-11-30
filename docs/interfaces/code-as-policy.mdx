@@ -32,6 +32,7 @@ Three names are ready in every cell: `robot`, `np` (numpy) and `show`. The agent
 | `robot.spec` | The robot's parts with their ranges, units and frames, as the `move` tool states them. |
 | `robot.observe()` | The robot's state and every camera, now. It plays nothing. |
 | `robot.move(keyframes)` | Moves the robot and returns when the motion has ended, with a `MoveResult`. |
+| `robot.preview(keyframes)` | Checks keyframes as `robot.move` would and moves nothing, with a `Preview`. |
 | `show(image)` | Puts an image in the reply and saves it as `images/NNN.png`. |
 
 `robot.move` takes what `move` takes. Each keyframe has a time `t` in seconds from the start of the call and names the parts it moves, in metres and degrees, in the robot's base frame. The result has the call's `status`, `elapsed_s`, `steps`, and each part's measured state, with its `gap` to the target for the parts the call named.
@@ -57,6 +58,29 @@ except robot.Vetoed as veto:
 ```
 
 A retry with more time fixes a speed veto and not a joint limit or a pose out of reach. A cell can read the reason before it decides.
+
+## Checking a move first
+
+`robot.preview(keyframes)` asks the question `robot.move` would answer, from where the robot is now, and plays nothing. The robot, the episode and the values a part holds stay as they are. A refusal or a veto does not raise: it comes back as `ok=False`, with the reason and, for a speed veto, the `min_duration_s` that fixes it. When it is `ok`, the preview also has the planned `steps` and `duration_s`, the planned `end` value of each part, and the `path` of every tick.
+
+```python
+frames = [{"t": 0.05, "arm": {"z": 0.15}}]
+plan = robot.preview(frames)
+if not plan.ok and plan.min_duration_s:
+    frames[0]["t"] = plan.min_duration_s * 1.5
+    plan = robot.preview(frames)
+print(plan.ok, plan.steps, plan.duration_s)
+print(plan.end)
+if plan.ok:
+    robot.move(frames)
+```
+
+```text
+True 3 0.2
+{'arm': {'x': 0.3, 'y': 0.0, 'z': 0.15, 'roll': 180.0, 'pitch': 0.0, 'yaw': 0.0}, 'gripper': {'grip': 0.0}}
+```
+
+The first preview was vetoed, because 0.05 s is too fast for a 0.3 m rise. The second plays three ticks, 0.2 s. Previews are cheap: they spend no simulated time. Use them to try a few timings before one `robot.move`. A preview does not remember the last one, so every preview starts from the state now, not from the end of the one before.
 
 ## An example
 

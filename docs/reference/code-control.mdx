@@ -100,6 +100,7 @@ The workspace holds `MANUAL.md`, which documents every call the settings serve, 
 | `robot.spec` | A `Spec`: `str(robot.spec)` is the text of the parts, ranges, units and frames that the `move` tool states, `.control_rate` is the control rate, and `.parts` is the same as data. |
 | `robot.observe() -> Observation` | The robot's state and cameras now. It plays no tick. |
 | `robot.move(keyframes) -> MoveResult` | Plays keyframes exactly as the `move` tool does, and returns when the motion has ended. |
+| `robot.preview(keyframes) -> Preview` | Checks keyframes as `robot.move` does and plays nothing. Only there when the `preview` setting is on, which it is by default. |
 | `robot.step(targets) -> StepResult` | Plays one control tick toward `targets`. Only there when the `step` setting is on. |
 
 `keyframes` is the `move` tool's: a list of `{"t": seconds, "<part>": ...}`, with every limit and check of the [`move` tool](/reference/direct-control#tools). A numpy number or array in it is converted. Anything else that is not a number, a string, a list or a dict is a `TypeError`.
@@ -138,6 +139,17 @@ A field is `None` unless the [camera source](#cameras) gives it. `depth` and `de
 #### `MoveResult`
 
 The JSON body of a `move` reply, as attributes: `status` (`completed`, `cut_short` or `ended`), `elapsed_s`, `steps`, `parts`, `state`, `reason` and `settle`. A part is also an attribute, so `result.arm` is `result.parts["arm"]`. A part that the move named has a `gap` to its target. A `MoveResult` has no images.
+
+#### `Preview`
+
+| Field | Description |
+|-------|-------------|
+| `ok` | `True` when `robot.move` with the same keyframes would not raise. |
+| `reason` | The text `robot.move` would raise with when `ok` is `False`, and `None` otherwise. |
+| `min_duration_s` | The least time the whole motion needs, when it is vetoed as too fast. `None` otherwise. |
+| `steps`, `duration_s` | The planned setpoints: ticks and seconds. A real move can run a little longer, because it holds at the end until the robot settles. `0` and `None` when not `ok`. |
+| `end` | The planned end value of each part, `{part: {dimension: value}}`, in the units of `robot.spec`. `None` when not `ok`. |
+| `path`, `columns` | The planned setpoint of every tick, a ticks x columns array, and the names of its columns (`"arm.x"`). Angles are in degrees. `None` and `[]` when not `ok`. |
 
 #### `StepResult`
 
@@ -186,6 +198,12 @@ Each camera's dict may hold `K`, `pose`, `frame`, `depth` and `depth_source`. `p
 A source that names a camera the robot does not have, a field that is not one of these, or a value of the wrong shape or kind makes `robot.observe()` raise a `ValueError` that names the camera.
 
 `rua.environment.code.yam_cameras.YamCameras(sim, depth=False)` is the source for the YAM reference sim. `sim` is the `YamReach`, or a function that returns it. It reads the sim in the same process and writes nothing to it, and renders depth only when `depth=True`. It needs `mujoco`, the `yam` extra, so `rua.environment.code` does not import it. An env whose sim runs in a spawned process needs another source.
+
+### `preview`
+
+`robot.preview(keyframes)` takes what `robot.move` takes and runs the same checks in the same order, against a fresh observation of the robot: the schema and ranges, the speed and acceleration vetoes, and the embodiment's `realize`. It stops before the first tick. No recording is opened, no frame is pushed, and no held value changes, so the episode is as it was. Nothing is raised for a refusal or a veto. `ok` is `True` exactly when the same `robot.move` would not raise, and `reason` and `min_duration_s` are what it would raise with. Once the episode has ended, a preview says `the episode has ended`.
+
+A preview counts as a call to the robot in `robot_calls.total` and never as `rejected`. The `python` tool's description names `robot.preview` while the setting is on, and the kernel's `MANUAL.md` has a section for it.
 
 ### `step`
 
@@ -279,6 +297,7 @@ CodeSettings(
     cell_timeout_s=300.0,
     output_chars=20000,
     max_images_per_cell=8,
+    preview=True,
     step=False,
     hybrid=False,
     segment_url=None,
@@ -302,6 +321,7 @@ CodeSettings(
 | `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Must be positive. |
 | `output_chars` | 20000 | Characters of text a reply keeps before the middle is cut. At least 1. |
 | `max_images_per_cell` | 8 | Images a reply shows per cell. 0 shows none. |
+| `preview` | `True` | Serve `robot.preview`. `RUA_CC_PREVIEW` takes the same values as `RUA_CC_STEP`. |
 | `step` | `False` | Serve `robot.step`. `RUA_CC_STEP` takes `0`, `1`, `true`, `false`, `yes`, `no`, `on` or `off`. |
 | `hybrid` | `False` | Also serve direct control's `move` tool. `RUA_CC_HYBRID` takes the same values. |
 | `segment_url`, `track`, `track_url`, `learned_depth`, `depth_url` | `None`, `False`, `None`, `False`, `None` | The [model services](#model-services). Each is read from `RUA_CC_<NAME>`, and an empty URL is `None`. |
