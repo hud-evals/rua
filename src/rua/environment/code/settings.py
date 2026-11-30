@@ -41,7 +41,7 @@ class CodeSettings:
 
     step: bool = False
 
-    # hybrid: bool = False
+    hybrid: bool = False
 
     # services: learned_depth: bool = False, track: bool = False
 
@@ -87,6 +87,6 @@ _PARSERS = {
     "max_images_per_cell": int,
     # preview: "preview": _flag,
     "step": _flag,
-    # hybrid: "hybrid": _flag,
+    "hybrid": _flag,
     # services: "learned_depth": _flag, "track": _flag,
 }
