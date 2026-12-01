@@ -1,0 +1,38 @@
+---
+title: "Dexterous hand on an arm"
+description: "A Franka Panda with a LEAP hand: the hand as one grip number, or all 16 finger joints."
+icon: "hand"
+---
+
+<Info>
+**Class** `dexterous_arm` · **Parts** `arm`, `hand` · **Env** `dexhand` (Panda with a right LEAP hand, lift a ball 10 cm)
+</Info>
+
+The arm is commanded by hand pose. The hand is fixed for the run to one of two references.
+
+## What `move` takes
+
+| Part | Space | Dimensions |
+|------|-------|------------|
+| `arm` | `ee_abs` | `x` 0.20 to 0.85 m, `y` ±0.60 m, `z` 0 to 0.90 m, `roll`, `pitch`, `yaw` |
+| `hand` (default) | `grip` | a bare number, 0 open to 1 closed, along a straight blend of finger poses |
+| `hand` (alternative) | `joint_abs` | 16 finger joints in degrees, Shadow Hand names: `FFJ1` to `FFJ4` (index), `MFJ`, `RFJ`, `THJ1` to `THJ4` (thumb). `J1` is the tip. LEAP has no little finger |
+
+```python
+move(keyframes=[
+    {"t": 1.5, "arm": {"x": 0.5, "z": 0.15}, "hand": {"THJ2": 40, "FFJ3": 20}},
+    {"t": 2.5, "arm": {"z": 0.10}, "hand": {"FFJ3": 60, "FFJ2": 50}},
+])
+```
+
+With the `grip` reference the same call is `"hand": 1.0`.
+
+## What comes back
+
+The `arm` pose, the `hand` value (`grip` or its joints), the gap for each named part, and the front and wrist cameras.
+
+## Limits
+
+- Vetoes an unreachable pose, an arm joint past its limit, a self-collision (a finger against a finger counts), and an arm joint over its speed limit.
+- Agents are much better with `grip` than with raw finger joints: in the env's runs the `joints` reference solved far fewer episodes. Choose the reference to match what you want to measure.
+- A part left out holds its last command, so a lift that names only the arm keeps the hand closed.

@@ -1,0 +1,37 @@
+---
+title: "Humanoid"
+description: "A Unitree G1: walk to the table and reach, or drive every joint."
+icon: "person"
+---
+
+<Info>
+**Class** `humanoid` · **Parts** `base`, `torso`, `left_arm`, `right_arm`, both hands · **Env** `humanoid` (Unitree G1 with Dex3 hands)
+</Info>
+
+Two references, one per run:
+
+| | `wbc` (whole body) | `joints` (every joint) |
+|---|---|---|
+| Balance | a whole-body policy walks and balances | none: the agent keeps the robot standing |
+| Parts | `base`, `torso`, `left_arm`, `right_arm`, `left_hand`, `right_hand` | `left_leg`, `right_leg`, `torso`, `left_arm`, `right_arm`, `left_hand`, `right_hand` |
+| Spaces | `base_vel`; `torso` and hands `joint_abs`; arms `ee_abs` | all `joint_abs` |
+
+```python
+# wbc: walk to the table, then reach with the left arm while leaning.
+move(keyframes=[
+    {"t": 4.0, "base": {"vx": 0.4, "wz": 10}},
+    {"t": 5.0, "base": {"vx": 0.0, "wz": 0}},
+    {"t": 7.0, "left_arm": {"x": 0.35, "y": 0.20, "z": 0.20}, "torso": {"waist_pitch": 10}},
+])
+```
+
+## What comes back
+
+Each part's state and the gap for each named part, and the head and a follow camera.
+
+## Limits
+
+- `wbc` base: `vx` -0.5 to 1.0 m/s, `vy` ±0.3 m/s, `wz` ±60 deg/s. Waist yaw is held to ±60 degrees because the walking policy loses its heading past that.
+- Vetoes self-collision, an unreachable hand, and joint speed. `wbc` skips the legs, since the policy decides their pose.
+- The hands are Dex3: seven finger joints each, no spread and no ring or little finger.
+- A part left out holds its last command, which is what keeps the `joints` robot standing.

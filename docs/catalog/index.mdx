@@ -1,0 +1,66 @@
+---
+title: "Embodiment catalog"
+description: "The nine kinds of robot rua serves through one tool: what each exposes to the agent, what comes back, and where it stops."
+icon: "shapes"
+mode: "wide"
+---
+
+Every robot is served through the same [`move` tool](/interfaces/direct-control). What changes is the **spec**: the robot's named parts, the space each is commanded in, and the ranges. Pick a class below to see what the agent can send, with one example call.
+
+<CardGroup cols={3}>
+  <Card title="Single arm" icon="robot" href="/catalog/single-arm">
+    One arm and a gripper, in hand pose or joints.
+  </Card>
+  <Card title="Bimanual" icon="hands" href="/catalog/bimanual">
+    Two arms on one clock, in one frame.
+  </Card>
+  <Card title="Dexterous hand" icon="hand" href="/catalog/dexterous-hand">
+    A LEAP hand on an arm: one grip number or 16 joints.
+  </Card>
+  <Card title="Complex upper body" icon="child-reaching" href="/catalog/upper-body">
+    Torso, head, two arms and two grippers.
+  </Card>
+  <Card title="Mobile base" icon="car-side" href="/catalog/mobile-base">
+    A differential drive or a car, driven by velocity.
+  </Card>
+  <Card title="Legged robot" icon="paw" href="/catalog/legged">
+    A Go2: walk by velocity or drive every leg.
+  </Card>
+  <Card title="Drone" icon="helicopter" href="/catalog/drone">
+    A Crazyflie flown by velocity.
+  </Card>
+  <Card title="Mobile manipulator" icon="dolly" href="/catalog/mobile-manipulator">
+    Base, torso lift, arm and gripper together.
+  </Card>
+  <Card title="Humanoid" icon="person" href="/catalog/humanoid">
+    A G1 that walks and reaches, or every joint.
+  </Card>
+</CardGroup>
+
+## What the agent sees on every robot
+
+- **One call, then a look.** `move(keyframes, note)`: each keyframe has a time `t` and names the parts it moves. A part left out holds.
+- **One reply.** The measured state of every part, the gap to the target for each part the call named, and every camera, one frame by default.
+- **Frames and units.** Metres, degrees, a grip from 0 (open) to 1 (closed), in the robot's base frame (x forward, y left, z up). A mobile base's pose is in the odom frame.
+- **Refused or vetoed, never guessed.** A bad call is refused. An unsafe call is vetoed before it plays. Either way the robot holds and the reply says why.
+
+## What is checked, by robot
+
+Every robot gets the shared speed and acceleration check on the whole curve. Beyond that it depends on the embodiment.
+
+| Robot | Reach | Joint limits | Self-collision | Also |
+|-------|:-----:|:------------:|:--------------:|------|
+| YAM arm | yes | yes | yes | |
+| Arm from a contract | no | controller bounds | no | One end effector |
+| Bimanual | per arm | per arm | per arm | No arm against arm check |
+| Dexterous hand on a Panda | yes | yes | yes | Finger against finger |
+| Complex upper body (G2) | yes | yes | forearms, chest | |
+| Mobile base | n/a | n/a | n/a | Acceleration only |
+| Legged (Go2) | n/a | n/a | `joints` only | Joint speed |
+| Drone | n/a | n/a | n/a | Acceleration only |
+| Mobile manipulator (PandaOmron) | – | – | hand against base and torso | |
+| Humanoid (G1) | yes | yes | yes | `wbc` skips the legs |
+
+A dash means the check is not claimed; n/a means the robot has nothing to check. The reference for every field is in [Direct Control](/reference/direct-control).
+
+{/* To add a robot class: copy a page in this folder, keep its five parts (info line, what `move` takes, one example, what comes back, limits), add it to the Embodiment catalog group in docs.json, and add one Card above. */}

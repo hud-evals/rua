@@ -1,0 +1,40 @@
+---
+title: "Bimanual"
+description: "Two arms at one table, moved together on one clock."
+icon: "hands"
+---
+
+<Info>
+**Class** `bimanual` · **Parts** `left_arm`, `left_hand`, `right_arm`, `right_hand` · **Ships in rua** `Composite`, `contract_arms` · **Env** synthetic handover task
+</Info>
+
+Two arms in one shared base frame. Each arm keeps its own embodiment, and `Composite` renames the parts `<member>_<part>`, with a single arm's `gripper` becoming `hand`. One keyframe can move all four parts, so both arms arrive together.
+
+## What `move` takes
+
+| Part | Space | Dimensions |
+|------|-------|------------|
+| `left_arm`, `right_arm` | `ee_abs` (or `joint_abs`) | as a [single arm](/catalog/single-arm) |
+| `left_hand`, `right_hand` | `grip` | a bare number, 0 open to 1 closed |
+
+Arms can differ: one in joints and one in hand pose is allowed.
+
+```python
+move(keyframes=[
+    {"t": 2.0, "left_arm": {"x": 0.4, "z": 0.3}, "right_arm": {"x": 0.5, "y": -0.3}},
+    {"t": 3.0, "left_hand": 1.0, "right_hand": 0.5},
+])
+```
+
+## What comes back
+
+Every part's measured state under its own name, and the gap for each part the call named. To move one arm, name only its parts: the other holds its last command.
+
+## Limits
+
+<Warning>
+**No arm against arm collision check.** Each member is checked alone. Arms known only by their contracts have no model to check one with, so the task prompt should say the arms can collide.
+</Warning>
+
+- The first arm to fail a check vetoes the call for both, and the reason names that part.
+- Each arm's own limits apply: controller bounds and speeds for contract arms, the full set for a modelled arm.

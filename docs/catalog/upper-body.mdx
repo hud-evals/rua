@@ -1,0 +1,37 @@
+---
+title: "Complex upper body"
+description: "A torso that turns, a head that looks, two arms and two grippers, all on one clock."
+icon: "child-reaching"
+---
+
+<Info>
+**Class** `complex_upper_body` · **Parts** `torso`, `head`, `left_arm`, `right_arm`, `left_hand`, `right_hand` · **Env** `robocoliseum` (AgiBot G2 omnipicker)
+</Info>
+
+The G2 has two 7-joint arms, a waist and a head. The agent can look, lean and reach in one keyframe.
+
+## What `move` takes
+
+| Part | Space | Dimensions |
+|------|-------|------------|
+| `torso` | `joint_abs` | five waist joints in degrees, such as `waist_yaw`, `waist_pitch`, `waist_roll` |
+| `head` | `joint_abs` | `neck_yaw`, `neck_pitch` in degrees |
+| `left_arm`, `right_arm` | `ee_abs` | `x`, `y`, `z`, `roll`, `pitch`, `yaw` of the gripper point, in the base frame |
+| `left_hand`, `right_hand` | `grip` | a bare number, 0 open to 1 closed |
+
+```python
+move(keyframes=[
+    {"t": 2.0, "torso": {"waist_yaw": 20}, "left_arm": {"x": 0.35, "z": 0.3}},
+    {"t": 3.0, "left_arm": {"z": 0.2}, "left_hand": 1.0, "head": {"neck_pitch": 20}},
+])
+```
+
+## What comes back
+
+Every part's measured state and the gap for each named part, and the head and wrist cameras.
+
+## Limits
+
+- A hand target holds in the base frame while the torso moves: the arm's IK compensates every tick.
+- Vetoes an arm target out of reach, a joint over its speed limit, and forearms passing through each other or the chest.
+- Needs a GPU, and the first observation takes about two minutes after launch.
