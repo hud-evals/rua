@@ -20,8 +20,8 @@ export HUD_API_KEY=your-key-here  # from hud.ai/project/api-keys
 | Producer | Records |
 |----------|---------|
 | `RobotAgent` | Every observation, every inferred chunk, and camera video, onto the rollout's trace. |
-| `DirectControl` | Every played tick's state and camera frames, onto the rollout's trace, on the sim clock. |
-| `CodeControl` | The same, for every tick a cell's `robot.move` plays. |
+| `DirectControl` | Every played tick's state, measured parts and camera frames, and every `move` request with how it ended, onto the rollout's trace, on the sim clock. |
+| `CodeControl` | The same, for every tick and request of a cell's `robot.move` and `robot.step`. |
 
 Nothing to set up: run the rollout with a key set.
 

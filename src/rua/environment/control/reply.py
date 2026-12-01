@@ -7,7 +7,7 @@ import io
 import json
 import math
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from mcp.types import ImageContent, TextContent
@@ -23,10 +23,9 @@ if TYPE_CHECKING:
     from rua.environment.control.frames import Frame
     from rua.environment.control.settle import Verdict
     from rua.environment.control.spaces import Dim, Part, RobotSpec, SpaceKind
+    from rua.telemetry.steps import RequestStatus
 
 Content = list[TextContent | ImageContent]
-
-Status = Literal["completed", "cut_short", "refused", "vetoed", "ended"]
 
 _VALUES: dict[SpaceKind, str] = {
     "ee_abs": "pose",
@@ -44,7 +43,7 @@ class Outcome:
     """How one call ended. ``target`` is the last keyframe, absolute and flat on the spec's
     columns. ``named`` are the parts the call gave a value, which are the ones with a gap."""
 
-    status: Status
+    status: RequestStatus
     played_ticks: int
     seconds: float
     reason: str | None = None

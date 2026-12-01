@@ -12,6 +12,15 @@ ROBOT_STEP_SCHEMA = "hud.robot.step.v1"
 
 RobotStepSource: TypeAlias = Literal["observation", "inference", "video_segment"]
 
+# What a state feature is: what the agent observes, the env's hidden state, or a part as the
+# embodiment measures it.
+FeatureRole: TypeAlias = Literal["state", "privileged", "measured"]
+_CONTRACT_ROLES: dict[str, FeatureRole] = {"observation": "state", "privileged": "privileged"}
+
+# How one robot request ended: played in full, stopped early, refused or vetoed before playing
+# anything, or ended with the episode.
+RequestStatus: TypeAlias = Literal["completed", "cut_short", "refused", "vetoed", "ended"]
+
 
 class StateFeature(BaseModel):
     """An observation feature group's values and, when the contract has them, their labels."""
@@ -20,6 +29,7 @@ class StateFeature(BaseModel):
 
     names: list[str] = Field(default_factory=list[str])
     values: list[float] = Field(default_factory=list[float])
+    role: FeatureRole | None = None
 
 
 class ObservationStep(Step[RobotStepSource]):
@@ -40,7 +50,10 @@ class ObservationStep(Step[RobotStepSource]):
         tick: int = 0,
         obs_space: dict[str, Any] | None = None,
     ) -> ObservationStep:
-        """Build a step's ``state`` from a raw ``robot`` obs, labelled by ``obs_space``."""
+        """Build a step's ``state`` from a raw ``robot`` obs, labelled by ``obs_space``.
+
+        A feature takes its role from the contract feature that labels it.
+        """
         obs_space = obs_space or {}
         state: dict[str, StateFeature] = {}
         for name, arr in obs.get("data", {}).items():
@@ -52,10 +65,12 @@ class ObservationStep(Step[RobotStepSource]):
             # exactly like the key labels it whole (libero_ee_del). Otherwise it stays unlabelled.
             slices: list[tuple[int, int, str, list[str]]] = []
             direct: list[str] | None = None
+            role: FeatureRole | None = None
             for feature_key, feature in obs_space.items():
                 if name not in feature_key.split(".") or not isinstance(feature, dict):
                     continue
                 feature_meta = cast("dict[str, Any]", feature)
+                role = role or _CONTRACT_ROLES.get(str(feature_meta.get("role")))
                 raw_names = feature_meta.get("names")
                 labels = (
                     [str(n) for n in cast("list[Any]", raw_names)]
@@ -83,18 +98,21 @@ class ObservationStep(Step[RobotStepSource]):
                     state[key] = StateFeature(
                         names=labels if len(labels) == len(values) else [],
                         values=values,
+                        role=role,
                     )
             elif direct is not None:
-                state[name] = StateFeature(names=direct, values=vec)
+                state[name] = StateFeature(names=direct, values=vec, role=role)
             else:
-                state[name] = StateFeature(values=vec)
+                state[name] = StateFeature(values=vec, role=role)
         return cls(tick=tick, state=state)
 
 
 class InferenceStep(Step[RobotStepSource]):
     """The ``[T, A]`` action chunk the policy executed from one control tick.
 
-    A single action is a length-1 chunk; ``tick`` matches the paired observation.
+    A single action is a length-1 chunk; ``tick`` matches the paired observation. A direct-control
+    request also records how it ended: ``status``, the refusal or veto ``reason``, and the ticks
+    it ``played`` from ``tick + 1`` on. A refused or vetoed request has an empty chunk.
     """
 
     schema_tag: ClassVar[str] = ROBOT_STEP_SCHEMA
@@ -106,6 +124,9 @@ class InferenceStep(Step[RobotStepSource]):
     chunk_length: int = 1
     # Per-action-dimension labels from the env contract, for the viewer's action plots.
     names: list[str] = Field(default_factory=list[str])
+    status: RequestStatus | None = None
+    reason: str | None = None
+    played: int | None = None
 
 
 class VideoSegmentStep(Step[RobotStepSource]):

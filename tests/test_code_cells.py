@@ -364,10 +364,15 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
         if failure is None
         else {"sandbox": "none", "sandbox_fallback": failure}
     )
+    [result] = world.results
+    assert result["measure"]["value"] >= result["measure"]["bar"]
     assert world.results == [
         {
             "score": 1.0,
             "success": True,
+            "measure": result["measure"],
+            "done_reason": None,
+            "hindsight": None,
             **ran_under,
             "cells": 3,
             "kernels_started": 1,
@@ -417,9 +422,12 @@ class SpyRecorder:
         self.frames: list[np.ndarray] = []
         self.opened.append(self)
 
-    def record_observation(self, data: dict[str, Any], *, tick: int) -> None:
+    def record_observation(self, data: dict[str, Any], *, tick: int, measured: Any) -> None:
         self.ticks.append(tick)
         self.frames.append(np.array(data["observation/front"]))
+
+    def record_inference(self, chunk: Any, **request: Any) -> None:
+        pass
 
     def close(self) -> None:
         pass

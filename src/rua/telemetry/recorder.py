@@ -14,17 +14,22 @@ from hud.telemetry.context import get_current_trace_id
 from hud.types import PromptMessage, Step, TextContent
 from hud.utils.platform import PlatformClient
 
-from rua.telemetry.steps import InferenceStep, ObservationStep, StateFeature
+from rua.telemetry.steps import InferenceStep, ObservationStep, RequestStatus, StateFeature
 
 from .video import VideoStreamer
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from typing import Self
 
     from hud import Run
     from numpy.typing import NDArray
 
 logger = logging.getLogger(__name__)
+
+
+def _iso(at: datetime) -> str:
+    return at.isoformat().replace("+00:00", "Z")
 
 
 def to_numpy(x: Any) -> NDArray[Any]:
@@ -101,11 +106,18 @@ class TraceRecorder:
         else:
             step.emit(trace_id=self.trace_id)
 
-    def record_observation(self, data: dict[str, Any], *, tick: int) -> None:
+    def record_observation(
+        self,
+        data: dict[str, Any],
+        *,
+        tick: int,
+        measured: Mapping[str, StateFeature] | None = None,
+    ) -> None:
         """One tick's observation: numeric-state span + per-camera video.
 
         ``data`` maps feature names to per-env arrays; camera frames (``HxWxC``)
-        go to the video path, flat numeric vectors become labelled state.
+        go to the video path, flat numeric vectors become labelled state. ``measured``
+        adds the embodiment's measured parts beside them.
         """
         if self._obs_space is not None:
             step = ObservationStep.from_obs({"data": data}, tick=tick, obs_space=self._obs_space)
@@ -122,10 +134,11 @@ class TraceRecorder:
                         names=labels if len(labels) == flat.size else [], values=flat.tolist()
                     )
             step = ObservationStep(tick=tick, state=state)
+        step.state.update(measured or {})
         if self._sim_clock:
             self._clock_start = self._clock_start or datetime.now(UTC)
             at = self._clock_start + timedelta(seconds=tick / self._fps)
-            step.started_at = step.ended_at = at.isoformat().replace("+00:00", "Z")
+            step.started_at = step.ended_at = _iso(at)
         self._emit(step)
         if self._video is None:
             self._video = VideoStreamer(
@@ -133,12 +146,34 @@ class TraceRecorder:
             )
         self._video.record({"data": data})
 
-    def record_inference(self, chunk: Any, *, tick: int) -> None:
-        """Record one inference's ``[T, A]`` action chunk; a single action is a length-1 chunk."""
-        rows = np.atleast_2d(to_numpy(chunk).astype(float))
+    def record_inference(
+        self,
+        chunk: Any,
+        *,
+        tick: int,
+        status: RequestStatus | None = None,
+        reason: str | None = None,
+        played: int | None = None,
+        started_at: datetime | None = None,
+    ) -> None:
+        """Record one inference's ``[T, A]`` action chunk; a single action is a length-1 chunk.
+
+        A direct-control request passes how it ended, and ``started_at`` so the step spans the
+        request; a refused or vetoed one has no rows.
+        """
+        rows = to_numpy(chunk).astype(float)
+        rows = rows.reshape(0, 0) if rows.size == 0 else np.atleast_2d(rows)
         self._emit(
             InferenceStep(
-                tick=tick, chunk=rows.tolist(), chunk_length=len(rows), names=self._action_names
+                tick=tick,
+                chunk=rows.tolist(),
+                chunk_length=len(rows),
+                names=self._action_names,
+                status=status,
+                reason=reason,
+                played=played,
+                started_at=_iso(started_at) if started_at else None,
+                ended_at=_iso(datetime.now(UTC)) if started_at else None,
             )
         )
 

@@ -48,8 +48,8 @@ Streams one trace's robot telemetry. The trace's lifecycle stays with the caller
 
 | Method | Description |
 |--------|-------------|
-| `record_observation(data, *, tick)` | One tick: arrays of rank 2 or more go to video (`HxWxC` with 1, 3 or 4 channels); flat numeric vectors become labelled state. Without `obs_space`, vectors over 512 elements are skipped. |
-| `record_inference(chunk, *, tick)` | One `[T, A]` chunk; a single action is a length-1 chunk. |
+| `record_observation(data, *, tick, measured=None)` | One tick: arrays of rank 2 or more go to video (`HxWxC` with 1, 3 or 4 channels); flat numeric vectors become labelled state. Without `obs_space`, vectors over 512 elements are skipped. `measured` adds state features beside them. |
+| `record_inference(chunk, *, tick, status=None, reason=None, played=None, started_at=None)` | One `[T, A]` chunk; a single action is a length-1 chunk. A direct-control request passes how it ended, and `started_at` so the step spans the request. |
 | `add_reward(reward)` | Add to the `reward` attribute. |
 | `close()` | Flush the video tails. Idempotent. |
 
@@ -122,8 +122,26 @@ which the HUD trace viewer dispatches on. `RobotStepSource` is
 | Step | `source` | Fields |
 |------|----------|--------|
 | `ObservationStep` | `observation` | `tick: int`, `state: dict[str, StateFeature]`, `images: dict[str, ImageContent]` (camera frames travel as video instead) |
-| `InferenceStep` | `inference` | `tick: int`, `chunk: list[list[float]]`, `chunk_length: int`, `names: list[str]` |
+| `InferenceStep` | `inference` | `tick: int`, `chunk: list[list[float]]`, `chunk_length: int`, `names: list[str]`, and for a direct-control request `status`, `reason`, `played` |
 | `VideoSegmentStep` | `video_segment` | `camera: str`, `index: int` (0 is the init segment), `fps: int`, `segment: {"type": "video", "data": <base64 MP4>, "mimeType": "video/mp4"}` |
 
-`StateFeature` is `{names: list[str], values: list[float]}`. `ObservationStep.from_obs(obs, *, tick=0, obs_space=None)`
-builds an observation step from a raw `{"data": ...}` observation.
+`StateFeature` is `{names: list[str], values: list[float], role: FeatureRole | None}`. `FeatureRole` is
+`Literal["state", "privileged", "measured"]`: what the agent observes, the env's hidden state, which the agent never
+sees, or a part as the embodiment measures it. `ObservationStep.from_obs(obs, *, tick=0, obs_space=None)`
+builds an observation step from a raw `{"data": ...}` observation; a feature takes its role from the contract
+feature that labels it (`observation` gives `state`, `privileged` gives `privileged`).
+
+### Direct-control traces
+
+`DirectControl` and `CodeControl` record each episode onto the rollout's trace. The recording opens at the
+scene as it is on the agent's first call of any tool (`move`, `done`, `hindsight` or `python`), so an episode
+that never moves still records its opening scene as tick 0.
+
+- Each tick is an `ObservationStep` with the contract's `observation` and `privileged` features, and a
+  `measured/<part>` feature (role `measured`) per embodiment part, labelled with the part's dims. A part's values
+  are what a move starts from, in the dims' units.
+- Each request is one `InferenceStep`: a `move` call, a cell's `robot.move` or a `robot.step`. `tick` is the tick
+  the request started from, `chunk` holds the rows it played on ticks `tick + 1` to `tick + played`, and the step
+  spans the request's wall-clock time. `status` is `RequestStatus`,
+  `Literal["completed", "cut_short", "refused", "vetoed", "ended"]`; a refused or vetoed request has its `reason`
+  and an empty chunk. A request still playing when the episode ends is not recorded.

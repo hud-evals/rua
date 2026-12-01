@@ -184,6 +184,79 @@ async def test_a_reply_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) 
     assert len(observations) == 1 + sum(played)
 
 
+def requests_in(trace: Trace) -> list[dict[str, Any]]:
+    """The trace's inference steps: one per robot request, in order."""
+    payloads = steps(trace.trace_id, schema=ROBOT_STEP_SCHEMA)
+    return [p for p in payloads if p.get("source") == "inference"]
+
+
+async def test_every_request_is_recorded_with_how_it_ended_and_the_ticks_it_played(
+    tmp_path: Path,
+) -> None:
+    sim = yam_sim(tmp_path)
+    agent = ScriptedLLM(
+        move({"t": 1.0, "arm": {"j1": 20}}),
+        move({"t": 0.1, "arm": {"j1": -90}}),
+        move({"t": 2.0, "arm": {"j1": -20}}),
+        ("done", {"reason": "finished"}),
+        move({"t": 1.0, "arm": {"j1": 0}}),
+    )
+
+    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    requests = requests_in(trace)
+    assert [(r["tick"], r["status"], r["played"], r["chunk_length"]) for r in requests] == [
+        (0, "completed", 15, 15),
+        (15, "vetoed", 0, 0),
+        (15, "completed", 30, 30),
+        (45, "refused", 0, 0),
+    ]
+    assert [bool(r.get("reason")) for r in requests] == [False, True, False, True]
+    # Each request spans its call, so it can be matched to the agent's tool call by time.
+    for request in requests:
+        assert request["started_at"] <= request["ended_at"]
+    assert requests[0]["ended_at"] <= requests[1]["started_at"]
+
+
+async def test_each_tick_records_the_measured_parts_and_what_the_agent_never_saw(
+    tmp_path: Path,
+) -> None:
+    sim = yam_sim(tmp_path)
+    agent = ScriptedLLM(move({"t": 1.0, "arm": {"j1": 20}}))
+
+    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    observations, _ = recorded(trace)
+    roles = {key: feature.get("role") for key, feature in observations[-1]["state"].items()}
+    assert roles == {
+        "observation/state": "state",
+        "privileged/cube_pos": "privileged",
+        "measured/arm": "measured",
+        "measured/gripper": "measured",
+    }
+    arm = observations[-1]["state"]["measured/arm"]
+    assert arm["names"] == ["j1", "j2", "j3", "j4", "j5", "j6"]
+    assert arm["values"][0] == pytest.approx(np.radians(20), abs=np.radians(2))
+    assert observations[-1]["state"]["privileged/cube_pos"]["names"] == ["x", "y", "z"]
+
+
+async def test_an_episode_that_only_calls_done_still_records_the_opening_scene(
+    tmp_path: Path,
+) -> None:
+    sim = yam_sim(tmp_path)
+    agent = ScriptedLLM(("done", {"reason": "the cube is already lifted"}))
+
+    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    observations, segments = recorded(trace)
+    assert [obs["tick"] for obs in observations] == [0]
+    assert frames_in(segments) == {"observation/front": 1, "observation/wrist": 1}
+    assert requests_in(trace) == []
+
+
 class AbandonsMidMove(Agent):
     """Starts a long move, then fails once ``moving`` is set, leaving the move playing.
 

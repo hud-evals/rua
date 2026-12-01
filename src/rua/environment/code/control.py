@@ -577,6 +577,7 @@ class CodeControl(DirectControl):
         return _Kernel(process, reader, writer, interrupts)
 
     async def _python(self, code: str, note: str | None = None) -> Content:
+        await self.open_recording()
         session = await self._open()
         async with session.cells:
             return await self._run_cell(session, code)

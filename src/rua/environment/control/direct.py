@@ -16,6 +16,7 @@ import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -46,6 +47,7 @@ from rua.environment.control.tools import (
     move_schema,
 )
 from rua.telemetry.recorder import TraceRecorder
+from rua.telemetry.steps import StateFeature
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -55,6 +57,7 @@ if TYPE_CHECKING:
 
     from rua.environment.control.embodiment import Embodiment
     from rua.environment.endpoint import RobotEndpoint
+    from rua.telemetry.steps import RequestStatus
 
 _DONE_REFUSAL = "you already called done. No more moves are accepted."
 
@@ -139,6 +142,9 @@ class DirectControl:
         features: dict[str, dict[str, Any]] = robot.params["contract"]["features"]
         self._rate = float(robot.params["contract"]["control_rate"])
         self._obs_space = {n: f for n, f in features.items() if f["role"] == "observation"}
+        self._recorded_space = {
+            n: f for n, f in features.items() if f["role"] in ("observation", "privileged")
+        }
         self._state_names = [n for n, f in self._obs_space.items() if f.get("type") != "rgb"]
         self._hidden = [n for n, f in features.items() if f["role"] == "privileged"]
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
@@ -241,12 +247,29 @@ class DirectControl:
         return tools
 
     async def _done(self, reason: str) -> Content:
+        await self.open_recording()
         self.recording.done_reason = reason
         return [TextContent(type="text", text="Done. No more moves are accepted.")]
 
     async def _hindsight(self, difficult: str, did_not_work: str) -> Content:
+        await self.open_recording()
         self.recording.hindsight = f"difficult: {difficult}\ndid not work: {did_not_work}"
         return [TextContent(type="text", text="Noted.")]
+
+    async def open_recording(self) -> None:
+        """Open the episode's trace telemetry at the scene as it is now, if it is not open.
+
+        Every tool opens it on its first call, so a trace records the scene the agent first acted
+        on even when no move ever plays.
+        """
+        if self._recorder is not None or get_mcp_trace_id() is None:
+            return
+        async with self._lock:
+            client = await RobotClient.connect(self._robot)
+            try:
+                await self._open_recording(await client.get_observation(privileged=True))
+            finally:
+                await client.close()
 
     async def _refuse(self, reason: str) -> Content:
         """A call the schema rejects: nothing moves, and the reply is a refusal like any other."""
@@ -261,8 +284,10 @@ class DirectControl:
     ) -> Content:
         """Observe, measure, parse, check, play, observe, and render."""
         began = time.perf_counter()
+        started_at = datetime.now(UTC)
         wire = 0.0
         played = 0
+        sent: list[NDArray[np.float64]] = []
         verdict: Verdict | None = None
         # One short wire connection per call: the sim is frozen while the model thinks.
         async with self._lock:
@@ -272,6 +297,7 @@ class DirectControl:
                 obs = await client.get_observation(privileged=True)
                 wire += time.perf_counter() - mark
                 await self._open_recording(obs)
+                first_tick = self._tick - 1
                 history = self._history
                 if history is None:
                     history = self._history = FrameHistory(self._offsets)
@@ -288,6 +314,7 @@ class DirectControl:
                     nonlocal obs, wire, played
                     mark = time.perf_counter()
                     await client.send_action(row)
+                    sent.append(row)
                     obs = await client.get_observation(privileged=True)
                     wire += time.perf_counter() - mark
                     await self._record(obs)
@@ -338,6 +365,7 @@ class DirectControl:
                 target=outcome.target,
                 settle=None if cut else verdict,
             )
+        self.record_request(first_tick, sent, outcome.status, outcome.reason, started_at)
         reply = render(
             outcome,
             self.embodiment.measure(obs["data"]),
@@ -347,6 +375,25 @@ class DirectControl:
         )
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
+
+    def record_request(
+        self,
+        tick: int,
+        rows: list[NDArray[np.float64]],
+        status: RequestStatus,
+        reason: str | None,
+        started_at: datetime,
+    ) -> None:
+        """Record one request to the trace: the rows it played from ``tick`` and how it ended."""
+        if self._recorder is not None:
+            self._recorder.record_inference(
+                np.asarray(rows),
+                tick=tick,
+                status=status,
+                reason=reason,
+                played=len(rows),
+                started_at=started_at,
+            )
 
     def _tick_recorded(self, obs: dict[str, Any]) -> None:
         data = obs["data"]
@@ -412,7 +459,7 @@ class DirectControl:
             self._recorder = TraceRecorder(
                 trace_id=trace_id,
                 fps=max(1, round(self._rate)),
-                obs_space=self._obs_space,
+                obs_space=self._recorded_space,
                 sim_clock=True,
                 keep_every_video_frame=True,
             )
@@ -427,9 +474,24 @@ class DirectControl:
     async def _record_tick(self, recorder: TraceRecorder, obs: dict[str, Any]) -> None:
         async with self._recording:
             if recorder is self._recorder:  # the episode may have ended while waiting
+                measured = self._measured_state(obs)
                 # Off the loop: an encoder that keeps every frame blocks while its queue drains.
-                await asyncio.to_thread(recorder.record_observation, obs["data"], tick=self._tick)
+                await asyncio.to_thread(
+                    recorder.record_observation, obs["data"], tick=self._tick, measured=measured
+                )
                 self._tick += 1
+
+    def _measured_state(self, obs: dict[str, Any]) -> dict[str, StateFeature]:
+        """Each part as the embodiment measures it, on its dims: what a move starts from."""
+        measured = self.embodiment.measure(obs["data"])
+        return {
+            f"measured/{part.name}": StateFeature(
+                names=[dim.name for dim in part.dims],
+                values=np.asarray(measured[part.name], dtype=np.float64).ravel().tolist(),
+                role="measured",
+            )
+            for part in self._spec.parts
+        }
 
 
 async def _wait_until_listening(task: asyncio.Task[None], port: int) -> None:

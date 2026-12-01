@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -44,7 +45,13 @@ if TYPE_CHECKING:
     from rua.environment.code.control import CodeControl
     from rua.environment.control.recording import Recording
     from rua.environment.control.spaces import Part
+    from rua.telemetry.steps import RequestStatus
 
+_STATUS: dict[str, RequestStatus] = {
+    "Refused": "refused",
+    "Vetoed": "vetoed",
+    "EpisodeOver": "ended",
+}
 _ACCEL_SLACK = 1e-9
 _ZERO = 1e-9
 _UNITS = {"m": "m", "rad": "deg", "1": "grip"}
@@ -77,20 +84,29 @@ class Stepper:
         """Play one tick toward ``targets``. Raises ``RequestError`` and plays nothing when the
         tick is refused or vetoed."""
         control = self.control
-        self._schema(targets)
+        started_at = datetime.now(UTC)
         async with control._lock:  # noqa: SLF001
             client = await RobotClient.connect(control._robot)  # noqa: SLF001
             try:
                 obs = await client.get_observation(privileged=True)
                 await self._begin(obs)
-                if control.recording.done_reason is not None:
-                    raise wire.RequestError("Refused", _DONE)
-                if obs["terminated"]:
-                    raise wire.RequestError("EpisodeOver", "the episode has ended")
-                measured = control.embodiment.measure(obs["data"])
-                previous = self._previous(measured)
-                pose, action = self._plan(targets, previous, measured)
+                tick = control._tick - 1  # noqa: SLF001
+                try:
+                    self._schema(targets)
+                    if control.recording.done_reason is not None:
+                        raise wire.RequestError("Refused", _DONE)
+                    if obs["terminated"]:
+                        raise wire.RequestError("EpisodeOver", "the episode has ended")
+                    measured = control.embodiment.measure(obs["data"])
+                    previous = self._previous(measured)
+                    pose, action = self._plan(targets, previous, measured)
+                except wire.RequestError as exc:
+                    status = _STATUS[exc.kind]
+                    control.record_request(tick, [], status, exc.reason, started_at)
+                    raise
                 obs = await self._play(client, action)
+                status = "ended" if obs["terminated"] else "completed"
+                control.record_request(tick, [action], status, None, started_at)
                 self._commit(previous, pose)
             finally:
                 await client.close()

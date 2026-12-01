@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    import numpy as np
     from numpy.typing import NDArray
 
 
@@ -32,29 +31,57 @@ class Recording:
 
 
 @dataclass(frozen=True)
+class Measure:
+    """What a success rule measured on a recording: dimension ``index`` of state ``feature``
+    gave ``value``, against ``bar``."""
+
+    feature: str
+    index: int
+    value: float
+    bar: float
+    unit: str
+
+    @property
+    def success(self) -> bool:
+        return self.value >= self.bar
+
+
+@dataclass(frozen=True)
 class Task:
-    """What the agent is asked and how a recording is judged."""
+    """What the agent is asked and how a recording is measured. ``measure`` returns ``None``
+    when the recording holds nothing to measure."""
 
     instruction: str
-    success: Callable[[Recording], bool]
+    measure: Callable[[Recording], Measure | None]
 
 
 def grade(task: Task, recording: Recording) -> dict[str, Any]:
-    """The score dict an env template yields: 1.0 when ``task.success`` holds, else 0.0."""
-    success = bool(task.success(recording))
-    return {"score": 1.0 if success else 0.0, "success": success}
+    """The score dict an env template yields: 1.0 when the measure reaches its bar, else 0.0.
+
+    Beside the score it keeps the measure and what the agent said: ``done_reason`` and
+    ``hindsight`` are the agent's claims, not evidence.
+    """
+    measure = task.measure(recording)
+    success = measure is not None and measure.success
+    return {
+        "score": 1.0 if success else 0.0,
+        "success": success,
+        "measure": asdict(measure) if measure is not None else None,
+        "done_reason": recording.done_reason,
+        "hindsight": recording.hindsight,
+    }
 
 
-def last_above_first(feature: str, index: int, rise: float) -> Callable[[Recording], bool]:
+def last_above_first(
+    feature: str, index: int, rise: float, *, unit: str = "m"
+) -> Callable[[Recording], Measure | None]:
     """A success rule: ``privileged[feature][index]`` ends ``rise`` above where it began."""
 
-    def success(recording: Recording) -> bool:
+    def measure(recording: Recording) -> Measure | None:
         if not recording.ticks:
-            return False
+            return None
         first, last = recording.ticks[0], recording.ticks[-1]
-        height: np.float64 = (
-            last.privileged[feature][..., index] - first.privileged[feature][..., index]
-        )
-        return bool(height >= rise)
+        height = float(last.privileged[feature][..., index] - first.privileged[feature][..., index])
+        return Measure(feature=feature, index=index, value=height, bar=rise, unit=unit)
 
-    return success
+    return measure
