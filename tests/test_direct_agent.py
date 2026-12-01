@@ -170,13 +170,13 @@ def test_motion_frames_triple_the_image_limit() -> None:
     assert agent.config.max_tool_result_images == 60
 
 
-def test_observed_moments_raise_the_image_limit_to_the_most_a_reply_carries() -> None:
-    settings = Settings(frame_history=(-14.0, 0.0), observe_frames=4)
+def test_observed_keyframes_raise_the_image_limit_to_the_most_a_reply_carries() -> None:
+    settings = Settings(frame_history=(-14.0, 0.0), observe=True)
     agent = create_direct_agent(
         "claude-test", spec=SPEC, settings=settings, cameras=CAMERAS, max_turns=5
     )
 
-    assert agent.config.max_tool_result_images == 10 * CAMERAS * (2 + 4)
+    assert agent.config.max_tool_result_images == 10 * CAMERAS * (2 + 5)
 
 
 def test_the_image_limit_follows_the_cameras_and_the_frame_history() -> None:
@@ -240,7 +240,7 @@ def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> 
         Settings(),
         Settings(hindsight=True, settle=True),
         Settings(notes=False),
-        Settings(observe_frames=4),
+        Settings(observe=True),
     ):
         prompt = overview(settings, SPEC)
 
@@ -263,10 +263,10 @@ def test_the_prompt_says_which_moments_the_cameras_show() -> None:
     assert "several recent moments, oldest first and ending with now" in overview(MOTION, SPEC)
 
 
-def test_the_prompt_mentions_observe_only_when_observe_frames_is_on() -> None:
+def test_the_prompt_mentions_observe_only_when_observe_is_on() -> None:
     assert "observe" not in overview(Settings(), SPEC)
-    assert "observe set to true adds frames from the motion" in overview(
-        Settings(observe_frames=4), SPEC
+    assert "observe set to true adds a snapshot of every camera at its t" in overview(
+        Settings(observe=True), SPEC
     )
 
 

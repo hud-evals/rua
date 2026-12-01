@@ -25,8 +25,12 @@ pytestmark = pytest.mark.yam
 SWEEP = move({"t": 2.0, "arm": {"j1": 20}})
 JOINTS = {"reference": "joint_abs"}
 MOTION = Settings.from_env({"RUA_DC_FRAME_HISTORY": "-14,-7,0"})
-OBSERVE = Settings.from_env({"RUA_DC_OBSERVE_FRAMES": "4"})
-WATCHED_SWEEP = move({"t": 2.0, "arm": {"j1": 20}, "observe": True})
+OBSERVE = Settings.from_env({"RUA_DC_OBSERVE": "1"})
+WATCHED = move(
+    {"t": 1.0, "arm": {"j1": 10}, "observe": True},
+    {"t": 2.0, "arm": {"j1": 20}, "observe": True},
+    {"t": 3.0, "arm": {"j1": 10}, "observe": True},
+)
 
 
 def captions(result: object) -> list[str]:
@@ -157,68 +161,82 @@ def front_captions(result: object) -> list[str]:
     return [caption for caption in captions(result) if "front" in caption]
 
 
-async def test_an_observed_keyframe_shows_moments_spread_over_its_motion_captioned_with_t(
+async def test_each_observed_keyframe_shows_every_camera_at_its_t(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, WATCHED_SWEEP, settings=OBSERVE, **JOINTS)
+    agent, _ = await drive(world, tmp_path, WATCHED, settings=OBSERVE, **JOINTS)
 
     (result,) = agent.results
     assert captions(result) == [
-        "camera front at t=0.53 s of this call:",
-        "camera wrist at t=0.53 s of this call:",
         "camera front at t=1.00 s of this call:",
         "camera wrist at t=1.00 s of this call:",
-        "camera front at t=1.47 s of this call:",
-        "camera wrist at t=1.47 s of this call:",
-        "camera front at t=1.93 s of this call:",
-        "camera wrist at t=1.93 s of this call:",
-        "camera front, now:",
-        "camera wrist, now:",
+        "camera front at t=2.00 s of this call:",
+        "camera wrist at t=2.00 s of this call:",
+        "camera front at t=3.00 s of this call, now:",
+        "camera wrist at t=3.00 s of this call, now:",
     ]
     fronts = [image for caption, image in pictures(result) if "front" in caption]
     assert world.env is not None
-    for image, tick in zip(fronts, (8, 15, 22, 29, 30), strict=True):
-        np.testing.assert_array_equal(image, world.env.frames[-1 - (30 - tick)])
-    assert not np.array_equal(fronts[0], fronts[-1])  # the arm moved in between
+    for image, tick in zip(fronts, (15, 30, 45), strict=True):
+        np.testing.assert_array_equal(image, world.env.frames[-1 - (45 - tick)])
+    assert not np.array_equal(fronts[0], fronts[1])  # the arm moved in between
     assert "observed" not in agent.bodies()[0]
 
 
-async def test_only_the_motion_into_an_observed_keyframe_is_shown(
+async def test_an_observed_keyframe_between_ticks_shows_the_nearest_tick(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(
         world,
         tmp_path,
-        move({"t": 1.0, "arm": {"j1": 10}}, {"t": 2.0, "arm": {"j1": 20}, "observe": True}),
+        move({"t": 1.03, "arm": {"j1": 10}, "observe": True}, {"t": 2.0, "arm": {"j1": 20}}),
         settings=OBSERVE,
         **JOINTS,
     )
 
     assert front_captions(agent.results[0]) == [
-        "camera front at t=1.27 s of this call:",
-        "camera front at t=1.47 s of this call:",
-        "camera front at t=1.73 s of this call:",
-        "camera front at t=1.93 s of this call:",
+        "camera front at t=1.00 s of this call:",
         "camera front, now:",
     ]
+    assert world.env is not None
+    front = next(image for caption, image in pictures(agent.results[0]) if "t=1.00" in caption)
+    np.testing.assert_array_equal(front, world.env.frames[-1 - (30 - 15)])
 
 
-async def test_a_keyframe_with_only_t_and_observe_watches_the_robot_hold(
+async def test_keyframes_with_only_t_and_observe_watch_the_robot_hold(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(
-        world, tmp_path, SWEEP, move({"t": 1.0, "observe": True}), settings=OBSERVE, **JOINTS
+        world,
+        tmp_path,
+        SWEEP,
+        move({"t": 0.4, "observe": True}, {"t": 1.0, "observe": True}),
+        settings=OBSERVE,
+        **JOINTS,
     )
 
     watched = agent.bodies()[1]
     assert (watched["status"], watched["steps"]) == ("completed", 15)
     assert front_captions(agent.results[1]) == [
-        "camera front at t=0.27 s of this call:",
-        "camera front at t=0.47 s of this call:",
-        "camera front at t=0.73 s of this call:",
-        "camera front at t=0.93 s of this call:",
-        "camera front, now:",
+        "camera front at t=0.40 s of this call:",
+        "camera front at t=1.00 s of this call, now:",
     ]
+
+
+async def test_more_than_five_observed_keyframes_are_refused_and_nothing_moves(
+    world: World, tmp_path: Path
+) -> None:
+    six = move(*({"t": 0.5 * (i + 1), "observe": True} for i in range(6)))
+
+    agent, _ = await drive(world, tmp_path, six, settings=OBSERVE, **JOINTS)
+
+    (refused,) = agent.bodies()
+    assert (refused["status"], refused["steps"]) == ("refused", 0)
+    assert refused["reason"] == (
+        "keyframe 6: observe is set on more than 5 keyframes. At most 5 keyframes of a call "
+        "may observe."
+    )
+    assert captions(agent.results[0]) == ["camera front, now:", "camera wrist, now:"]
 
 
 @pytest.mark.parametrize(
@@ -234,36 +252,38 @@ async def test_a_call_that_observes_nothing_carries_only_the_history_frames(
     assert captions(agent.results[0]) == ["camera front, now:", "camera wrist, now:"]
 
 
-async def test_an_observed_tick_the_history_already_shows_appears_once(
+async def test_an_observed_tick_the_history_already_shows_appears_once_with_its_t(
     world: World, tmp_path: Path
 ) -> None:
-    settings = Settings(frame_history=(-22, 0), observe_frames=8)
+    settings = Settings(frame_history=(-15, 0), observe=True)
 
-    agent, _ = await drive(world, tmp_path, WATCHED_SWEEP, settings=settings, **JOINTS)
+    agent, _ = await drive(
+        world,
+        tmp_path,
+        move({"t": 1.0, "arm": {"j1": 10}, "observe": True}, {"t": 2.0, "arm": {"j1": 20}}),
+        settings=settings,
+        **JOINTS,
+    )
 
     assert front_captions(agent.results[0]) == [
-        "camera front at t=0.27 s of this call:",
-        "camera front at -1.47 s:",
-        "camera front at t=0.73 s of this call:",
         "camera front at t=1.00 s of this call:",
-        "camera front at t=1.27 s of this call:",
-        "camera front at t=1.47 s of this call:",
-        "camera front at t=1.73 s of this call:",
-        "camera front at t=1.93 s of this call:",
         "camera front, now:",
     ]
 
 
-async def test_observed_moments_are_dropped_to_keep_the_reply_within_the_image_budget(
+async def test_snapshots_past_the_image_budget_are_left_out_and_the_reply_says_so(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, WATCHED_SWEEP, settings=OBSERVE, noise=True, **JOINTS)
+    agent, _ = await drive(world, tmp_path, WATCHED, settings=OBSERVE, noise=True, **JOINTS)
 
     (result,) = agent.results
     assert sum(len(block.data) for block in result.content if block.type == "image") <= (
         OBSERVE_BUDGET
     )
-    assert captions(result) == ["camera front, now:", "camera wrist, now:"]
+    assert captions(result) == [
+        "camera front at t=3.00 s of this call, now:",
+        "camera wrist at t=3.00 s of this call, now:",
+    ]
     assert agent.bodies()[0]["observed"] == (
-        "0 of 4 observed moments shown. More would pass the 768 KiB image budget of a reply."
+        "0 of 2 observed snapshots shown. More would pass the 768 KiB image budget of a reply."
     )

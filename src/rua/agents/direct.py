@@ -69,9 +69,10 @@ def create_direct_agent(
     ``max_turns`` caps the model's turns. The prompt never mentions it. ``image_turns`` keeps
     the images of that many recent turns and replaces older ones with a text stub. Every text
     block stays. The limit counts images, as many as ``image_turns`` replies carry at most:
-    ``settings.images_per_reply(cameras)`` each, the ``frame_history`` frames plus up to
-    ``observe_frames`` observed moments per camera. Replies with fewer observed moments leave
-    room for the images of older turns. Pass ``None`` to keep every image.
+    ``settings.images_per_reply(cameras)`` each, the ``frame_history`` frames plus, with
+    ``observe`` on, a snapshot of every camera for each of up to five observed keyframes.
+    Replies with fewer snapshots leave room for the images of older turns. Pass ``None`` to
+    keep every image.
 
     .. warning::
 
@@ -144,9 +145,9 @@ def _reply(settings: Settings) -> str:
         f"the gap to the target. It is followed by {cameras}. Look at the frames and the "
         "measured state, then choose the next call from where the robot is."
         + (
-            " A keyframe with observe set to true adds frames from the motion that leads to it, "
-            "each captioned with its t."
-            if settings.observe_frames
+            " A keyframe with observe set to true adds a snapshot of every camera at its t, "
+            "captioned with that t."
+            if settings.observe
             else ""
         )
     )

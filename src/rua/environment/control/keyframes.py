@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from rua.environment.control.settings import MAX_OBSERVED
 from rua.environment.control.spaces import SPACES
 from rua.environment.orientation import euler_to_xyzw, matrix_to_xyzw, xyzw_to_euler, xyzw_to_matrix
 
@@ -63,7 +64,7 @@ def parse(
     at its held value for the whole call. Angles arrive in degrees and leave in radians. An
     offset part (``ee_delta``) is added to ``start``, not to the previous keyframe, so an offset
     left out stays at the measured pose. ``observe`` is a keyframe key only when
-    ``settings.observe_frames`` is above 0.
+    ``settings.observe`` is on, and at most ``MAX_OBSERVED`` keyframes may set it.
     """
     held = np.array(start if held is None else held, dtype=np.float64)
     per_tick = settings.path_density == "per_tick"
@@ -84,7 +85,7 @@ def parse(
     times: list[float] = []
     targets: list[NDArray[np.float64]] = []
     observe: list[bool] = []
-    keys = {"t", "observe"} if settings.observe_frames else {"t"}
+    keys = {"t", "observe"} if settings.observe else {"t"}
 
     for number, keyframe in enumerate(keyframes, start=1):
         label = f"keyframe {number}"
@@ -97,6 +98,11 @@ def parse(
         if watch is not None and not isinstance(watch, bool):
             return Refusal(f"{label}: observe must be true, false or null, got {watch!r}.")
         observe.append(bool(watch))
+        if sum(observe) > MAX_OBSERVED:
+            return Refusal(
+                f"{label}: observe is set on more than {MAX_OBSERVED} keyframes. At most "
+                f"{MAX_OBSERVED} keyframes of a call may observe."
+            )
         touched: set[int] = set()
         for part in spec.parts:
             raw = keyframe.get(part.name)

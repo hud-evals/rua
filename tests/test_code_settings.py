@@ -73,8 +73,8 @@ def test_a_bad_variable_names_itself(variable: str, value: str) -> None:
 
 
 def test_code_control_refuses_observed_moments_it_cannot_show() -> None:
-    with pytest.raises(ValueError, match="unset RUA_DC_OBSERVE_FRAMES"):
-        CodeSettings.from_env({"RUA_DC_OBSERVE_FRAMES": "4"})
+    with pytest.raises(ValueError, match="unset RUA_DC_OBSERVE for"):
+        CodeSettings.from_env({"RUA_DC_OBSERVE": "1"})
 
 
 def test_none_always_runs_as_none_and_auto_runs_as_what_resolves() -> None:

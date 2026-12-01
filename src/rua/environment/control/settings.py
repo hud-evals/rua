@@ -12,6 +12,9 @@ if TYPE_CHECKING:
 PathDensity = Literal["keyframes", "per_tick"]
 FrameUnit = Literal["steps", "seconds"]
 
+#: The most keyframes of one call that may set ``observe`` when ``Settings.observe`` is on.
+MAX_OBSERVED = 5
+
 _TRUE = frozenset({"1", "true", "yes", "on"})
 _FALSE = frozenset({"0", "false", "no", "off"})
 
@@ -29,7 +32,7 @@ class Settings:
     hindsight: bool = False
     settle: bool = False
     describe_cameras: bool = True
-    observe_frames: int = 0
+    observe: bool = False
 
     def __post_init__(self) -> None:
         if self.path_density not in get_args(PathDensity):
@@ -41,12 +44,10 @@ class Settings:
             raise ValueError("frame_history must increase and end at 0 (now)")
         if self.max_call_s <= 0 or self.max_keyframes < 1:
             raise ValueError("max_call_s and max_keyframes must be positive")
-        if self.observe_frames < 0:
-            raise ValueError("observe_frames must be 0 (off) or more")
 
     def images_per_reply(self, cameras: int) -> int:
-        """The most images one reply carries: the history frames and every observed moment."""
-        return cameras * (len(self.frame_history) + self.observe_frames)
+        """The most images one reply carries: the history frames and every observed keyframe."""
+        return cameras * (len(self.frame_history) + (MAX_OBSERVED if self.observe else 0))
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> Settings:
@@ -88,5 +89,5 @@ _PARSERS = {
     "hindsight": _flag,
     "settle": _flag,
     "describe_cameras": _flag,
-    "observe_frames": int,
+    "observe": _flag,
 }

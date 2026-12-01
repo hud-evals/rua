@@ -15,7 +15,7 @@ import math
 import socket
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -31,7 +31,7 @@ from mcp.types import TextContent
 from rua.capabilities import RobotClient
 from rua.environment.control.cameras import describe_cameras
 from rua.environment.control.curve import Veto, through, too_fast
-from rua.environment.control.frames import Frame, FrameHistory, observed_ticks
+from rua.environment.control.frames import Frame, FrameHistory
 from rua.environment.control.keyframes import Refusal, parse
 from rua.environment.control.recording import Recording, Tick
 from rua.environment.control.reply import Content, Outcome, render
@@ -342,33 +342,43 @@ class DirectControl:
                 target=outcome.target,
                 settle=None if cut else verdict,
             )
+        frames, snapshots = self._frames(observed, played, history)
         reply = render(
             outcome,
             self.embodiment.measure(obs["data"]),
             self.embodiment.report(obs["data"]),
-            history.pick(self._rate),
+            frames,
             self._spec,
-            self._moments(observed, played, history),
+            snapshots,
         )
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
 
-    def _moments(
+    def _frames(
         self,
         observed: Mapping[int, Mapping[str, NDArray[np.uint8]]],
         played: int,
         history: FrameHistory,
-    ) -> list[list[Frame]]:
-        """Every camera at each observed tick the history frames do not already show."""
-        shown = set(history.ages())
-        return [
+    ) -> tuple[list[Frame], list[list[Frame]]]:
+        """The history frames and the observed snapshots, each tick once. A history frame of an
+        observed tick carries the snapshot's call time."""
+        rate = self._rate
+        frames = [
+            replace(frame, call_s=tick / rate)
+            if (tick := played - round(-frame.offset_s * rate)) in observed
+            else frame
+            for frame in history.pick(rate)
+        ]
+        shown = {played - age for age in history.ages()}
+        snapshots = [
             [
-                Frame(camera, (tick - played) / self._rate, pixels, call_s=tick / self._rate)
+                Frame(camera, (tick - played) / rate, pixels, call_s=tick / rate)
                 for camera, pixels in cameras.items()
             ]
             for tick, cameras in sorted(observed.items())
-            if played - tick not in shown
+            if tick not in shown
         ]
+        return frames, snapshots
 
     def _tick_recorded(self, obs: dict[str, Any]) -> None:
         data = obs["data"]
@@ -392,7 +402,7 @@ class DirectControl:
         invalid: str | None = None,
     ) -> tuple[Outcome, NDArray[np.float64], NDArray[np.float64] | None, frozenset[int]]:
         """The outcome if nothing plays, the rows to play, the setpoint at each row, and the
-        ticks (counted from 1) whose frames observed keyframes asked for."""
+        ticks (counted from 1) nearest the observed keyframes' times."""
         nothing = np.zeros((0, 0))
         idle = Outcome("completed", 0, 0.0)
         if self.recording.done_reason is not None:
@@ -427,11 +437,12 @@ class DirectControl:
         if isinstance(rows, Veto):
             return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None, frozenset()
         planned = Outcome("completed", 0, 0.0, named=call.named, target=curve.poses[-1])
-        rows = np.asarray(rows)
-        wanted = observed_ticks(
-            call.times, call.observe, self._rate, self.settings.observe_frames, len(rows)
+        wanted = frozenset(
+            max(1, round(t * self._rate))
+            for t, watched in zip(call.times, call.observe, strict=True)
+            if watched
         )
-        return planned, rows, curve.poses, frozenset(wanted)
+        return planned, np.asarray(rows), curve.poses, wanted
 
     async def _open_recording(self, obs: dict[str, Any]) -> None:
         if self._recorder is None and (trace_id := get_mcp_trace_id()) is not None:
