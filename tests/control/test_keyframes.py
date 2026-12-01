@@ -245,7 +245,7 @@ def test_a_first_keyframe_at_t_zero_is_refused_with_the_reason(spec, start):
     assert "call start, where the robot already is" in refusal.reason
 
 
-def test_a_grip_the_call_sets_starts_from_its_last_command_and_an_arm_from_where_it_is(spec, start):
+def test_a_grip_and_an_arm_the_call_sets_start_from_their_last_command(spec, start):
     measured = start.copy()
     measured[6] = 0.41
     held = measured.copy()
@@ -255,4 +255,4 @@ def test_a_grip_the_call_sets_starts_from_its_last_command_and_an_arm_from_where
         parse(keyframes, None, spec=spec, start=measured, held=held, settings=Settings(), rate=RATE)
     )
     assert call.start[6] == 1.0
-    assert call.start[2] == measured[2]
+    assert call.start[2] == 0.13
