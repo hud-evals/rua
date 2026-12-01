@@ -41,7 +41,7 @@ A part or dimension a keyframe leaves out holds, and so does one set to null. A 
 
 ## Replies and vetoes
 
-A reply opens with a JSON block, then a caption and an image per camera for each frame in the history.
+A reply opens with a JSON block, then a caption and an image per camera for each frame in the history: by default one frame, now, captioned `camera front, now:`.
 
 ```json
 {"status": "completed", "elapsed_s": 2.0, "steps": 30, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3005, "y": 0.0, "z": 0.1501, "roll": -180.0, "pitch": -0.3, "yaw": 0.0}, "joints": {"j1": 0.0, "j2": 106.1, "j3": 99.6, "j4": -83.2, "j5": -0.0, "j6": 0.0}, "gap": {"pos_mm": 0.5, "rot_deg": 0.3}}, "gripper": {"grip": 0.94, "gap": 0.06}}}
@@ -170,7 +170,7 @@ A contract arm serves one end effector, and a contract with two raises a `ValueE
 | Setting | Default |
 |---------|---------|
 | `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
-| `frame_history` | `(-14, -7, 0)`: 14, 7, and 0 control steps ago. `frame_unit` is `steps`, or `seconds`. |
+| `frame_history` | `(0,)`: each camera now only. `RUA_DC_FRAME_HISTORY=-14,-7,0` also shows each camera 14 and 7 control steps ago, oldest first, so a reply shows the motion of the move. Offsets increase and end at 0. `frame_unit` is `steps`, or `seconds`. |
 | `max_call_s` | 10 s |
 | `max_keyframes` | 10 |
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |

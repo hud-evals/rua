@@ -204,7 +204,7 @@ async def test_the_move_tool_replies_with_the_cameras_after_a_cell_moved(
         agent, _ = await run(cell(f"robot.move([{ABOVE!r}])"), move(LOWER))
 
     kinds = [block.type for block in agent.results[1].content]
-    assert kinds.count("image") == 6
+    assert kinds.count("image") == 2
     assert world.results[0]["move_tool_calls"] == 1
 
 

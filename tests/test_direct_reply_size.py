@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from rua.environment.control import Settings
+
 from .sims import move
 from .yam_rig import World, drive, pictures
 
@@ -28,7 +30,12 @@ async def test_a_long_call_returns_over_a_mebibyte_of_full_size_frames(
     monkeypatch.setattr(SSE_AFTER_S, 0.01)  # every call is now one the server would stream
 
     agent, _ = await drive(
-        world, tmp_path, move({"t": 2.0, "arm": {"j1": 20}}), noise=True, reference="joint_abs"
+        world,
+        tmp_path,
+        move({"t": 2.0, "arm": {"j1": 20}}),
+        settings=Settings(frame_history=(-14.0, -7.0, 0.0)),
+        noise=True,
+        reference="joint_abs",
     )
 
     (result,) = agent.results

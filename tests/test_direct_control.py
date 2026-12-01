@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.yam
 
-IMAGES = 6  # two cameras at three offsets
+IMAGES = 2  # two cameras, now
 SPEC_EXAMPLE = {
     "t": 4.0,
     "arm": {"x": 0.40, "y": 0.10, "z": 0.12, "roll": 180, "pitch": 0, "yaw": 90},
@@ -108,7 +108,7 @@ async def test_the_spec_example_plays_sixty_steps_and_ends_on_its_last_keyframe(
     assert "frame" not in gripper
     assert gripper["gap"] < 0.1
     reply = agent.replies()[0]
-    assert "camera front at -0.93 s:" in reply
+    assert "camera front, now:" in reply
     assert "camera wrist, now:" in reply
 
 

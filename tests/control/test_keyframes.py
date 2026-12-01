@@ -184,9 +184,15 @@ def test_the_keyframe_cap_does_not_apply_per_tick(spec, start):
 
 def test_settings_defaults():
     settings = Settings()
+    assert settings.frame_history == (0,)
+    assert settings.images_per_reply(2) == 2
+    assert settings.max_keyframes == 10
+
+
+def test_settings_from_env_opts_into_motion_frames():
+    settings = Settings.from_env({"RUA_DC_FRAME_HISTORY": "-14,-7,0"})
     assert settings.frame_history == (-14, -7, 0)
     assert settings.images_per_reply(2) == 6
-    assert settings.max_keyframes == 10
 
 
 def test_settings_from_env_reads_one_value_per_field():

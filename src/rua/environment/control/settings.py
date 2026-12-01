@@ -21,7 +21,7 @@ class Settings:
     """One field per ablation factor or open decision. Robot constants live in embodiments."""
 
     path_density: PathDensity = "keyframes"
-    frame_history: tuple[float, ...] = (-14.0, -7.0, 0.0)
+    frame_history: tuple[float, ...] = (0.0,)
     frame_unit: FrameUnit = "steps"
     max_call_s: float = 10.0
     max_keyframes: int = 10
