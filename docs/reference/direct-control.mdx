@@ -53,7 +53,7 @@ A reply opens with a JSON block, then a caption and an image per camera for each
 {"status": "completed", "elapsed_s": 3.0, "steps": 30, "parts": {"left_arm": {"frame": "base", "pose": {"x": 0.4, "y": 0.2, "z": 0.3}, "gap": {"pos_mm": 0.0}}, "left_hand": {"grip": 1.0, "gap": 0.0}, "right_arm": {"frame": "base", "pose": {"x": 0.5, "y": -0.3, "z": 0.2}, "gap": {"pos_mm": 0.0}}, "right_hand": {"grip": 0.5, "gap": 0.0}}}
 ```
 
-Readouts of something no part commands, such as a legged robot's trunk, go under `state`. A move ends when its last setpoint plays, and the next one starts from the measured state.
+Readouts of something no part commands, such as a legged robot's trunk, go under `state`. A move ends when its last setpoint plays, and the next one starts from the last command (see the start rule above), so a part that stopped short shows its gap in the reply.
 
 | Case | Result |
 |------|--------|
@@ -62,7 +62,7 @@ Readouts of something no part commands, such as a legged robot's trunk, go under
 | Joint limit, self-collision, unreachable pose, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. The embodiment decides which of these it can check. A speed or acceleration veto names the part, keyframe and limit (`position`, `rotation`, `linear` for a base's velocities, or a dimension) and gives the minimum feasible time, rounded up to the hundredth of a second. |
 | A contract arm's controller limit | Vetoed when a row would leave the controller's declared limits, for example a step above the per-step limit of a delta controller. The reason names the part, keyframe, dimension and step. There is no minimum time. |
 | A contract arm that reads past a limit | Played, with the rows clipped. See [clipping](#clipping). |
-| Move reaches the seconds limit | Cut short at `max_call_s`, and the reply says so. Keyframes after the limit are not refused: the call plays up to the limit, and the next call starts from the measured state. |
+| Move reaches the seconds limit | Cut short at `max_call_s`, and the reply says so. Keyframes after the limit are not refused: the call plays up to the limit, and the next call starts from the last setpoint played. |
 | The episode ends | The call that ends it plays up to that tick and says the episode ended, for example when the task succeeds mid-move. Any later call plays nothing, and its reply says the episode has ended. |
 
 The speed check runs on the whole curve, not on the average speed between keyframes. A move from rest to rest peaks at 1.5 times its average speed, so a move can be vetoed when distance divided by time looks within the limit. With several parts, the first part to fail vetoes the call for all of them, and the reason names that part.
