@@ -1,0 +1,39 @@
+---
+title: "Mobile manipulator"
+description: "A wheeled base, a torso lift, an arm and a gripper, moved together."
+icon: "dolly"
+---
+
+<Info>
+**Class** `mobile_manipulator` · **Parts** `base`, `torso`, `arm`, `gripper` · **Env** `robocasa` (PandaOmron, kitchen tasks)
+</Info>
+
+The agent drives, lifts and reaches in one keyframe. The arm's targets are in the base frame, so the hand rides with the base and holds while the torso lifts.
+
+## What `move` takes
+
+| Part | Space | Dimensions and range |
+|------|-------|----------------------|
+| `base` | `base_vel` | `vx`, `vy` ±0.75 m/s, `wz` ±76 deg/s |
+| `torso` | `joint_abs` | `lift` 0 to 0.34 m |
+| `arm` | `ee_abs` | `x`, `y`, `z` up to 0.6 m/s, `roll`, `pitch`, `yaw` up to 60 deg/s, in the base frame |
+| `gripper` | `grip` | a bare number, 0 open to 1 closed |
+
+```python
+move(keyframes=[
+    {"t": 3.0, "base": {"vx": 0.3}, "torso": {"lift": 0.30}, "arm": {"x": 0.35, "z": 0.5}},
+    {"t": 4.0, "base": {"vx": 0.0}, "arm": {"x": 0.5}, "gripper": 1.0},
+])
+```
+
+The env can also serve only the `arm` and `gripper`, or only the `base`, with the rest holding.
+
+## What comes back
+
+Each part's state, the base pose and the hand pose in the odom frame, and the cameras.
+
+## Limits
+
+- Vetoes a hand path that would hit the wheeled base or the torso column, and the usual speed and acceleration limits. The base ramps to zero after the last keyframe.
+- Limits are what the controllers track, below the hardware's rating.
+- Needs a GPU.

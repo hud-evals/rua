@@ -64,6 +64,7 @@
         "groups": [
           { "group": "Start here", "pages": ["start/index", "start/quickstart", "start/concepts"] },
           { "group": "Interfaces", "pages": ["interfaces/direct-control", "interfaces/code-as-policy", "interfaces/hierarchical-control"] },
+          { "group": "Embodiment catalog", "pages": ["catalog/index", "catalog/single-arm", "catalog/bimanual", "catalog/dexterous-hand", "catalog/upper-body", "catalog/mobile-base", "catalog/legged", "catalog/drone", "catalog/mobile-manipulator", "catalog/humanoid"] },
           { "group": "Guides", "pages": ["guides/serving-a-gym-env", "guides/writing-a-bridge", "guides/running-a-policy", "guides/direct-control", "guides/code-control", "guides/recording-traces", "guides/eval-interface"] },
           { "group": "Reference", "pages": ["reference/interface", "reference/agents", "reference/environment", "reference/direct-control", "reference/code-control", "reference/contract", "reference/capabilities", "reference/telemetry", "reference/cli"] },
           { "group": "More", "pages": ["more/faq"] }

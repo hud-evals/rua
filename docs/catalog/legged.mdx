@@ -1,0 +1,36 @@
+---
+title: "Legged robot"
+description: "A Unitree Go2: walk by velocity, or drive every leg joint."
+icon: "paw"
+---
+
+<Info>
+**Class** `articulated_mobile_base` · **Parts** `base`, or one part per leg · **Env** `legged` (Unitree Go2)
+</Info>
+
+Two references, one per run:
+
+| | `loco` | `joints` |
+|---|---|---|
+| Parts | `base` | `front_left`, `front_right`, `rear_left`, `rear_right` |
+| Space | `base_vel` | `joint_abs` |
+| Dimensions | `vx`, `vy` in m/s, `wz` in deg/s | `hip_abd`, `hip`, `knee` per leg, in degrees |
+| Carried out by | a pretrained walking policy | the joint servos directly |
+
+```python
+# loco: walk forward, then stop.
+move(keyframes=[
+    {"t": 3.0, "base": {"vx": 0.5}},
+    {"t": 4.0, "base": {"vx": 0.0}},
+])
+```
+
+## What comes back
+
+The part values and, for `joints`, a `state.trunk` readout: odometry, foot contacts, trunk roll and pitch, and height. Front (head) and chase cameras.
+
+## Limits
+
+- `loco` vetoes base acceleration (1 m/s², 90 deg/s²). `joints` vetoes joint speed (180 deg/s) and self-collision.
+- With `joints` the agent keeps the robot balanced, and calls are slow compared with a gait. Walking needs `loco`.
+- The walking policy takes only velocity, so the trunk posture (height, roll, pitch) is not commandable.

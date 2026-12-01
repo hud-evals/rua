@@ -1,0 +1,38 @@
+---
+title: "Mobile base"
+description: "A wheeled base driven by velocity: a differential drive or a car."
+icon: "car-side"
+---
+
+<Info>
+**Class** `simple_mobile_base` · **Parts** `base` (differential drive), or `drive` and `steering` (car) · **Env** `wheeled`
+</Info>
+
+The agent never sets a position. It sets velocities, and the base ramps between them. A robot only exposes what it can physically do: a differential drive has no sideways velocity.
+
+## What `move` takes
+
+| Robot | Part | Space | Dimensions and range |
+|-------|------|-------|----------------------|
+| Differential drive | `base` | `base_vel` | `vx` ±0.22 m/s, `wz` ±163 deg/s |
+| Car | `drive` | `base_vel` | `vx` ±3.3 m/s |
+| Car | `steering` | `joint_abs` | `steer` ±33 deg |
+
+```python
+# Speed up to 0.2 m/s, turn left while driving, then stop.
+move(keyframes=[
+    {"t": 1.0, "base": {"vx": 0.2}},
+    {"t": 3.0, "base": {"vx": 0.2, "wz": 45}},
+    {"t": 4.0, "base": {"vx": 0.0, "wz": 0}},
+])
+```
+
+## What comes back
+
+The measured velocity (or steering angle), the base pose in the odom frame (`x`, `y` in metres from the start, `yaw` in degrees), and the front and top cameras.
+
+## Limits
+
+- Velocities ramp linearly between keyframes, then down to zero after the last one, so every call ends with the base at rest. A call that leaves `base` out brakes it.
+- Vetoes only acceleration: 2.5 m/s² and 680 deg/s² (differential drive), 3.0 m/s² (car). The reply gives the minimum feasible time.
+- No collision check. The sim decides what a box does to the robot.

@@ -1,0 +1,36 @@
+---
+title: "Drone"
+description: "A Crazyflie flown by velocity, in the heading frame."
+icon: "helicopter"
+---
+
+<Info>
+**Class** `drone` · **Part** `base` · **Env** `drone` (Bitcraze Crazyflie 2, fly through a gate and land on a pad)
+</Info>
+
+One part, `base`, in `base_vel`. A controller in the sim turns velocity keyframes into rotor thrust.
+
+## What `move` takes
+
+| Part | Space | Dimensions and range |
+|------|-------|----------------------|
+| `base` | `base_vel` | `vx`, `vy` ±2 m/s, `vz` ±1 m/s, `wz` ±90 deg/s, in the heading frame |
+
+```python
+# Climb, then fly forward while turning.
+move(keyframes=[
+    {"t": 1.0, "base": {"vz": 0.5}},
+    {"t": 2.0, "base": {"vz": 0.0}},
+    {"t": 5.0, "base": {"vx": 1.0, "wz": 30}},
+    {"t": 6.0, "base": {"vx": 0.0, "wz": 0}},
+])
+```
+
+## What comes back
+
+The measured velocity, the pose in the odom frame (height included), and the first-person and chase cameras.
+
+## Limits
+
+- Vetoes acceleration. `vx`, `vy` and `vz` share one limit on their combined size.
+- No collision check. A tilt past 80 degrees, leaving the arena, or touching the gate is decided by the sim and can end the episode.
