@@ -31,7 +31,7 @@ from mcp.types import TextContent
 from rua.capabilities import RobotClient
 from rua.environment.control.cameras import describe_cameras
 from rua.environment.control.curve import Veto, through, too_fast
-from rua.environment.control.frames import FrameHistory
+from rua.environment.control.frames import Frame, FrameHistory, observed_ticks
 from rua.environment.control.keyframes import Refusal, parse
 from rua.environment.control.recording import Recording, Tick
 from rua.environment.control.reply import Content, Outcome, render
@@ -278,7 +278,8 @@ class DirectControl:
                 if len(history) == 0:
                     history.push(self._cameras_of(obs))
                 measured = self.embodiment.measure(obs["data"])
-                outcome, rows, poses = self._plan(keyframes, note, obs, measured, invalid)
+                outcome, rows, poses, wanted = self._plan(keyframes, note, obs, measured, invalid)
+                observed: dict[int, dict[str, NDArray[np.uint8]]] = {}
                 watch = None
                 if self.settings.settle and outcome.target is not None:
                     watch = Settle(self._spec, outcome.target, self._rate)
@@ -291,9 +292,12 @@ class DirectControl:
                     obs = await client.get_observation(privileged=True)
                     wire += time.perf_counter() - mark
                     await self._record(obs)
-                    history.push(self._cameras_of(obs))
+                    cameras = self._cameras_of(obs)
+                    history.push(cameras)
                     self._tick_recorded(obs)
                     played += 1
+                    if played in wanted:
+                        observed[played] = cameras
 
                 def flat() -> NDArray[np.float64]:
                     return self._spec.flatten(self.embodiment.measure(obs["data"]))
@@ -344,9 +348,27 @@ class DirectControl:
             self.embodiment.report(obs["data"]),
             history.pick(self._rate),
             self._spec,
+            self._moments(observed, played, history),
         )
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
+
+    def _moments(
+        self,
+        observed: Mapping[int, Mapping[str, NDArray[np.uint8]]],
+        played: int,
+        history: FrameHistory,
+    ) -> list[list[Frame]]:
+        """Every camera at each observed tick the history frames do not already show."""
+        shown = set(history.ages())
+        return [
+            [
+                Frame(camera, (tick - played) / self._rate, pixels, call_s=tick / self._rate)
+                for camera, pixels in cameras.items()
+            ]
+            for tick, cameras in sorted(observed.items())
+            if played - tick not in shown
+        ]
 
     def _tick_recorded(self, obs: dict[str, Any]) -> None:
         data = obs["data"]
@@ -368,16 +390,17 @@ class DirectControl:
         obs: dict[str, Any],
         measured: Mapping[str, NDArray[np.float64]],
         invalid: str | None = None,
-    ) -> tuple[Outcome, NDArray[np.float64], NDArray[np.float64] | None]:
-        """The outcome if nothing plays, the rows to play, and the setpoint at each row."""
+    ) -> tuple[Outcome, NDArray[np.float64], NDArray[np.float64] | None, frozenset[int]]:
+        """The outcome if nothing plays, the rows to play, the setpoint at each row, and the
+        ticks (counted from 1) whose frames observed keyframes asked for."""
         nothing = np.zeros((0, 0))
         idle = Outcome("completed", 0, 0.0)
         if self.recording.done_reason is not None:
-            return Outcome("refused", 0, 0.0, _DONE_REFUSAL), nothing, None
+            return Outcome("refused", 0, 0.0, _DONE_REFUSAL), nothing, None, frozenset()
         if invalid is not None:
-            return Outcome("refused", 0, 0.0, invalid), nothing, None
+            return Outcome("refused", 0, 0.0, invalid), nothing, None, frozenset()
         if obs["terminated"]:
-            return idle, nothing, None
+            return idle, nothing, None, frozenset()
         spec = self._spec
         start = spec.flatten(measured)
         start[at_rest(spec, start)] = 0.0
@@ -395,16 +418,20 @@ class DirectControl:
             rate=self._rate,
         )
         if isinstance(call, Refusal):
-            return Outcome("refused", 0, 0.0, call.reason), nothing, None
+            return Outcome("refused", 0, 0.0, call.reason), nothing, None, frozenset()
         curve = through(call, call.start, spec, self._rate, self.settings.path_density)
         veto = too_fast(curve, spec)
         rows: Any = veto
         if veto is None:
             rows = self.embodiment.realize(curve, measured)
         if isinstance(rows, Veto):
-            return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None
+            return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None, frozenset()
         planned = Outcome("completed", 0, 0.0, named=call.named, target=curve.poses[-1])
-        return planned, np.asarray(rows), curve.poses
+        rows = np.asarray(rows)
+        wanted = observed_ticks(
+            call.times, call.observe, self._rate, self.settings.observe_frames, len(rows)
+        )
+        return planned, rows, curve.poses, frozenset(wanted)
 
     async def _open_recording(self, obs: dict[str, Any]) -> None:
         if self._recorder is None and (trace_id := get_mcp_trace_id()) is not None:

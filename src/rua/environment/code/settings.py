@@ -57,6 +57,11 @@ class CodeSettings:
     service_retries: int = 2
 
     def __post_init__(self) -> None:
+        if self.control.observe_frames:
+            raise ValueError(
+                "control.observe_frames must be 0: a cell's reply carries no frames of a move, "
+                "so unset RUA_DC_OBSERVE_FRAMES for Code Control"
+            )
         if self.sandbox not in get_args(SandboxMode):
             raise ValueError(f"sandbox must be one of {get_args(SandboxMode)}")
         if self.cell_timeout_s <= 0:

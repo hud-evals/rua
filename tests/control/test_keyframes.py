@@ -187,6 +187,34 @@ def test_settings_defaults():
     assert settings.frame_history == (0,)
     assert settings.images_per_reply(2) == 2
     assert settings.max_keyframes == 10
+    assert settings.observe_frames == 0
+
+
+def test_observe_marks_keyframes_once_observe_frames_is_on(spec, start):
+    keyframes = [{"t": 1.0, "observe": True}, {"t": 2.0, "observe": None}, {"t": 3.0}]
+    call = as_call(run(keyframes, spec, start, Settings(observe_frames=4)))
+    assert call.observe == (True, False, False)
+    assert call.named == frozenset()
+
+
+def test_observe_is_an_unknown_key_while_observe_frames_is_off(spec, start):
+    refusal = run([{"t": 1.0, "observe": True}], spec, start)
+    assert isinstance(refusal, Refusal)
+    assert refusal.reason.startswith("keyframe 1: unknown part 'observe'.")
+
+
+def test_observe_must_be_a_boolean(spec, start):
+    refusal = run([{"t": 1.0, "observe": 1}], spec, start, Settings(observe_frames=4))
+    assert isinstance(refusal, Refusal)
+    assert refusal.reason == "keyframe 1: observe must be true, false or null, got 1."
+
+
+def test_settings_from_env_opts_into_observed_moments():
+    settings = Settings.from_env({"RUA_DC_OBSERVE_FRAMES": "4"})
+    assert settings.observe_frames == 4
+    assert settings.images_per_reply(2) == 10
+    with pytest.raises(ValueError, match="RUA_DC_OBSERVE_FRAMES='-1'"):
+        Settings.from_env({"RUA_DC_OBSERVE_FRAMES": "-1"})
 
 
 def test_settings_from_env_opts_into_motion_frames():

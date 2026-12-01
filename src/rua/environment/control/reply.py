@@ -13,6 +13,7 @@ import numpy as np
 from mcp.types import ImageContent, TextContent
 from PIL import Image
 
+from rua.environment.control.frames import spread
 from rua.environment.orientation import euler_to_xyzw, xyzw_to_matrix
 
 if TYPE_CHECKING:
@@ -37,6 +38,8 @@ _VALUES: dict[SpaceKind, str] = {
     "base_abs": "pose_odom",
 }
 _PLACES = {"m": 4, "rad": 1, "1": 2, "m/s": 4, "rad/s": 1}
+#: Base64 bytes of images that observed frames may fill a reply up to, well under 1 MiB.
+OBSERVE_BUDGET = 768 * 1024
 
 
 @dataclass(frozen=True)
@@ -59,10 +62,15 @@ def render(
     report: Mapping[str, Mapping[str, Mapping[str, float]]],
     frames: Sequence[Frame],
     spec: RobotSpec,
+    observed: Sequence[Sequence[Frame]] = (),
 ) -> Content:
     """The reply: a JSON body with the status and every part's measured state, then each
-    camera frame after its caption. The parts the call named carry their gap to the target.
-    Readouts the report keys by a name that is not a part go under ``state``."""
+    camera frame after its caption, oldest first. The parts the call named carry their gap to
+    the target. Readouts the report keys by a name that is not a part go under ``state``.
+
+    ``observed`` are the moments observed keyframes asked for, each every camera at one tick.
+    They are thinned evenly until the reply's images fit ``OBSERVE_BUDGET``, and the body says
+    how many were left out."""
     body: dict[str, Any] = {"status": outcome.status}
     if outcome.reason is not None:
         body["reason"] = outcome.reason
@@ -82,14 +90,36 @@ def render(
     body["parts"] = parts
     if state := {name: values for name, values in report.items() if name not in spec.slices}:
         body["state"] = state
+    images = [(frame, _png(frame.pixels)) for frame in frames]
+    moments = [[(frame, _png(frame.pixels)) for frame in moment] for moment in observed]
+    shown = _fit(moments, OBSERVE_BUDGET - sum(len(data) for _, data in images))
+    if len(shown) < len(moments):
+        body["observed"] = (
+            f"{len(shown)} of {len(moments)} observed moments shown. More would pass the "
+            f"{OBSERVE_BUDGET // 1024} KiB image budget of a reply."
+        )
+    images += [image for i in shown for image in moments[i]]
+    images.sort(key=lambda image: image[0].offset_s)
     content: Content = [TextContent(type="text", text=json.dumps(body))]
-    for frame in frames:
+    for frame, data in images:
         content.append(TextContent(type="text", text=_caption(frame)))
-        content.append(ImageContent(type="image", data=_png(frame.pixels), mime_type="image/png"))
+        content.append(ImageContent(type="image", data=data, mime_type="image/png"))
     return content
 
 
+def _fit(moments: Sequence[Sequence[tuple[Frame, str]]], budget: int) -> list[int]:
+    """The most moments, evenly spread, whose images fit ``budget`` bytes."""
+    sizes = [sum(len(data) for _, data in moment) for moment in moments]
+    for count in range(len(moments), 0, -1):
+        picked = spread(list(range(len(moments))), count)
+        if sum(sizes[i] for i in picked) <= budget:
+            return picked
+    return []
+
+
 def _caption(frame: Frame) -> str:
+    if frame.call_s is not None:
+        return f"camera {frame.camera} at t={frame.call_s:.2f} s of this call:"
     if frame.offset_s == 0:
         return f"camera {frame.camera}, now:"
     return f"camera {frame.camera} at {frame.offset_s:.2f} s:"

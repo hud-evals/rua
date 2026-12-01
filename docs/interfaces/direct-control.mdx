@@ -159,7 +159,7 @@ An arm known only by its contract has one more rule. It never sends the controll
 
 - **Posture.** A hand pose does not fix the elbow. A robot whose arm is in a joint space sets it directly.
 - **Precision.** A move ends when its last setpoint plays, so the arm can finish short. The gap shows by how much.
-- **Moving things.** The agent sees one snapshot per camera. Past frames are opt-in (`frame_history`), and how best to see motion is an open question.
+- **Moving things.** The agent sees one snapshot per camera. Past frames (`frame_history`) and frames of observed keyframes (`observe_frames`) are opt-in, and how best to see motion is an open question.
 - **Reaction.** Control returns at least every 10 s by default, and the agent cannot interrupt a move that is playing.
 - **Collisions between arms.** By default nothing vetoes one arm hitting the other; the simulator decides. An env can opt in to an arm against arm check. The task prompt should say the arms can collide.
 - **The table and objects.** Contact with the table and objects is never refused, since touching things is often the task. The simulator decides contact.

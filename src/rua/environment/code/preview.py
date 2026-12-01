@@ -37,7 +37,9 @@ async def serve_preview(control: CodeControl, args: dict[str, Any]) -> dict[str,
             obs = await client.get_observation(privileged=True)
         finally:
             await client.close()
-        outcome, rows, poses = plan(keyframes, None, obs, control.embodiment.measure(obs["data"]))
+        outcome, rows, poses, _ = plan(
+            keyframes, None, obs, control.embodiment.measure(obs["data"])
+        )
 
     if outcome.status != "completed":
         return _no(outcome.status == "vetoed", outcome.reason)

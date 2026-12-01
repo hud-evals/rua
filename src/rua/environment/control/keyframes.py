@@ -27,7 +27,7 @@ class Call:
     command, or the measured value before the first) for every column but a velocity or an offset,
     which begins at its measured value.
     ``moved`` marks the columns the call gives a value. ``named`` are the parts the call gave a
-    value."""
+    value. ``observe`` marks the keyframes whose motion the reply shows."""
 
     times: NDArray[np.float64]
     targets: NDArray[np.float64]
@@ -35,6 +35,7 @@ class Call:
     moved: NDArray[np.bool_]
     named: frozenset[str]
     note: str | None
+    observe: tuple[bool, ...]
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,8 @@ def parse(
     command, ``start`` by default) until a keyframe sets it. A column the call never sets stays
     at its held value for the whole call. Angles arrive in degrees and leave in radians. An
     offset part (``ee_delta``) is added to ``start``, not to the previous keyframe, so an offset
-    left out stays at the measured pose.
+    left out stays at the measured pose. ``observe`` is a keyframe key only when
+    ``settings.observe_frames`` is above 0.
     """
     held = np.array(start if held is None else held, dtype=np.float64)
     per_tick = settings.path_density == "per_tick"
@@ -81,14 +83,20 @@ def parse(
     named: set[str] = set()
     times: list[float] = []
     targets: list[NDArray[np.float64]] = []
+    observe: list[bool] = []
+    keys = {"t", "observe"} if settings.observe_frames else {"t"}
 
     for number, keyframe in enumerate(keyframes, start=1):
         label = f"keyframe {number}"
-        unknown = sorted(set(keyframe) - set(parts) - {"t"})
+        unknown = sorted(set(keyframe) - set(parts) - keys)
         if unknown:
             return Refusal(
                 f"{label}: unknown part {unknown[0]!r}. The parts are {', '.join(parts)}."
             )
+        watch = keyframe.get("observe")
+        if watch is not None and not isinstance(watch, bool):
+            return Refusal(f"{label}: observe must be true, false or null, got {watch!r}.")
+        observe.append(bool(watch))
         touched: set[int] = set()
         for part in spec.parts:
             raw = keyframe.get(part.name)
@@ -149,7 +157,9 @@ def parse(
     for row in rows:
         row[wraps] = previous[wraps] + _wrap(row[wraps] - previous[wraps])
         previous = row
-    return Call(np.array(times), rows, begin, moved & ~offsets, frozenset(named), note)
+    return Call(
+        np.array(times), rows, begin, moved & ~offsets, frozenset(named), note, tuple(observe)
+    )
 
 
 def _assign(
