@@ -10,7 +10,7 @@ This package replaces `hud-robotics-sdk`. The `hud_robotics` import name is gone
 pip install rua
 ```
 
-`pip install rua` installs the latest release from PyPI. Releases before 0.2.0 differ: 0.0.1 holds only the eval interface. For an unreleased commit, install from GitHub (see [Development installs](#development-installs-private-repo)).
+`pip install rua` installs the latest release from PyPI. Releases before 0.2.0 differ: 0.0.1 holds only the eval interface. For an unreleased commit, install from GitHub (see [Development installs](#development-installs)).
 
 `rua` needs Python 3.11 or 3.12, the range `hud` supports, and `hud>=0.6.24,<0.7`, the first release with `register_client` and without the old in-tree robotics.
 
@@ -21,11 +21,9 @@ echo 'numpy>=2,<2.3' > numpy-override.txt
 uv pip install --overrides numpy-override.txt rua "lerobot[dataset]"
 ```
 
-## Development installs (private repo)
+## Development installs
 
-`hud-evals/rua` is private during development. Consumers pin a tag or commit and fetch it with a read-only GitHub token: a fine-grained personal access token (or GitHub App token) with **Contents: Read-only** on `hud-evals/rua` and nothing else.
-
-The requirement is the same in `pyproject.toml`, `requirements.txt` and `pip install`:
+To try an unreleased commit, pin a tag or commit from GitHub. The requirement is the same in `pyproject.toml`, `requirements.txt` and `pip install`:
 
 ```toml
 dependencies = [
@@ -33,58 +31,7 @@ dependencies = [
 ]
 ```
 
-`rua @ git+https://github.com/hud-evals/rua@<tag-or-sha>` resolves to the same thing. Spell it with `.git` when you give git the token through `insteadOf`, as below. `insteadOf` matches by URL prefix, so a rule for `https://github.com/hud-evals/rua` would also rewrite `rua-envs` and `rua-synthetics` URLs to carry this token. A rule for `https://github.com/hud-evals/rua.git` matches only this repo.
-
-The token goes to git, never into the requirement URL. pip and uv record the URL as written, so a token in it ends up in lock files, `direct_url.json` and logs.
-
-### Locally
-
-```bash
-export RUA_GITHUB_TOKEN=...  # read-only token, from your password manager
-git config --global \
-  url."https://x-access-token:${RUA_GITHUB_TOKEN}@github.com/hud-evals/rua.git".insteadOf \
-  "https://github.com/hud-evals/rua.git"
-uv sync  # or: pip install "rua @ git+https://github.com/hud-evals/rua.git@<tag-or-sha>"
-```
-
-Or use `gh auth login` / a git credential helper that can read `hud-evals/rua`, and skip the rewrite.
-
-### GitHub Actions
-
-Store the token as a repository or organization secret named `RUA_GITHUB_TOKEN`, then rewrite the URL before anything installs:
-
-```yaml
-- name: Let git fetch hud-evals/rua
-  env:
-    RUA_GITHUB_TOKEN: ${{ secrets.RUA_GITHUB_TOKEN }}
-  run: >-
-    git config --global
-    url."https://x-access-token:${RUA_GITHUB_TOKEN}@github.com/hud-evals/rua.git".insteadOf
-    "https://github.com/hud-evals/rua.git"
-- run: uv sync --locked  # or pip install -r requirements.txt
-```
-
-### Docker
-
-Pass the token as a BuildKit secret, and give it to git through environment variables that only exist for the one `RUN` step. Nothing is written to a layer: not the token, not a `.gitconfig`.
-
-```dockerfile
-# syntax=docker/dockerfile:1
-ARG RUA_REF=<tag-or-sha>
-RUN --mount=type=secret,id=rua_github_token,required=true \
-    GIT_CONFIG_COUNT=1 \
-    GIT_CONFIG_KEY_0="url.https://x-access-token:$(cat /run/secrets/rua_github_token)@github.com/hud-evals/rua.git.insteadOf" \
-    GIT_CONFIG_VALUE_0="https://github.com/hud-evals/rua.git" \
-    pip install --no-cache-dir "rua @ git+https://github.com/hud-evals/rua.git@${RUA_REF}"
-```
-
-Build with the secret:
-
-```bash
-docker build --secret id=rua_github_token,env=RUA_GITHUB_TOKEN .
-```
-
-In GitHub Actions, `docker/build-push-action` takes it as `secrets: rua_github_token=${{ secrets.RUA_GITHUB_TOKEN }}`. Never pass the token as a `--build-arg` or `ENV`: both are stored in the image.
+PyPI rejects direct-URL dependencies, so a package you publish to PyPI must depend on a released `rua` instead.
 
 ## What HUD provides vs what rua adds
 
@@ -192,7 +139,7 @@ What changes for a caller:
 | `embodiedswe` | `max_step`, `timeout`, `notes` | `ContractEmbodiment` for its action kind |
 | `drawing` | `SpecControl` subclass whose notes come from the served spec | `ContractEmbodiment`. The spec's notes move into the task prompt |
 
-The tests in rua-envs that construct `DirectControl` (`robocasa/test_arm.py`, `vlabench/test_direct_control.py`, `robolab/test_direct_control.py`, `embodiedswe/test_embodiedswe.py`, `libero/test_grasp_line.py`) move with their env. rua-envs pins rua at `fd8770c`, so nothing breaks until that pin moves.
+The tests in rua-envs that construct `DirectControl` (`robocasa/test_arm.py`, `vlabench/test_direct_control.py`, `robolab/test_direct_control.py`, `embodiedswe/test_embodiedswe.py`, `libero/test_grasp_line.py`) move with their env. Each env in rua-envs pins its own rua commit, so nothing breaks until its pin moves.
 
 ## The rua-bench eval interface
 
