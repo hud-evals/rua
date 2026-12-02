@@ -32,10 +32,8 @@ Every part's measured state under its own name, and the gap for each part the ca
 
 ## Limits
 
-- **Arm against arm.** `yam_arms` poses both YAM arms in one MuJoCo model at every tick of the planned path and vetoes the call if one arm would touch the other. The reason names both arms, the keyframe, the two links and the time.
-
 <Warning>
-**Contract arms only get a hand clearance.** Arms known only by their contracts have no model of their links. `contract_arms(..., hand_clearance=0.08)` vetoes a call on which the two hands come closer than 8 cm, but elbows and forearms can still meet. Without `hand_clearance` nothing checks one arm against the other, so the task prompt should say the arms can collide.
+**No arm against arm check by default.** Arms that touch play, and the sim decides what happens. An env can opt in: `yam_arms(..., clash=True)` poses both YAM arms in one MuJoCo model at every tick of the planned path and vetoes a call on which one arm would touch the other. `contract_arms(..., hand_clearance=0.08)` vetoes a call on which the hands come closer than 8 cm, but cannot see elbows. Both fail open: an error logs a warning and the call plays. Without either, the task prompt should say the arms can collide.
 </Warning>
 
 - The first arm to fail a check vetoes the call for both, and the reason names that part.

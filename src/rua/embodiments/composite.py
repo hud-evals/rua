@@ -5,14 +5,15 @@ robot's action. Its parts are named ``<member>_<part>``, and a single arm's ``gr
 its ``hand``, so two contract arms give ``left_arm``, ``left_hand``, ``right_arm`` and
 ``right_hand``. One call moves every part on the same keyframe times.
 
-Each member checks itself. A ``clash`` check sees every member's planned path at once and vetoes
-one arm hitting the other. Without one, nothing does: arms known only by their contracts have no
-model to check an arm-arm collision with, and ``HandClearance`` is the most they get.
+Each member checks itself. An opt-in ``clash`` check sees every member's planned path at once and
+vetoes one arm hitting the other. By default nothing does, and arms that touch play as the sim
+decides. The check fails open: if it raises, a warning is logged and the call plays.
 """
 
 from __future__ import annotations
 
 import copy
+import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -32,6 +33,8 @@ if TYPE_CHECKING:
     from rua.environment.control import Embodiment, SpaceKind
     from rua.environment.control.curve import Curve
 
+logger = logging.getLogger(__name__)
+
 # A member's part name -> its name on a robot with several limbs.
 NAMES = {"gripper": "hand"}
 
@@ -45,8 +48,8 @@ class Composite:
       Together they cover every column exactly once.
     - ``robot_class`` - the class the robot's spec shows.
     - ``clash`` - checks the members against each other on the planned path, such as
-      ``ModelClash`` or ``HandClearance``. A clash vetoes the whole call. ``None`` checks
-      nothing between members.
+      ``ModelClash`` or ``HandClearance``. A clash vetoes the whole call. ``None``, the default,
+      checks nothing between members. A check that raises is logged and the call plays.
     """
 
     def __init__(
@@ -139,7 +142,11 @@ class Composite:
             rows[:, self._columns[name]] = result
             planned[name] = Planned(self._specs[name], self._specs[name].split(own.poses), result)
         if self._clash is not None:
-            clash = self._clash(planned)
+            try:
+                clash = self._clash(planned)
+            except Exception:
+                logger.warning("arm-arm check failed, playing the call unchecked", exc_info=True)
+                clash = None
             if clash is not None:
                 time = float(curve.times[clash.tick])
                 where = " and ".join(self._names[m].get("arm", m) for m in clash.members)

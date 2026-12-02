@@ -100,8 +100,8 @@ Values are in metres, radians and a grip from 0 open to 1 closed. rua ships thre
 |------------|-------|----------------|
 | `rua.embodiments.yam.YamEmbodiment(reference="ee_abs")` | One YAM arm and gripper, modelled in full. `reference` is `ee_abs`, `ee_delta` or `joint_abs`. | Reach, joint limits, self-collision and joint speed, on top of the shared speed check. |
 | `rua.embodiments.contract.ContractEmbodiment` | One arm known only by its contract. | The contract's action bounds and the speed limits you give it. It has no model of the arm, so it cannot veto an unreachable pose or a self-collision. |
-| `rua.embodiments.composite.Composite` | Several embodiments served as one robot, such as two arms. | What each member checks, on its own, and with `clash=` one member against another. |
-| `rua.embodiments.yam.yam_arms(mounts, state_keys=...)` | Several YAM arms, each at its mount, as one `Composite`. | Each arm as a `YamEmbodiment`, and every arm against every other arm. |
+| `rua.embodiments.composite.Composite` | Several embodiments served as one robot, such as two arms. | What each member checks, on its own, and with an opt-in `clash=` one member against another. |
+| `rua.embodiments.yam.yam_arms(mounts, state_keys=...)` | Several YAM arms, each at its mount, as one `Composite`. | Each arm as a `YamEmbodiment`, and with `clash=True` every arm against every other arm. |
 
 ### Composite
 
@@ -118,6 +118,8 @@ The spec's `reference` joins the members' references, so an arm in joints beside
 
 #### Arm against arm
 
+The check is off by default everywhere: arms that touch play, and the sim decides what happens, so no legal action is refused. An env opts in by passing a check. It fails open: if the check raises, or `yam_arms` cannot build its model, a warning is logged and the call plays unchecked.
+
 A `clash` check sees every member's planned path at every tick, including between keyframes, and vetoes the whole call at the first tick on which two members would collide. The veto names both arms, the keyframe, what would touch and the time, and has no minimum time, since going slower does not help:
 
 ```json
@@ -130,10 +132,10 @@ A `clash` check sees every member's planned path at every tick, including betwee
 | `rua.embodiments.collision.HandClearance(min_distance_m)` | Members whose `arm` part is in `ee_abs` or `ee_delta`. | The distance between every two hand points. Elbows and forearms are not seen. |
 
 <Warning>
-A robot whose members are known only by their contracts has no model of their links, so `HandClearance` is the most it can check. Say in the task prompt that the arms can collide.
+A robot whose members are known only by their contracts has no model of their links, so `HandClearance` is the most it can check, and it is off unless `hand_clearance` is set. Say in the task prompt that the arms can collide.
 </Warning>
 
-`yam_arms` builds a `Composite` of one `YamEmbodiment` per arm with a `ModelClash` over all of them:
+`yam_arms` builds a `Composite` of one `YamEmbodiment` per arm in one shared base frame, and with `clash=True` a `ModelClash` over all of them:
 
 ```python
 from rua.embodiments.yam import yam_arms
@@ -150,6 +152,7 @@ robot = yam_arms(
 | `state_keys` | `Mapping[str, str]` | The observation that holds each arm's six joints and gripper opening. |
 | `reference` | `str` | Every arm's space: `ee_abs` (default), `ee_delta` or `joint_abs`. |
 | `robot_class` | `str` | Default `bimanual`. |
+| `clash` | `bool` | Veto a call on which one arm would hit another. Default `False`. |
 
 Each arm fills seven action columns, in the order given: six joint targets in radians, then its gripper command in metres. Hand poses and each arm's workspace box are in the robot's base frame. A single `YamEmbodiment` takes the same `base_from_arm` and `state_key`, both off by default.
 

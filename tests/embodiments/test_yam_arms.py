@@ -1,14 +1,18 @@
-"""Two YAM arms 60 cm apart served as one robot by ``yam_arms``, with the arm-arm check."""
+"""Two YAM arms 60 cm apart served as one robot by ``yam_arms``, with and without the opt-in
+arm-arm check."""
 
 from __future__ import annotations
 
+import logging
 import time
 
 import mujoco
 import numpy as np
 import pytest
 
+from rua.embodiments import yam
 from rua.embodiments.collision import Planned
+from rua.embodiments.composite import Composite
 from rua.embodiments.mujoco_clash import ModelClash
 from rua.embodiments.yam import GRIPPER_OPEN_M, YamEmbodiment, yam_arms
 from rua.embodiments.yam_sim import HOME_Q, RATE
@@ -28,16 +32,17 @@ def mount(y: float) -> np.ndarray:
     return transform
 
 
+MOUNTS = {"left": mount(0.3), "right": mount(-0.3)}
+
+
 @pytest.fixture(scope="module")
 def joints():
-    return yam_arms(
-        {"left": mount(0.3), "right": mount(-0.3)}, state_keys=KEYS, reference="joint_abs"
-    )
+    return yam_arms(MOUNTS, state_keys=KEYS, reference="joint_abs", clash=True)
 
 
 @pytest.fixture(scope="module")
 def hands():
-    return yam_arms({"left": mount(0.3), "right": mount(-0.3)}, state_keys=KEYS)
+    return yam_arms(MOUNTS, state_keys=KEYS)
 
 
 def realize(robot, *keyframes, state=HOME):
@@ -157,3 +162,41 @@ def test_the_arm_arm_check_costs_well_under_a_millisecond_a_tick(joints):
     per_tick = (time.perf_counter() - started) / len(rows)
 
     assert per_tick < 1e-3
+
+
+def test_by_default_two_arms_turned_into_each_other_play():
+    robot = yam_arms(MOUNTS, state_keys=KEYS, reference="joint_abs")
+
+    rows = realize(robot, {"t": 3.0, "left_arm": inward(-1), "right_arm": inward(1)})
+
+    assert not isinstance(rows, Veto)
+    assert rows.shape == (45, 14)
+
+
+def test_a_clash_model_that_cannot_be_built_logs_a_warning_and_serves_the_arms_unchecked(
+    monkeypatch, caplog
+):
+    def broken(mounts):
+        raise RuntimeError("no menagerie")
+
+    monkeypatch.setattr(yam, "_arms_model", broken)
+    with caplog.at_level(logging.WARNING):
+        robot = yam_arms(MOUNTS, state_keys=KEYS, reference="joint_abs", clash=True)
+
+    assert "no arm-arm check" in caplog.text
+    rows = realize(robot, {"t": 3.0, "left_arm": inward(-1), "right_arm": inward(1)})
+    assert not isinstance(rows, Veto)
+
+
+def test_a_clash_check_that_raises_logs_a_warning_and_the_call_plays(caplog):
+    def broken(members):
+        raise RuntimeError("bad geometry")
+
+    members = {name: YamEmbodiment("joint_abs", state_key=KEYS[name]) for name in KEYS}
+    robot = Composite(members, columns={"left": range(7), "right": range(7, 14)}, clash=broken)
+
+    with caplog.at_level(logging.WARNING):
+        rows = realize(robot, {"t": 3.0, "left_arm": inward(-1), "right_arm": inward(1)})
+
+    assert not isinstance(rows, Veto)
+    assert "arm-arm check failed" in caplog.text

@@ -7,6 +7,7 @@ is commanded in the space ``reference`` names and the gripper part in ``grip``.
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+logger = logging.getLogger(__name__)
 
 # Designer constants. The speed limits are starting values chosen for this interface, not
 # datasheet numbers. The hand point and the workspace box are measured from the pinned MJCF.
@@ -330,12 +332,16 @@ def yam_arms(
     state_keys: Mapping[str, str],
     reference: Reference = "ee_abs",
     robot_class: str = "bimanual",
+    clash: bool = False,
 ) -> Composite:
-    """Several YAM arms as one robot, vetoing any call on which one arm would hit another.
+    """Several YAM arms as one robot in one shared base frame.
 
     - ``mounts`` - each arm's ``base_from_arm`` by part prefix, in the order the parts are
       listed, for example ``{"left": left_mount, "right": right_mount}``.
     - ``state_keys`` - the observation that holds each arm's joints and gripper opening.
+    - ``clash`` - veto a call on which one arm would hit another. Off by default: arms that
+      touch play, as the sim decides. If the model for the check cannot be built, a warning is
+      logged and the robot is served without it.
 
     Each arm fills seven action columns in the order given: six joint targets in radians and
     its gripper command in metres. The arm-arm check poses every arm's collision geometry at
@@ -349,8 +355,13 @@ def yam_arms(
         name: range(i * (ARM_JOINTS + 1), (i + 1) * (ARM_JOINTS + 1))
         for i, name in enumerate(mounts)
     }
-    clash = ModelClash(_arms_model(mounts), dict.fromkeys(mounts, _arm_qpos))
-    return Composite(members, columns=columns, robot_class=robot_class, clash=clash)
+    check = None
+    if clash:
+        try:
+            check = ModelClash(_arms_model(mounts), dict.fromkeys(mounts, _arm_qpos))
+        except Exception:
+            logger.warning("no arm-arm check: its model could not be built", exc_info=True)
+    return Composite(members, columns=columns, robot_class=robot_class, clash=check)
 
 
 def _arms_model(mounts: Mapping[str, NDArray[Any] | None]) -> mujoco.MjModel:
