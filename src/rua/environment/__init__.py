@@ -5,7 +5,7 @@ from __future__ import annotations
 from .bridge import RobotBridge
 from .control import DirectControl
 from .endpoint import RobotEndpoint
-from .gym import GymBridge, attach_gym, wrap
+from .gym import GymBridge, attach_gym
 
 __all__ = [
     "DirectControl",
@@ -13,5 +13,4 @@ __all__ = [
     "RobotBridge",
     "RobotEndpoint",
     "attach_gym",
-    "wrap",
 ]

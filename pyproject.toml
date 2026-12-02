@@ -20,7 +20,7 @@ classifiers = [
 dependencies = [
     "hud>=0.6.24,<0.7",
     "numpy>=1.24,<3",
-    "openpi-client>=0.1.2,<1",
+    "msgpack>=1.0.5,<2",
     "av>=12,<20",
     "gymnasium>=1.0,<2",
     "websockets>=15.0.1,<18",
@@ -108,7 +108,6 @@ known-first-party = ["rua", "tests"]
 "src/rua/environment/**" = ["T201"]
 # Imports inside functions: optional extras and provider SDKs load where they are used.
 "src/rua/environment/gym.py" = ["PLC0415"]
-"src/rua/agents/**" = ["T201"]
 "examples/**" = ["T201", "INP001", "ASYNC240"]
 
 [tool.ruff.format]
@@ -121,11 +120,9 @@ runtime-evaluated-base-classes = ["pydantic.BaseModel", "fastmcp.tools.Tool"]
 asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "-m 'not e2e and not slow'"
+addopts = "-m 'not slow'"
 timeout = 120
 markers = [
-    "e2e: needs something outside the test process; runs only when selected with -m",
-    "lerobot: needs the lerobot[dataset] package",
     "yam: needs mujoco and the pinned Menagerie assets",
     "slow: takes minutes; runs only when selected with -m slow",
 ]

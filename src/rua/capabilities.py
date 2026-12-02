@@ -1,4 +1,4 @@
-"""The ``openpi/0`` wire codec and agent-side client; unlike openpi, the env is the server."""
+"""The ``rua/0`` robot wire: the frame codec, the capability an env publishes, and its client."""
 
 from __future__ import annotations
 
@@ -8,18 +8,48 @@ import logging
 from typing import Any, ClassVar, Self, cast
 from urllib.parse import urlsplit, urlunsplit
 
+import msgpack
 import numpy as np
 import websockets
 import websockets.exceptions
 from hud.capabilities import Capability, CapabilityClient
-from openpi_client import msgpack_numpy
 
 LOGGER = logging.getLogger(__name__)
 
-# openpi's msgpack-numpy codec serializes nested numpy arrays, so neither end wraps
-# obs/action fields by hand.
-packb = msgpack_numpy.packb
-unpackb = msgpack_numpy.unpackb
+PROTOCOL = "rua/0"
+
+
+def _pack(obj: Any) -> Any:
+    if isinstance(obj, np.ndarray | np.generic) and obj.dtype.kind in ("V", "O", "c"):
+        raise ValueError(f"unsupported dtype on the wire: {obj.dtype}")
+    if isinstance(obj, np.ndarray):
+        return {
+            b"__ndarray__": True,
+            b"data": obj.tobytes(),
+            b"dtype": obj.dtype.str,
+            b"shape": obj.shape,
+        }
+    if isinstance(obj, np.generic):
+        return {b"__npgeneric__": True, b"data": obj.item(), b"dtype": obj.dtype.str}
+    return obj
+
+
+def _unpack(obj: dict[Any, Any]) -> Any:
+    if b"__ndarray__" in obj:
+        return np.ndarray(buffer=obj[b"data"], dtype=np.dtype(obj[b"dtype"]), shape=obj[b"shape"])
+    if b"__npgeneric__" in obj:
+        return np.dtype(obj[b"dtype"]).type(obj[b"data"])
+    return obj
+
+
+def packb(frame: Any) -> bytes:
+    """One wire frame: msgpack, with numpy arrays and scalars as tagged maps."""
+    return msgpack.packb(frame, default=_pack)
+
+
+def unpackb(data: bytes) -> Any:
+    """The frame ``packb`` made, with its numpy arrays and scalars back."""
+    return msgpack.unpackb(data, object_hook=_unpack)
 
 
 def normalize_url(url: str, *, default_scheme: str, default_port: int | None) -> str:
@@ -39,7 +69,7 @@ def normalize_url(url: str, *, default_scheme: str, default_port: int | None) ->
 
 
 def robot_capability(*, name: str = "robot", url: str, contract: dict[str, Any]) -> Capability:
-    """``openpi/0`` — schema-driven action/observation loop over WebSocket.
+    """``rua/0``: the action and observation loop of a robot env, over WebSocket.
 
     ``contract`` is the env's self-describing config, passed verbatim through the
     manifest: ``robot_type``, ``control_rate``, and ``features``, each declaring
@@ -47,13 +77,13 @@ def robot_capability(*, name: str = "robot", url: str, contract: dict[str, Any])
     ``stats``.
     """
     normalized = normalize_url(url, default_scheme="ws", default_port=9091)
-    return Capability(name=name, protocol="openpi/0", url=normalized, params={"contract": contract})
+    return Capability(name=name, protocol=PROTOCOL, url=normalized, params={"contract": contract})
 
 
 class RobotClient(CapabilityClient):
-    """Live ``openpi/0`` connection: send actions, receive observations."""
+    """A live ``rua/0`` connection: send actions, receive observations."""
 
-    protocol: ClassVar[str] = "openpi/0"
+    protocol: ClassVar[str] = PROTOCOL
 
     def __init__(
         self, capability: Capability, ws: Any, *, seed: dict[str, Any] | None = None
@@ -70,21 +100,6 @@ class RobotClient(CapabilityClient):
         """The env's full contract from the manifest (robot_type, control_rate, features, ...)."""
         return dict(self.capability.params.get("contract") or {})
 
-    def get_control_rate(self, default: int = 10) -> int:
-        """Control rate in Hz, rounded and at least 1; ``default`` when the contract sets none."""
-        return max(1, round(self.contract.get("control_rate") or default))
-
-    def spaces(self) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Split the contract's ``features`` into ``(action_space, observation_space)`` by role.
-
-        The action space is the single action feature; the observation space maps
-        names to observation features, in contract order.
-        """
-        features = self.contract.get("features", {})
-        action = next((f for f in features.values() if f.get("role") == "action"), {})
-        observations = {n: f for n, f in features.items() if f.get("role") == "observation"}
-        return action, observations
-
     @classmethod
     async def connect(cls, cap: Capability, *, token: str | None = None) -> Self:
         """Dial the robot WebSocket; ``token`` claims a sim slot after the metadata frame.
@@ -98,8 +113,7 @@ class RobotClient(CapabilityClient):
         raw = await ws.recv()
         if isinstance(raw, str):
             raise RuntimeError(f"robot env error on connect:\n{raw}")
-        # HUD bridges require a claim frame binding this connection to an episode slot;
-        # plain openpi servers have no slots.
+        # A bridge requires a claim frame binding this connection to an episode slot.
         meta = unpackb(raw)
         seed: dict[str, Any] | None = None
         if token is not None or (isinstance(meta, dict) and meta.get("claim_required")):
@@ -121,9 +135,9 @@ class RobotClient(CapabilityClient):
         """Await the latest observation: ``{"data": {name: ndarray}, "terminated": bool}``.
 
         Features the contract marks ``"role": "privileged"`` are the env's hidden state. They
-        stay out of ``data`` unless ``privileged`` is set, so a policy never sees them.
+        stay out of ``data`` unless ``privileged`` is set.
 
-        A per-step ``"reward"`` and, from realtime bridges, ``"meta"`` ride alongside.
+        A per-step ``"reward"`` and ``"meta"`` ride alongside when the bridge sends them.
         Raises on an env error frame, and once the connection has ended.
         """
         msg = await self._queue.get()
@@ -133,7 +147,7 @@ class RobotClient(CapabilityClient):
             raise RuntimeError(f"robot env error:\n{msg['ended']}")
         if "error" in msg:
             raise RuntimeError(f"robot env error:\n{msg['error']}")
-        # Scalar openpi: each connection is one slot; terminated is always a bool.
+        # Each connection is one slot; terminated is always a bool.
         terminated = msg.pop("terminated", False)
         meta = msg.pop("meta", None)
         reward = msg.pop("reward", None)
@@ -149,23 +163,8 @@ class RobotClient(CapabilityClient):
         return out
 
     async def send_action(self, action: Any) -> None:
-        """Send a single action under the openpi ``"actions"`` key (sync path)."""
+        """Send one action, under the wire's ``"actions"`` key."""
         await self._ws.send(packb({"actions": np.asarray(action, dtype=np.float32)}))
-
-    async def send_chunk(
-        self, chunk: Any, *, obs_index: int | None = None, delay_used: int | None = None
-    ) -> None:
-        """Send a whole action chunk ``[chunk_len, action_dim]`` to a realtime bridge.
-
-        ``obs_index`` names the observation the chunk was inferred from, so the env can
-        measure the real inference delay; ``delay_used`` is informational.
-        """
-        msg: dict[str, Any] = {"actions": np.asarray(chunk, dtype=np.float32)}
-        if obs_index is not None:
-            msg["obs_index"] = int(obs_index)
-        if delay_used is not None:
-            msg["delay_used"] = int(delay_used)
-        await self._ws.send(packb(msg))
 
     async def close(self) -> None:
         self._mailman.cancel()

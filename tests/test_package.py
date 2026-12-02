@@ -11,18 +11,9 @@ import rua
 
 CONSUMED = {
     "rua.agents": [
-        "Adapter",
-        "BatchedAgent",
-        "BatchedModel",
-        "DatasetWriter",
-        "LeRobotAdapter",
-        "LeRobotModel",
-        "Model",
-        "OpenPIAdapter",
-        "RemoteModel",
-        "RobotAgent",
         "create_direct_agent",
         "overview",
+        "supports_image_turns",
     ],
     "rua.embodiments.contract": ["ContractEmbodiment"],
     "rua.environment": [
@@ -31,7 +22,6 @@ CONSUMED = {
         "RobotBridge",
         "RobotEndpoint",
         "attach_gym",
-        "wrap",
     ],
     "rua.environment.control": [
         "Content",
@@ -52,7 +42,7 @@ CONSUMED = {
         "xyzw_to_matrix",
     ],
     "rua.capabilities": ["RobotClient", "packb", "robot_capability", "unpackb"],
-    "rua.telemetry.recorder": ["JobRecorder", "TraceRecorder", "to_numpy"],
+    "rua.telemetry.recorder": ["TraceRecorder", "to_numpy"],
     "rua.telemetry.steps": ["ROBOT_STEP_SCHEMA", "RobotStepSource"],
     "rua.telemetry.video": ["SegmentEncoder", "VideoStreamer"],
 }

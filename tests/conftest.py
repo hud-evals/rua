@@ -8,10 +8,6 @@ once, when ``hud.settings`` is imported, so ``HudEnv`` sets them for this
 process and every subprocess it starts and rebuilds the settings object from
 them. A test that talks to HUD services asks for the
 ``services`` fixture, which points the SDK at the fake backend instead.
-
-Tests marked ``e2e`` need something outside the process (a Docker daemon, a
-Linux sandbox, a real HUD account) and only run when selected with ``-m``;
-they skip themselves when what they need is missing.
 """
 
 from __future__ import annotations
@@ -165,23 +161,6 @@ def reporting(services: FakeServices, hud_env: HudEnv) -> Iterator[FakeServices]
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Skip selected ``e2e`` tests whose daemon, sandbox, or credentials are missing. Runs
-    after ``-m`` deselects, so only what a run selected is probed."""
-    checks = {
-        "lerobot": (
-            lambda: importlib.util.find_spec("lerobot") is not None,
-            "needs lerobot[dataset]",
-        ),
-    }
-    available: dict[str, bool] = {}
-    for item in items:
-        for mark, (check, reason) in checks.items():
-            if mark not in item.keywords:
-                continue
-            if mark not in available:
-                available[mark] = check()
-            if not available[mark]:
-                item.add_marker(pytest.mark.skip(reason=reason))
     shard(config, items)
 
 

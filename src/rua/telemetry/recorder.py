@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import logging
-import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from hud.settings import settings
-from hud.telemetry import flush
 from hud.telemetry.context import get_current_trace_id
 from hud.types import PromptMessage, Step, TextContent
-from hud.utils.platform import PlatformClient
 
 from rua.telemetry.steps import InferenceStep, ObservationStep, RequestStatus, StateFeature
 
@@ -20,7 +16,6 @@ from .video import VideoStreamer
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from typing import Self
 
     from hud import Run
     from numpy.typing import NDArray
@@ -37,17 +32,6 @@ def to_numpy(x: Any) -> NDArray[Any]:
     if hasattr(x, "detach"):  # torch.Tensor
         x = x.detach().cpu().numpy()
     return np.asarray(x)
-
-
-def _report_sync(path: str, payload: dict[str, Any]) -> None:
-    """Best-effort job/trace lifecycle POST; a no-op without telemetry and an API key."""
-    if not settings.reporting_enabled:
-        return
-    body = {k: v for k, v in payload.items() if v is not None}
-    try:
-        PlatformClient.from_settings().post(path, json=body)
-    except Exception as exc:  # reporting is fire-and-forget
-        logger.warning("platform report %s failed: %s", path, exc)
 
 
 class TraceRecorder:
@@ -186,156 +170,3 @@ class TraceRecorder:
         if self._video is not None:
             self._video.finalize()
             self._video = None
-
-
-class JobRecorder:
-    """Records a vectorized env as one job of per-episode traces.
-
-    Call ``record`` after every ``env.step`` and ``close`` at the end. Only the
-    ``record_indices`` slots are traced; ``done[i]`` closes that slot's trace, scored
-    by ``success`` when given and by summed reward otherwise, and opens the next.
-    Pass ``job_id`` (a UUID) to record into an existing job.
-    """
-
-    def __init__(
-        self,
-        name: str,
-        num_envs: int,
-        *,
-        record_indices: list[int] | None = None,
-        fps: int = 10,
-        seed: int | None = None,
-        group_id: str | None = None,
-        model: str | None = None,
-        job_id: str | None = None,
-        prompt: str | None = None,
-        action_names: list[str] | None = None,
-        state_names: dict[str, list[str]] | None = None,
-    ) -> None:
-        self.name = name
-        self.num_envs = num_envs
-        self.fps = fps
-        self.seed = seed
-        self.group_id = group_id
-        self.model = model
-        seed_job_id = job_id or uuid.uuid4().hex
-        try:
-            self.job_id = str(uuid.UUID(seed_job_id))
-        except ValueError as exc:
-            raise ValueError("job_id must be a UUID") from exc
-        # The input spelling is part of the shipped deterministic trace-ID contract.
-        self._seed_job_id = seed_job_id
-        self._prompt = prompt
-        self._action_names = action_names
-        self._state_names = state_names
-        # Merged into each newly opened trace's metadata; set it before the episode's traces open.
-        self.extra_metadata: dict[str, Any] = {}
-        if record_indices is None:
-            record_indices = list(range(min(num_envs, 4)))  # a few representative slots
-        self.record_indices = [i for i in record_indices if 0 <= i < num_envs]
-        self._episode = dict.fromkeys(self.record_indices, 0)
-        self._tick = dict.fromkeys(self.record_indices, 0)  # per-slot, per-episode tick
-        self._rec: dict[int, TraceRecorder | None] = dict.fromkeys(self.record_indices)
-        self._meta: dict[int, dict[str, Any]] = {}
-        _report_sync(f"/trace/job/{self.job_id}/enter", {"name": name, "group": 1})
-        logger.info("hud vec job: %s", self.job_url)
-
-    @property
-    def job_url(self) -> str:
-        return f"{settings.hud_web_url}/jobs/{self.job_id}"
-
-    def _open(self, i: int) -> TraceRecorder:
-        # Deterministic trace ids (reproducible, idempotent re-uploads) when seeded.
-        if self.seed is not None:
-            key = f"hud.vec:{self._seed_job_id}:{i}:{self._episode[i]}:{self.seed}"
-            trace_id = uuid.uuid5(uuid.NAMESPACE_URL, key).hex
-        else:
-            trace_id = uuid.uuid4().hex
-        self._meta[i] = {
-            "env_index": i,
-            "episode_index": self._episode[i],
-            "seed": self.seed,
-            **self.extra_metadata,
-        }
-        _report_sync(
-            f"/trace/{trace_id}/enter",
-            {"job_id": self.job_id, "group_id": self.group_id, "model": self.model},
-        )
-        rec = TraceRecorder(
-            trace_id=trace_id,
-            fps=self.fps,
-            prompt=self._prompt,
-            action_names=self._action_names,
-            state_names=self._state_names,
-        )
-        self._rec[i] = rec
-        return rec
-
-    def _close(self, i: int, rec: TraceRecorder, *, success: bool | None = None) -> None:
-        rec.close()
-        reward = rec.reward if success is None else float(success)
-        meta = {**self._meta.pop(i, {}), **({"success": success} if success is not None else {})}
-        _report_sync(
-            f"/trace/{rec.trace_id}/exit",
-            {"status": "completed", "reward": reward, "metadata": meta or None},
-        )
-        self._rec[i] = None
-        self._episode[i] += 1  # the next obs opens a fresh trace
-        self._tick[i] = 0
-
-    def record(
-        self,
-        *,
-        obs: Any | None = None,
-        frames: dict[str, Any] | None = None,
-        action: Any | None = None,
-        reward: Any | None = None,
-        done: Any | None = None,
-        success: Any | None = None,
-    ) -> None:
-        """Record one batched step. Pass the tensors straight from ``env.step``.
-
-        On ``done[i]`` the action still belongs to the episode that just ended
-        (recorded before close), while the post-reset observation returned on
-        the same step is skipped, so frames never bleed across the boundary.
-        """
-        done_np = to_numpy(done) if done is not None else None
-        reward_np = to_numpy(reward) if reward is not None else None
-        success_np = to_numpy(success) if success is not None else None
-
-        for i in self.record_indices:
-            rec = self._rec[i] or self._open(i)
-            if reward_np is not None:
-                rec.add_reward(float(reward_np[i]))
-            done_i = done_np is not None and bool(done_np[i])
-            if not done_i:
-                data: dict[str, Any] = {}
-                if obs is not None:
-                    sliced = obs if isinstance(obs, dict) else {"obs": obs}
-                    data.update({k: to_numpy(v)[i] for k, v in sliced.items()})
-                data.update({k: to_numpy(v)[i] for k, v in (frames or {}).items()})
-                if data:
-                    rec.record_observation(data, tick=self._tick[i])
-            if action is not None:
-                rec.record_inference(to_numpy(action)[i], tick=self._tick[i])
-            self._tick[i] += 1
-            if done_i:
-                self._close(i, rec, success=bool(success_np[i]) if success_np is not None else None)
-
-    def close_slots(self) -> None:
-        """Close every open per-slot trace (an explicit mid-run reset ends its episodes)."""
-        for i in self.record_indices:
-            rec = self._rec[i]
-            if rec is not None:
-                self._close(i, rec)
-
-    def close(self) -> None:
-        """Close open traces and flush all telemetry to the platform."""
-        self.close_slots()
-        flush()
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.close()

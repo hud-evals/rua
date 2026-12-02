@@ -1,9 +1,8 @@
-"""Gym-style env integration: introspection, the served path, and ``wrap``."""
+"""Gym-style env integration: introspection and the served path."""
 
 from __future__ import annotations
 
 import argparse
-import atexit
 import importlib
 import inspect
 import itertools
@@ -11,12 +10,12 @@ import json
 import logging
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, Self, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 from hud.utils.modules import load_module
 
-from rua.telemetry.recorder import JobRecorder, to_numpy
+from rua.telemetry.recorder import to_numpy
 
 from .bridge import RobotBridge
 
@@ -41,21 +40,6 @@ def num_envs_of(env: Any) -> int | None:
         if n is not None:
             return int(n)
     return None
-
-
-def is_batched(env: Any) -> bool:
-    """Whether the env carries a leading ``[N]`` dim, as vector and Isaac envs do.
-
-    Any env exposing ``num_envs`` is batched, even at ``num_envs == 1``.
-    """
-    if num_envs_of(env) is not None:
-        return True
-    try:
-        import gymnasium
-
-        return isinstance(getattr(env, "unwrapped", env), gymnasium.vector.VectorEnv)
-    except ImportError:
-        return False
 
 
 def flatten_observation(obs: Any, prefix: str = "") -> dict[str, Any]:
@@ -123,21 +107,6 @@ def detect_fps(env: Any) -> int:
         return round(fps)
     dt = getattr(getattr(env, "unwrapped", env), "step_dt", None)
     return round(1 / dt) if dt else 10
-
-
-def capture_task_params(kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Reset parametrization as json-safe trace metadata - the full kwargs, never a label."""
-
-    def safe(v: Any) -> Any:
-        if v is None or isinstance(v, (str, int, float, bool)):
-            return v
-        if isinstance(v, dict):
-            return {str(k): safe(x) for k, x in v.items()}
-        if isinstance(v, (list, tuple)):
-            return [safe(x) for x in v]
-        return str(v)
-
-    return {k: safe(v) for k, v in kwargs.items() if v is not None}
 
 
 def action_dim_of(env: Any, *, batched: bool) -> int:
@@ -455,131 +424,6 @@ def _first_leaf(obs: Any) -> Any:
     while isinstance(obs, dict):
         obs = next(iter(obs.values()))
     return obs
-
-
-class _TracedEnv:
-    """The observing wrapper: same ``reset``/``step``/``close`` surface, plus telemetry.
-
-    Plain envs record as a batch of one; batched envs get one trace per episode per slot.
-    ``task`` is the instruction shown on each trace, ``job_id`` joins an existing HUD job,
-    and ``record_indices`` picks the slots that get rich traces (the first 4 by default).
-    """
-
-    def __init__(
-        self,
-        env: Any,
-        *,
-        job: str | None = None,
-        job_id: str | None = None,
-        task: str | None = None,
-        fps: int | None = None,
-        contract: str | Path | None = "contract.json",
-        record_indices: list[int] | None = None,
-    ) -> None:
-        self.env = env
-        self._batched = is_batched(env)
-        self._num_envs = num_envs_of(env) or 1
-        self._fps = fps or detect_fps(env)
-        self._job = job or getattr(getattr(env, "spec", None), "id", None) or type(env).__name__
-        self._job_id = job_id
-        self._task = task
-        self._contract_path = Path(contract) if contract else None
-        self._record_indices = record_indices
-        self._rec: JobRecorder | None = None
-        self._closed = False
-        atexit.register(self.close)  # flush traces even without an explicit close()
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.env, name)
-
-    def reset(self, **kwargs: Any) -> Any:
-        result = self.env.reset(**kwargs)
-        obs = result[0] if isinstance(result, tuple) else result
-        if self._rec is None:
-            self._rec = self._start(obs)
-        else:
-            self._rec.close_slots()  # an explicit mid-run reset ends open episodes
-        # The episode's full parametrization (reset kwargs + options), never a label.
-        params = capture_task_params(
-            {k: v for k, v in kwargs.items() if k != "options"} | (kwargs.get("options") or {})
-        )
-        self._rec.extra_metadata = {"task_params": params} if params else {}
-        return result
-
-    def step(self, action: Any) -> Any:
-        result = self.env.step(action)
-        obs, reward, terminated, truncated = result[:4]
-        info = result[4] if len(result) > 4 else {}
-        if self._rec is not None:
-            done = np.atleast_1d(to_numpy(terminated) | to_numpy(truncated)).astype(bool)
-            state, frames = split_observation(
-                _with_final_obs(obs, info, done), batched=self._batched
-            )
-            if not self._batched:  # plain env → batch of one for the recorder
-                state = {k: v[None] for k, v in state.items()}
-                frames = {k: v[None] for k, v in frames.items()}
-                action = to_numpy(action)[None]
-            self._rec.record(
-                obs=state or None,
-                frames=frames or None,
-                action=action,
-                reward=np.atleast_1d(to_numpy(reward)),
-                done=done,
-                success=probe_success(info, num_envs=self._num_envs),
-            )
-        return result
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if self._rec is not None:
-            self._rec.close()
-        self.env.close()
-
-    def _start(self, obs: Any) -> JobRecorder:
-        """First reset: derive/load the contract, then open the job's recorder."""
-        state, frames = split_observation(obs, batched=self._batched)
-        # Contract naming uses one per-env sample (slot 0 when batched).
-        sample = {k: to_numpy(v)[0] if self._batched else v for k, v in state.items()}
-        path = self._contract_path
-        wrote = path is not None and not path.exists()
-        contract = load_or_write_contract(
-            path,
-            sample,
-            frames,
-            action_dim_of(self.env, batched=self._batched),
-            self._fps,
-        )
-        if wrote:
-            logger.info("wrap: wrote %s (edit names to relabel plots)", path)
-        features = contract.get("features", {})
-        return JobRecorder(
-            self._job,
-            self._num_envs,
-            record_indices=self._record_indices,
-            fps=int(contract.get("control_rate") or self._fps),
-            job_id=self._job_id,
-            prompt=self._task,
-            action_names=next(
-                (f.get("names") for f in features.values() if f.get("role") == "action"),
-                None,
-            ),
-            state_names={
-                k: f["names"]
-                for k, f in features.items()
-                if f.get("role") == "observation" and f.get("names")
-            },
-        )
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        self.close()
-
-
-wrap = _TracedEnv
 
 
 def gym_command(

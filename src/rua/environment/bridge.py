@@ -23,7 +23,6 @@ import websockets.exceptions
 from hud.environment import error, read_frame, reply, send_frame
 from hud.utils.modules import load_module
 
-# The agent-side openpi codec, shared so both ends of the wire stay in lockstep.
 from rua.capabilities import packb, robot_capability, unpackb
 
 if TYPE_CHECKING:
