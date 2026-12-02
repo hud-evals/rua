@@ -46,6 +46,7 @@ dev = [
     "pytest-asyncio",
     "pytest-timeout",
     "mujoco>=3.2,<5",
+    "pytest-xdist>=3.6",
 ]
 
 [build-system]
