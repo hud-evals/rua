@@ -12,7 +12,7 @@ from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import yam_contract
 from rua.environment import DirectControl
 from rua.environment.control import Settings
-from rua.environment.control.reply import OBSERVE_BUDGET
+from rua.environment.control.reply import REPLY_IMAGE_BUDGET
 
 from .sims import move
 from .yam_rig import World, drive, pictures
@@ -178,8 +178,8 @@ async def test_each_observed_keyframe_shows_every_camera_at_its_t(
     fronts = [image for caption, image in pictures(result) if "front" in caption]
     assert world.env is not None
     for image, tick in zip(fronts, (15, 30, 45), strict=True):
-        np.testing.assert_array_equal(image, world.env.frames[-1 - (45 - tick)])
-    assert not np.array_equal(fronts[0], fronts[1])  # the arm moved in between
+        assert jpeg_distance(image, world.env.frames[-1 - (45 - tick)]) < 2
+    assert jpeg_distance(fronts[0], fronts[1]) > 2  # the arm moved in between
     assert "observed" not in agent.bodies()[0]
 
 
@@ -200,7 +200,7 @@ async def test_an_observed_keyframe_between_ticks_shows_the_nearest_tick(
     ]
     assert world.env is not None
     front = next(image for caption, image in pictures(agent.results[0]) if "t=1.00" in caption)
-    np.testing.assert_array_equal(front, world.env.frames[-1 - (30 - 15)])
+    assert jpeg_distance(front, world.env.frames[-1 - (30 - 15)]) < 2
 
 
 async def test_keyframes_with_only_t_and_observe_watch_the_robot_hold(
@@ -271,19 +271,40 @@ async def test_an_observed_tick_the_history_already_shows_appears_once_with_its_
     ]
 
 
-async def test_snapshots_past_the_image_budget_are_left_out_and_the_reply_says_so(
+def jpeg_distance(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.abs(a.astype(int) - b.astype(int)).mean())
+
+
+def mimes(result: object) -> list[str]:
+    return [block.mimeType for block in result.content if block.type == "image"]  # type: ignore[attr-defined]
+
+
+async def test_snapshots_are_jpeg_and_the_reply_stays_inside_the_image_budget(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(world, tmp_path, WATCHED, settings=OBSERVE, noise=True, **JOINTS)
 
     (result,) = agent.results
     assert sum(len(block.data) for block in result.content if block.type == "image") <= (
-        OBSERVE_BUDGET
+        REPLY_IMAGE_BUDGET
     )
-    assert captions(result) == [
+    assert mimes(result) == ["image/jpeg"] * 4 + ["image/png"] * 2
+    assert agent.bodies()[0]["status"] == "completed"
+
+
+async def test_snapshots_that_cannot_fit_fail_the_call_loudly_and_none_are_shown(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("rua.environment.control.reply.REPLY_IMAGE_BUDGET", 1024)
+
+    agent, _ = await drive(world, tmp_path, WATCHED, settings=OBSERVE, noise=True, **JOINTS)
+
+    (body,) = agent.bodies()
+    assert body["status"] == "observe_failed"
+    assert body["steps"] == 45
+    assert body["reason"].startswith("observe asked for 2 snapshots (t = 1.00, 2.00 s) but they do")
+    assert "so none are shown. The call's own status was completed." in body["reason"]
+    assert captions(agent.results[0]) == [
         "camera front at t=3.00 s of this call, now:",
         "camera wrist at t=3.00 s of this call, now:",
     ]
-    assert agent.bodies()[0]["observed"] == (
-        "0 of 2 observed snapshots shown. More would pass the 768 KiB image budget of a reply."
-    )
