@@ -57,14 +57,14 @@ flowchart LR
 - **Telemetry** (`rua.telemetry`) records each run onto its HUD trace: numeric state, every request, and
   per-camera H.264 video.
 
-It also ships the small **eval interface** for [rua-bench](https://pypi.org/project/rua-bench/) (`Robot`,
+It also ships the small **eval interface** (`Robot`,
 `Agent`, `run`), re-exported from the top-level `rua` package.
 
 ## Reading the docs
 
 - [**Quickstart**](/start/quickstart) - install rua, serve a tiny simulator with direct control, and move it with a scripted agent.
 - [**Concepts**](/start/concepts) - the pieces of a robot rollout and how they talk to each other.
-- [**Guides**](/guides/serving-a-gym-env) - one page per workflow: serving a gym env, writing a bridge, direct and code control, recording traces, and the rua-bench interface.
+- [**Guides**](/guides/serving-a-gym-env) - one page per workflow: serving a gym env, writing a bridge, direct and code control, recording traces, and the eval interface.
 - [**Reference**](/reference/interface) - every public class, function and wire format, as the code defines it today.
 - [**FAQ**](/more/faq) - install questions and known rough edges.
 

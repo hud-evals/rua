@@ -154,8 +154,8 @@ Every run records onto its HUD trace as **robot steps**, tagged with the schema 
 `DirectControl` and `CodeControl` record automatically. Reporting needs `HUD_API_KEY`; without it, recording is
 a no-op. See [Recording traces](/guides/recording-traces).
 
-## The rua-bench interface
+## The eval interface
 
-Separate from all of the above, `rua` re-exports a minimal, synchronous eval interface for rua-bench tasks:
+Separate from all of the above, `rua` re-exports a minimal, synchronous eval interface for robot tasks:
 a `Robot` with `tools`, `reset` and `step`, an `Agent` with `act`, and `run` to play one episode. It does not
-use HUD, the wire or the contract. See [The rua-bench interface](/guides/eval-interface).
+use HUD, the wire or the contract. See [The eval interface](/guides/eval-interface).

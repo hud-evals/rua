@@ -1,11 +1,11 @@
 ---
 title: "Eval Interface"
-description: "Reference for the rua-bench eval interface re-exported from rua: Tool, Action, Observation, Robot, Agent, Step, Trajectory, ScriptedAgent and run."
+description: "Reference for the eval interface re-exported from rua: Tool, Action, Observation, Robot, Agent, Step, Trajectory, ScriptedAgent and run."
 icon: "flag-checkered"
 ---
 
-The top-level `rua` package re-exports the rua-bench eval interface from `rua.interface`. Every type is a frozen
-dataclass or a runtime-checkable `Protocol`. The guide is [The rua-bench interface](/guides/eval-interface).
+The top-level `rua` package re-exports the eval interface from `rua.interface`. Every type is a frozen
+dataclass or a runtime-checkable `Protocol`. The guide is [The eval interface](/guides/eval-interface).
 
 ```python
 from rua import Action, Agent, Observation, Robot, ScriptedAgent, Step, Tool, Trajectory, run
@@ -68,7 +68,7 @@ A finished episode.
 
 ### `Robot`
 
-The robot in a rua-bench task, as the agent under evaluation sees it.
+The robot in a task, as the agent under evaluation sees it.
 
 | Method | Returns | Description |
 |--------|---------|-------------|
