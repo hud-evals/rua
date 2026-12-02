@@ -33,8 +33,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Designer constants. The speed limits are starting values chosen for this interface, not
-# datasheet numbers. The hand point and the workspace box are measured from the pinned MJCF.
+# Designer constants. The speed limits are placeholders, neither measured on the sim's
+# controller nor datasheet numbers. The hand point and the workspace box are measured from the
+# pinned MJCF.
 HAND_SPEED_M_S = 0.5
 WRIST_SPEED_RAD_S = math.pi
 JOINT_SPEED_RAD_S = math.pi
