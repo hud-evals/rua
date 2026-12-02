@@ -198,12 +198,8 @@ class Stepper:
         )
         if isinstance(call, Refusal):
             raise wire.RequestError("Refused", re.sub(r"^keyframe 1: ", "", call.reason))
-        # Every column counts as set, so a velocity part left out keeps its velocity instead of
-        # braking, and the row is the target as it is.
-        call = replace(call, moved=np.ones_like(call.moved))
         curve = through(call, call.start, spec, rate, "per_tick")
         row = np.array(curve.poses[:1])
-        row[0, spec.velocity] = call.targets[0, spec.velocity]
         curve = replace(curve, times=curve.times[:1], poses=row)
         if (veto := too_fast(curve, spec)) is not None:
             raise wire.RequestError("Vetoed", _stepwise(veto.reason, rate))

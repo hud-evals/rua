@@ -16,7 +16,7 @@ icon: "hand-pointer"
 | `ee_delta` | Hand pose change from the pose at the call start | `x`, `y`, `z`, `roll`, `pitch`, `yaw` |
 | `joint_abs` | Joint values at `t`, in degrees (metres for a prismatic joint) | Any names the robot gives: `j1`, `j2`, and so on for an arm, `FFJ1` for a finger, `lift` for a torso |
 | `grip` | Closure at `t`, a bare number from 0 (open) to 1 (closed) | none |
-| `base_vel` | Base velocity at `t`, ramping linearly between keyframes and down to zero after the last | `vx`, `vy`, `vz`, `wz`, as the robot lists them |
+| `base_vel` | Base velocity at `t`, ramping linearly between keyframes and held after the last until a later call changes it | `vx`, `vy`, `vz`, `wz`, as the robot lists them |
 | `base_abs` | Base pose at `t` in the odom frame | `x`, `y`, `yaw` |
 
 ```json
@@ -28,7 +28,7 @@ icon: "hand-pointer"
 | `done` | Ends the agent's moves: a later `move` is refused. It takes `reason` and is served only when notes are on. |
 | `hindsight` | Served only when `hindsight` is on. It asks what was hard and what did not work. |
 
-A part or dimension a keyframe leaves out holds, and so does one set to null. A position part or dimension the whole call leaves out keeps its last command, not the measured value, so a closed hand stays closed and an arm that sags under load does not drift down call by call. An `ee_delta` offset left out stays at zero. A `base_vel` part or dimension the call leaves out ramps down to zero. All parts share one clock, so everything named at one `t` arrives together. There is no `wait` tool.
+A part or dimension a keyframe leaves out holds, and so does one set to null. A position part or dimension the whole call leaves out keeps its last command, not the measured value, so a closed hand stays closed and an arm that sags under load does not drift down call by call. An `ee_delta` offset left out stays at zero. A `base_vel` part or dimension the call leaves out keeps its last commanded velocity. All parts share one clock, so everything named at one `t` arrives together. There is no `wait` tool.
 
 | Quantity | Convention |
 |----------|------------|
@@ -37,7 +37,7 @@ A part or dimension a keyframe leaves out holds, and so does one set to null. A 
 | Angles | Degrees. Roll, pitch, and yaw about the fixed base axes X, Y, then Z. The hand turns along the shortest arc between keyframe orientations. |
 | `grip` | 0 open to 1 closed |
 
-`t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A position or grip dimension starts from its last command, or from its measured value before its first: a hand pressing on something or closed on an object measures short of its command, and restarting from the measurement would first move the command back to it, letting go. A `base_vel` part ramps linearly instead, from the measured velocity, and after its last keyframe ramps down to zero at its acceleration limit. The call then keeps commanding zero until every measured velocity is within 5% of its range of zero, for 1 s more at most, so a base that lags its command has stopped when the reply comes. A velocity that close to zero counts as zero at the next call's start.
+`t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A position or grip dimension starts from its last command, or from its measured value before its first: a hand pressing on something or closed on an object measures short of its command, and restarting from the measurement would first move the command back to it, letting go. A `base_vel` part ramps linearly instead, from its last command, and holds its last keyframe's velocity after the call ends: the call returns with the base still moving at it, and the velocity stays commanded until a later call changes it. To stop, command 0 in a keyframe; the base then slows at its acceleration limit. Before the first command, a measured velocity within 5% of its range of zero counts as zero.
 
 ## Replies and vetoes
 

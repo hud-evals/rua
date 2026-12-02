@@ -5,9 +5,8 @@ within tolerance, until the robot has rested short of it for a grace period, or 
 cap. The tolerances are v0.1's: 1 mm, which is 0.4 degrees for a wrist and 0.023 degrees for a
 joint at the lever lengths below. Velocity and grip columns are not judged.
 
-Velocity columns have their own stop, always on: a call whose base lags its ramp to zero keeps
-sending zero until every velocity is within ``STOP_FRACTION`` of its range of zero, or for
-``STOP_S`` at most. A velocity measured that close to zero counts as zero at the call start.
+A velocity column is never settled: a call ends with it at its last commanded value. A velocity
+measured within ``STOP_FRACTION`` of its range of zero counts as zero before the first command.
 """
 
 from __future__ import annotations

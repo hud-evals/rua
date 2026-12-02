@@ -69,22 +69,18 @@ def through(
     """Setpoints for ``call`` from ``start``. Position columns end exactly at the last keyframe.
 
     A position column follows a monotone Hermite curve that rests at the last keyframe. A
-    velocity column ramps linearly between keyframes from its start value, then down to zero
-    at its ``max_accel`` after the last keyframe; one the call never sets brakes to zero from
-    its start value at once. The ticks run on until every velocity is zero, and ``duration``
-    stays the last keyframe's time. An end-effector part's rotation turns along the shortest
-    arc between keyframes, with the timing of the Hermite curves.
+    velocity column ramps linearly between keyframes from its start value and holds the last
+    keyframe's value after it, so it ends the call at that velocity. An end-effector part's
+    rotation turns along the shortest arc between keyframes, with the timing of the Hermite
+    curves.
     """
     ramp = spec.velocity
-    brake = ramp & ~call.moved
     targets = np.array(call.targets, dtype=np.float64)
-    targets[:, brake] = start[brake]
     if density == "per_tick":
         knots = np.concatenate([[0.0], np.arange(1, len(targets) + 1) / rate])
         steps = np.abs(np.diff(np.vstack([start, targets]), axis=0)) * rate
         _group_steps(spec, np.vstack([start, targets]), rate, steps)
-        ticks, poses = _stop(spec, brake, start, targets, knots, rate, knots[1:], targets.copy())
-        return Curve(ticks, poses, steps.max(axis=0), float(knots[-1]), knots, steps)
+        return Curve(knots[1:], targets, steps.max(axis=0), float(knots[-1]), knots, steps)
     knots = np.concatenate([[0.0], call.times])
     values = np.vstack([start, targets])
     slopes = _slopes(knots, values)
@@ -100,8 +96,7 @@ def through(
     _group_rates(spec, knots, values, slopes, segments, accels)
     poses[-1] = targets[-1]
     _turn_on_arcs(spec, knots, values, planned, poses)
-    ticks, poses = _stop(spec, brake, start, targets, knots, rate, planned, poses)
-    return Curve(ticks, poses, segments.max(axis=0), float(knots[-1]), knots, segments, accels)
+    return Curve(planned, poses, segments.max(axis=0), float(knots[-1]), knots, segments, accels)
 
 
 def _turn_on_arcs(
@@ -201,39 +196,6 @@ def _group_steps(
             else:
                 norm = np.linalg.norm(np.diff(rows[:, cols], axis=0), axis=1, keepdims=True)
                 steps[:, cols] = norm * rate
-
-
-def _stop(
-    spec: RobotSpec,
-    brake: NDArray[np.bool_],
-    start: NDArray[np.float64],
-    targets: NDArray[np.float64],
-    knots: NDArray[np.float64],
-    rate: float,
-    ticks: NDArray[np.float64],
-    poses: NDArray[np.float64],
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    """Bring every velocity column to zero at its ``max_accel`` after the last keyframe.
-
-    A ``brake`` column, one the call never set, slows from its start value from the call start
-    instead. Position columns hold their last keyframe."""
-    ramp = spec.velocity
-    if not ramp.any():
-        return ticks, poses
-    limit = np.array([column.dim.max_accel for column in spec.columns])
-    end = float(knots[-1])
-    begins = np.where(brake, 0.0, end)
-    speeds = np.where(brake, start, targets[-1])
-    finish = float(np.max(np.where(ramp, begins + np.abs(speeds) / limit, 0.0)))
-    count = max(len(ticks), math.ceil(max(finish, end) * rate - 1e-9))
-    times = np.arange(1, count + 1) / rate
-    out = np.vstack([poses, np.repeat(poses[-1:], count - len(ticks), axis=0)])
-    for i in np.flatnonzero(ramp):
-        after = times >= begins[i] if brake[i] else times > end
-        left = np.maximum(np.abs(speeds[i]) - limit[i] * (times - begins[i]), 0.0)
-        out[after, i] = (np.sign(speeds[i]) * left)[after]
-    out[-1, ramp] = 0.0
-    return times, out
 
 
 def too_fast(curve: Curve, spec: RobotSpec) -> Veto | None:
