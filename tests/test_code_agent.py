@@ -64,6 +64,14 @@ def test_a_claude_agent_keeps_the_last_ten_images() -> None:
     assert agent.config.thinking == {"type": "adaptive"}
 
 
+def test_the_image_limit_never_passes_the_claude_request_limit() -> None:
+    agent = create_code_agent(
+        "claude-test", spec=SPEC, settings=CodeSettings(), max_turns=5, images_kept=150
+    )
+
+    assert agent.config.max_tool_result_images == 100
+
+
 def test_no_image_limit_leaves_it_unset() -> None:
     agent = create_code_agent(
         "claude-test", spec=SPEC, settings=CodeSettings(), max_turns=5, images_kept=None

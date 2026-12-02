@@ -20,6 +20,8 @@ if TYPE_CHECKING:
 
     from rua.direct import RobotSpec, Settings
 
+CLAUDE_MAX_IMAGES = 100
+
 OPENAI_LIMITATION = (
     "OpenAI agents keep context server-side, so today they do NOT get the image memory limit "
     "and behave differently; fixing that needs a hud-python change."
@@ -71,8 +73,9 @@ def create_direct_agent(
     block stays. The limit counts images, as many as ``image_turns`` replies carry at most:
     ``settings.images_per_reply(cameras)`` each, the ``frame_history`` frames plus, with
     ``observe`` on, a snapshot of every camera for each of up to five observed keyframes.
-    Replies with fewer snapshots leave room for the images of older turns. Pass ``None`` to
-    keep every image.
+    Replies with fewer snapshots leave room for the images of older turns. The limit never
+    exceeds ``CLAUDE_MAX_IMAGES``, the most images Anthropic accepts in one request, so a
+    longer horizon keeps the newest images only. Pass ``None`` to keep every image.
 
     .. warning::
 
@@ -90,7 +93,9 @@ def create_direct_agent(
     if image_turns is not None:
         if agent_type is not AgentType.CLAUDE:
             raise ValueError(_unsupported(model, agent_type))
-        options["max_tool_result_images"] = image_turns * settings.images_per_reply(cameras)
+        options["max_tool_result_images"] = min(
+            image_turns * settings.images_per_reply(cameras), CLAUDE_MAX_IMAGES
+        )
         options["thinking"] = {"type": "adaptive"}
     return create_agent(model, **{**options, **kwargs})
 
