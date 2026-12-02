@@ -15,13 +15,13 @@ from hud import Task
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
+from rua.direct import DirectControl
 from rua.embodiments.contract import ContractEmbodiment
-from rua.environment import DirectControl
 
 from .sims import Arm, ScriptedLLM, arm_env, contract, displace, move
 
 if TYPE_CHECKING:
-    from rua.environment.control import Settings
+    from rua.direct import Settings
 
 SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
 XYZ = ["x", "y", "z"]

@@ -21,7 +21,7 @@ from hud.clients import HudProtocolError, connect
 from hud.runtime import LocalRuntime
 
 from rua.capabilities import RobotClient, robot_capability
-from rua.environment import RobotBridge, RobotEndpoint
+from rua.sim import RobotBridge, RobotEndpoint
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator

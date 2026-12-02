@@ -10,29 +10,21 @@ import pytest
 import rua
 
 CONSUMED = {
-    "rua.agents": [
-        "create_direct_agent",
-        "overview",
-        "supports_image_turns",
-    ],
-    "rua.embodiments.contract": ["ContractEmbodiment"],
-    "rua.environment": [
-        "DirectControl",
-        "GymBridge",
-        "RobotBridge",
-        "RobotEndpoint",
-        "attach_gym",
-    ],
-    "rua.environment.control": [
+    "rua.direct": [
         "Content",
         "DirectControl",
         "Recording",
         "Settings",
         "Task",
         "Tick",
+        "create_direct_agent",
         "grade",
+        "overview",
+        "supports_image_turns",
     ],
-    "rua.environment.orientation": [
+    "rua.code": ["CodeControl", "CodeSettings", "create_code_agent"],
+    "rua.sim": ["GymBridge", "RobotBridge", "RobotEndpoint", "attach_gym"],
+    "rua.orientation": [
         "angular_distance",
         "euler_to_xyzw",
         "find_orientations",
@@ -41,6 +33,7 @@ CONSUMED = {
         "xyzw_to_euler",
         "xyzw_to_matrix",
     ],
+    "rua.embodiments.contract": ["ContractEmbodiment"],
     "rua.capabilities": ["RobotClient", "packb", "robot_capability", "unpackb"],
     "rua.telemetry.recorder": ["TraceRecorder", "to_numpy"],
     "rua.telemetry.steps": ["ROBOT_STEP_SCHEMA", "RobotStepSource"],

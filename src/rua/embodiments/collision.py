@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from rua.environment.control import RobotSpec
+    from rua.direct import RobotSpec
 
 
 @dataclass(frozen=True)

@@ -1556,7 +1556,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "websockets", specifier = ">=15.0.1,<18" },
 ]
-provides-extras = ["yam"]
+provides-extras = ["perception", "yam"]
 
 [package.metadata.requires-dev]
 dev = [

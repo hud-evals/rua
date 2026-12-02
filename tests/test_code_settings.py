@@ -8,11 +8,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from rua.agents import overview
-from rua.agents.code import overview as code_overview
+from rua.code import REQUESTS, CodeControl, CodeSettings, manual_text, sandbox
+from rua.code.agent import overview as code_overview
+from rua.direct import Settings, overview
 from rua.embodiments.yam import YamEmbodiment
-from rua.environment.code import REQUESTS, CodeControl, CodeSettings, manual_text, sandbox
-from rua.environment.control import Settings
 
 from .code_rig import CodeWorld, cell, code_env, replies
 

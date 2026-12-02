@@ -17,8 +17,8 @@ import numpy as np
 import pytest
 from hud.agents.openai.tools.strict_schema import ensure_strict_json_schema
 
+from rua.direct import Settings
 from rua.embodiments.yam_sim import RATE
-from rua.environment.control import Settings
 
 from .sims import move
 from .yam_rig import World, drive, hand_of

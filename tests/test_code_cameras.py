@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from rua.code.cameras import observed_cameras
 from rua.embodiments.yam_sim import CUBE_HALF
-from rua.environment.code.cameras import observed_cameras
 
 from .code_rig import CodeWorld, cell, code_env, replies
 

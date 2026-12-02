@@ -21,10 +21,10 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from PIL import Image
 
+from rua.code import CodeControl
+from rua.code.yam_cameras import YamCameras
+from rua.direct import grade
 from rua.embodiments.yam import YamEmbodiment
-from rua.environment.code import CodeControl
-from rua.environment.code.yam_cameras import YamCameras
-from rua.environment.control import grade
 
 from .sims import ScriptedLLM, filled, sim_env, yam_sim
 from .yam_rig import Logged
@@ -36,10 +36,10 @@ if TYPE_CHECKING:
     from hud import Environment, Run, Trace
     from hud.capabilities import MCPClient
 
+    from rua.code import CodeSettings
+    from rua.code.cameras import CameraSource
+    from rua.direct import Task
     from rua.embodiments.yam import Reference
-    from rua.environment.code import CodeSettings
-    from rua.environment.code.cameras import CameraSource
-    from rua.environment.control import Task
 
 Call = tuple[str, dict[str, Any]]
 

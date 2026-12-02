@@ -8,10 +8,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
+from rua.direct import DirectControl, Settings
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import yam_contract
-from rua.environment import DirectControl
-from rua.environment.control import Settings
 
 from .sims import move
 from .yam_rig import World, drive, pictures

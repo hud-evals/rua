@@ -10,13 +10,13 @@ import mujoco
 import numpy as np
 import pytest
 
+from rua.direct import Call, Settings, Veto, parse, through
 from rua.embodiments import yam
 from rua.embodiments.collision import Planned
 from rua.embodiments.composite import Composite
 from rua.embodiments.mujoco_clash import ModelClash
 from rua.embodiments.yam import GRIPPER_OPEN_M, YamEmbodiment, yam_arms
 from rua.embodiments.yam_sim import HOME_Q, RATE
-from rua.environment.control import Call, Settings, Veto, parse, through
 
 pytestmark = pytest.mark.yam
 

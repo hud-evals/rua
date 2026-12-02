@@ -1,6 +1,6 @@
 """A stub of the model services Code Control calls: ``segment``, ``track`` and ``depth``.
 
-``FakeServices`` serves the wire protocol written in ``rua.environment.code.services`` from a
+``FakeServices`` serves the wire protocol written in ``rua.code.services`` from a
 thread on loopback, with answers that are easy to check, and records every request. A behaviour
 makes one service fail: ``busy`` answers 503 that many times first, ``status`` answers that code,
 ``slow`` waits that many seconds, ``garbage`` sends an answer that does not match.

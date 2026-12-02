@@ -23,8 +23,9 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from mcp.shared.exceptions import MCPError
 
+from rua.direct import DirectControl
 from rua.embodiments.yam import YamEmbodiment
-from rua.environment import DirectControl, GymBridge
+from rua.sim import GymBridge
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
 from .sims import ScriptedLLM, arm_env, filled, move, yam_sim

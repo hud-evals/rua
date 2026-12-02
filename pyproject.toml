@@ -33,6 +33,7 @@ dependencies = [
 
 [project.optional-dependencies]
 yam = ["mujoco>=3.2,<5"]
+perception = []
 
 [project.urls]
 Homepage = "https://github.com/hud-evals/rua"
@@ -105,9 +106,9 @@ known-first-party = ["rua", "tests"]
 
 [tool.ruff.lint.extend-per-file-ignores]
 "**/tests/**/*.py" = ["PYI", "B", "S", "ANN"]
-"src/rua/environment/**" = ["T201"]
+"src/rua/sim/**" = ["T201"]
 # Imports inside functions: optional extras and provider SDKs load where they are used.
-"src/rua/environment/gym.py" = ["PLC0415"]
+"src/rua/sim/gym.py" = ["PLC0415"]
 "examples/**" = ["T201", "INP001", "ASYNC240"]
 
 [tool.ruff.format]

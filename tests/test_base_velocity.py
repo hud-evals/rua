@@ -15,8 +15,7 @@ from hud import Task
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.environment import DirectControl
-from rua.environment.control import Dim, Part, RobotSpec
+from rua.direct import Dim, DirectControl, Part, RobotSpec
 
 from .sims import Arm, ScriptedLLM, arm_env, contract, move
 
@@ -25,7 +24,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from rua.environment.control.curve import Curve
+    from rua.direct.curve import Curve
 
 ACCELERATION = 0.5
 

@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
+from rua.code import REQUESTS, CodeControl, CodeSettings, manual_text
+from rua.code.services import add_learned_depth
 from rua.embodiments.yam import YamEmbodiment
-from rua.environment.code import REQUESTS, CodeControl, CodeSettings, manual_text
-from rua.environment.code.services import add_learned_depth
 
 from .code_rig import CodeWorld, cell, code_env, replies
 from .fake_services import Behaviour, FakeServices, expected_depth

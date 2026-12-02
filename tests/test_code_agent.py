@@ -13,11 +13,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from anthropic.types.beta import BetaTextBlock, BetaToolUseBlock
 
-from rua.agents.code import create_code_agent, overview
-from rua.agents.direct import OPENAI_LIMITATION
+from rua.code import CodeSettings
+from rua.code.agent import create_code_agent, overview
+from rua.direct.agent import OPENAI_LIMITATION
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment.code import CodeSettings
 
 from .code_rig import CodeWorld, code_env
 from .test_direct_agent import FakeAnthropic, Stream, gateway  # noqa: F401

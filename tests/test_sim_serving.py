@@ -22,7 +22,7 @@ from hud.clients import connect
 from hud.runtime import LocalRuntime
 
 from rua.capabilities import RobotClient, robot_capability, unpackb
-from rua.environment import GymBridge, RobotEndpoint, attach_gym
+from rua.sim import GymBridge, RobotEndpoint, attach_gym
 
 from .sims import Reach, hidden_env, plain_env, vector_env
 

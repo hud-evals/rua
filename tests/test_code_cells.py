@@ -12,10 +12,10 @@ import pytest
 from fastmcp import FastMCP
 from PIL import Image
 
+from rua.code import CodeSettings, sandbox
+from rua.direct import control as direct
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment.code import CodeSettings, sandbox
-from rua.environment.control import direct
 
 from .code_rig import CodeWorld, cell, code_env, replies
 from .sims import move
@@ -229,7 +229,7 @@ async def test_a_cell_over_the_timeout_is_interrupted_and_the_reply_says_so(
 async def test_a_cell_that_ignores_the_interrupt_is_stopped_and_says_the_names_are_gone(
     world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("rua.environment.code.control.INTERRUPT_GRACE_S", 0.5)
+    monkeypatch.setattr("rua.code.control.INTERRUPT_GRACE_S", 0.5)
     stubborn = (
         "import time\nheight = 3\nopen('kept.txt', 'w').write('x')\n"
         "while True:\n    try:\n        time.sleep(0.1)\n    except BaseException:\n        pass"
@@ -436,7 +436,7 @@ class SpyRecorder:
 @pytest.fixture
 def traced(monkeypatch: pytest.MonkeyPatch) -> list[SpyRecorder]:
     SpyRecorder.opened = []
-    monkeypatch.setattr("rua.environment.control.direct.TraceRecorder", SpyRecorder)
+    monkeypatch.setattr("rua.direct.control.TraceRecorder", SpyRecorder)
     return SpyRecorder.opened
 
 
