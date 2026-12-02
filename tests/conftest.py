@@ -191,7 +191,7 @@ def real_machine_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("XAUTHORITY", XAUTHORITY)
 
 
-# The YAM sim needs the optional ``yam`` extra.
+# The YAM sim needs the optional ``sim`` extra.
 collect_ignore = (
     []
     if importlib.util.find_spec("mujoco")

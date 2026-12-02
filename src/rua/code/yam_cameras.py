@@ -5,7 +5,7 @@ and renderer on the sim's model. Each call poses that data from the observation'
 the pose matches the frame the cell holds, and takes the cube's pose from the sim. It renders depth
 only when asked, only for ``depth=True``, and never touches the sim's own renderer or data.
 
-It needs ``mujoco``, the ``yam`` extra, and so is not imported by ``rua.code``.
+It needs ``mujoco``, the ``sim`` extra, and so is not imported by ``rua.code``.
 """
 
 from __future__ import annotations
