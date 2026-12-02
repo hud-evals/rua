@@ -50,13 +50,13 @@ flowchart LR
     style EN fill:transparent,stroke:#a89a8c,stroke-width:1px;
 ```
 
-## Features
+## Direct control
 
-- **Any simulator.** `attach_gym` serves a gym-style env, vectorized or not, as a HUD environment. The sim runs in its own process; `RobotBridge` is the base class for a custom one.
-- **LLMs as robot controllers.** `DirectControl` serves the robot as a single MCP `move` tool with timed keyframes, checked for speed, reach, joint limits and self-collision. `CodeControl` serves the same checked moves to an LLM that writes Python.
-- **Embodiments.** A built-in model of the YAM arm with a MuJoCo sim, `ContractEmbodiment` for any robot described only by its contract, and `Composite` for robots with several arms.
-- **Telemetry.** Every run lands on its HUD trace: numeric state, every `move` request and per-camera H.264 video.
-- **Eval interface.** The small `Robot` / `Agent` / `run` interface used by [rua-bench](https://pypi.org/project/rua-bench/), the benchmark for robot-use agents.
+**Direct control serves a robot as one `move` tool: the agent says where each body part should be and when, rua checks the move, plays it, and replies with what the robot did.**
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/hud-evals/rua/main/docs/images/interfaces/direct-control-keyframes.svg" alt="A side view of the hand following one smooth curve through three keyframes: lift, carry over the plate, lower and close." width="640">
+</p>
 
 ## Install
 
@@ -64,18 +64,24 @@ flowchart LR
 pip install rua
 ```
 
-rua needs Python 3.11 or 3.12. Optional extras: `pip install "rua[sim]"` adds MuJoCo for the YAM reference arm sim, and `rua[perception]` is reserved for the Code Control perception services, which turn on by URL and need nothing extra today. To try an unreleased commit, install `"rua @ git+https://github.com/hud-evals/rua.git@<sha>"`.
+rua needs Python 3.11 or 3.12. `pip install "rua[sim]"` adds MuJoCo for the built-in YAM arm sim.
 
-## Quickstart
+## Example
 
-The smallest complete robot rollout: a simulated gripper, a HUD environment that serves it with direct control, and a scripted agent that moves it to a reward. It runs locally with no API key and no GPU.
-
-**`sim.py`**, a bridge: three hooks and a contract describing the robot:
+A toy gripper, a HUD environment that serves it with direct control, and a scripted agent that calls the tools as an LLM would. It runs on a CPU with no API key.
 
 ```python
-import numpy as np
+import asyncio
 
-from rua.sim import RobotBridge
+import numpy as np
+from hud import Environment, Task
+from hud.agents.base import Agent
+from hud.eval.run import rollout
+from hud.runtime import LocalRuntime
+
+from rua.direct import DirectControl, read_settings
+from rua.embodiments.contract import ContractEmbodiment
+from rua.sim import RobotBridge, RobotEndpoint
 
 CONTRACT = {
     "control_rate": 10,
@@ -106,7 +112,7 @@ class PointArm(RobotBridge):
         return "move x to 0.5, then close the gripper"
 
     def step(self, action) -> None:
-        self.state = np.asarray(action[0], dtype=np.float64)  # [N, A] -> this env's row
+        self.state = np.asarray(action[0], dtype=np.float64)
         self.success = bool(self.state[0] >= 0.5 and self.state[2] >= 0.9)
 
     def get_observation(self):
@@ -115,25 +121,13 @@ class PointArm(RobotBridge):
             "observation/state": self.state[None].astype(np.float32),
         }
         return data, np.array([self.success])
-```
 
-**`env.py`** serves the sim as a HUD environment with one task template, and gives the agent the `move` tool:
-
-```python
-import math
-
-from hud import Environment
-
-from rua.direct import DirectControl
-from rua.embodiments.contract import ContractEmbodiment
-from rua.sim import RobotEndpoint
-from sim import CONTRACT, PointArm
 
 env = Environment(name="arm")
 sim = RobotEndpoint(PointArm).attach(env)
-speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
+speeds = {"position": 0.5, "grip": 2.0}
 embodiment = ContractEmbodiment(CONTRACT, gripper=(0.0, 1.0), max_speed=speeds)
-DirectControl(embodiment).attach(sim)
+DirectControl(embodiment, settings=read_settings({"max_call_s": 5})).attach(sim)
 
 
 @env.initialize
@@ -149,90 +143,72 @@ async def down() -> None:
 
 
 @env.template()
-async def reach(max_ticks: int | None = 200):
-    ep = await sim.reset(max_ticks=max_ticks)
+async def reach():
+    ep = await sim.reset()
     yield {"prompt": ep["prompt"]}
     yield await sim.result()
-```
-
-**`run.py`** plays two moves, as a tool-calling LLM would:
-
-```python
-import asyncio
-
-from hud import Task
-from hud.agents.base import Agent
-from hud.eval.run import rollout
-from hud.runtime import LocalRuntime
-
-MOVES = [
-    {"keyframes": [{"t": 2.0, "arm": {"x": 0.5}}], "note": "reach x = 0.5"},
-    {"keyframes": [{"t": 1.0, "gripper": 1.0}], "note": "close the gripper"},
-]
 
 
 class Scripted(Agent):
     async def __call__(self, run):
         control = await run.client.open("control")
-        for move in MOVES:
+        print([tool.name for tool in await control.list_tools()])
+        moves = [
+            {"keyframes": [{"t": 2.0, "arm": {"x": 0.5}}], "note": "reach x = 0.5"},
+            {"keyframes": [{"t": 1.0, "gripper": 1.0}], "note": "close the gripper"},
+        ]
+        for move in moves:
             result = await control.call_tool("move", move)
             print(result.content[0].text)
-        run.trace.content = "done"
+        await control.call_tool("done", {"reason": "reached and gripped"})
 
 
 async def main():
-    trace = await rollout(Task(env="arm", id="reach"), Scripted(), runtime=LocalRuntime("env.py"))
+    trace = await rollout(Task(env="arm", id="reach"), Scripted(), runtime=LocalRuntime(env))
     print("reward:", trace.reward)
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
 ```
 
+Run `python arm.py`. Next to the sim's log lines it prints:
+
 ```console
-$ python run.py
-[env] robot listening on ws://127.0.0.1:43991
+['move', 'done']
 {"status": "completed", "elapsed_s": 2.0, "steps": 20, "parts": {"arm": {"frame": "base", "pose": {"x": 0.5, "y": 0.0}, "gap": {"pos_mm": 0.0}}, "gripper": {"grip": 0.0}}}
 {"status": "ended", "elapsed_s": 0.9, "steps": 9, "parts": {"arm": {"frame": "base", "pose": {"x": 0.5, "y": 0.0}}, "gripper": {"grip": 0.97, "gap": 0.03}}}
-[env] result: success=True total_reward=0.000
 reward: 1.0
 ```
 
-With `HUD_API_KEY` set, the same run also streams its state, requests and video to a trace on [hud.ai](https://hud.ai). The [quickstart guide](https://docs.rua.hud.ai/start/quickstart) walks through each step.
+The second reply is `ended` because the task succeeded while that move played.
 
-## Let an LLM drive the robot
+## What the agent sees and calls
 
-`DirectControl` gives an LLM one `move(keyframes, note)` tool. Each keyframe has a time `t` in seconds and targets for body parts such as `arm` and `gripper`. Every call is checked before it plays, and the reply carries the measured state and camera frames.
+| Tool | Arguments | Effect |
+|------|-----------|--------|
+| `move` | `keyframes`, `note` | Each keyframe has a time `t` in seconds and a target for each part it moves, such as `arm` and `gripper`. One smooth curve passes through all of them. A part left out keeps its last command. |
+| `done` | `reason` | Ends the agent's moves: a later `move` is refused. |
 
-The [examples](https://github.com/hud-evals/rua/tree/main/examples) run a MuJoCo sim of the YAM arm. Save one call as `calls.json`:
+- **A reply** opens with JSON: the call's `status`, and each part's measured state and its gap to the target. A camera frame follows for each camera.
+- **A veto** comes back as the reply, with the reason, and nothing moves. A call is vetoed before it plays when its embodiment finds it breaks a speed limit. `YamEmbodiment` also checks reach, joint limits and self-collision.
+- **Settings** are the tunable factors of the interface, such as `max_call_s`, `notes` and `frame_history`. `rua.direct.SETTINGS` holds the defaults, and each is set by the `settings=` argument of `DirectControl` or by a `RUA_DC_<NAME>` variable. `read_settings` resolves them and raises on a name or value it does not know.
+- **A real LLM** drives the same tools through `create_direct_agent`, which takes a model from the HUD gateway and needs `HUD_API_KEY`. `examples/yam_llm.py` runs one episode on the YAM arm.
 
-```json
-[{"keyframes": [{"t": 1.5, "arm": {"y": 0.1, "z": 0.08}}, {"t": 2.5, "gripper": 1.0}],
-  "note": "move the hand left and down, then close the gripper"}]
-```
+The [direct control guide](https://docs.rua.hud.ai/guides/direct-control) covers spaces, units and settings, and the [reference](https://docs.rua.hud.ai/reference/direct-control) every reply and veto.
 
-```bash
-pip install "rua[sim]"
-python examples/yam_scripted.py calls.json out/   # writes replies.txt and camera PNGs
-python examples/yam_llm.py claude-sonnet-4-6      # one LLM episode on HUD, needs HUD_API_KEY
-```
+## Also in rua
 
-A call that would break a joint limit or move too fast is vetoed with the reason, and nothing moves. On a machine with no display, set `MUJOCO_GL=egl`. See the [direct control guide](https://docs.rua.hud.ai/guides/direct-control) for spaces, units and settings.
-
-> **Known limitation: the image horizon is Claude only.**
-> `create_direct_agent` keeps only the camera images of the most recent turns (`image_turns`, 10 by default).
-> OpenAI agents keep context server-side, so today they do NOT get the image memory limit and behave differently; fixing that needs a hud-python change.
-> `create_direct_agent` raises `ValueError` for any other agent type unless `image_turns=None`, so the difference is never silent.
+- **[Code Control](https://docs.rua.hud.ai/guides/code-control).** The same checked moves for an LLM that writes Python.
+- **[Embodiments](https://docs.rua.hud.ai/catalog).** The YAM arm with a MuJoCo sim, `ContractEmbodiment` for any robot described by its contract, and `Composite` for robots with several arms.
+- **[Any simulator](https://docs.rua.hud.ai/guides/serving-a-gym-env).** `attach_gym` serves a gym-style env as a HUD environment, and [`RobotBridge`](https://docs.rua.hud.ai/guides/writing-a-bridge) is the base class for a custom sim.
+- **[Telemetry](https://docs.rua.hud.ai/guides/recording-traces).** With `HUD_API_KEY` set, every run lands on its HUD trace: numeric state, every `move` request and per-camera video.
 
 ## Documentation
 
-The full docs live at **[docs.rua.hud.ai](https://docs.rua.hud.ai)**, with their source in [`docs/`](https://github.com/hud-evals/rua/tree/main/docs):
+Everything is at **[docs.rua.hud.ai](https://docs.rua.hud.ai)**, with the source in [`docs/`](https://github.com/hud-evals/rua/tree/main/docs): [quickstart](https://docs.rua.hud.ai/start/quickstart), [concepts](https://docs.rua.hud.ai/start/concepts), [guides](https://docs.rua.hud.ai/guides/direct-control) and [reference](https://docs.rua.hud.ai/reference/direct-control).
 
-- [Concepts](https://docs.rua.hud.ai/start/concepts): the sim process, the wire, and the control interfaces.
-- [Guides](https://docs.rua.hud.ai/guides/serving-a-gym-env): serving a gym env, writing a bridge, direct and code control, recording traces, the rua-bench interface.
-- [Reference](https://docs.rua.hud.ai/reference/interface): every public class, function and wire format.
-- [Embodiment catalog](https://docs.rua.hud.ai/catalog): robot classes and the parts each one exposes.
-
-rua is in alpha (version 0.2). rua runs robot-use agents that drive a robot through tools or code. It does not run robot policies itself. Interfaces may still change between minor versions.
+rua is in alpha (version 0.2): interfaces may still change between minor versions. It runs robot-use agents that drive a robot through tools or code, and does not run robot policies itself.
 
 ## Contributing
 
