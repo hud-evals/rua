@@ -54,7 +54,8 @@ CLASSES = (
 class SpaceRule:
     """What one kind of space means: its frame, its curve and the dimension names it allows.
 
-    ``velocity`` spaces ramp linearly between keyframes and start from the measured velocity.
+    ``velocity`` spaces ramp linearly between keyframes, start from the last commanded velocity
+    and hold the last keyframe's value after the call.
     ``offsets`` spaces take values as offsets from the pose at the call start. ``names`` is the
     set of allowed dimension names, or ``None`` for any.
     """
@@ -207,7 +208,7 @@ class RobotSpec:
 
     @cached_property
     def velocity(self) -> NDArray[np.bool_]:
-        """Which columns are velocities: they ramp between keyframes and are not held in place."""
+        """Which columns are velocities: they ramp between keyframes and hold their last value."""
         return np.array([SPACES[column.part.space].velocity for column in self.columns])
 
     def part(self, name: str) -> Part:

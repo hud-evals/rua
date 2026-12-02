@@ -24,15 +24,12 @@ _RANGE_SLACK = 1e-9
 class Call:
     """A parsed call. ``targets`` are absolute, flat on the spec's columns, in metres and
     radians, one row per keyframe. ``start`` is where the curve begins: the held value (the last
-    command, or the measured value before the first) for every column but a velocity or an offset,
-    which begins at its measured value.
-    ``moved`` marks the columns the call gives a value. ``named`` are the parts the call gave a
-    value."""
+    command, or the measured value before the first) for every column but an offset, which begins
+    at its measured value. ``named`` are the parts the call gave a value."""
 
     times: NDArray[np.float64]
     targets: NDArray[np.float64]
     start: NDArray[np.float64]
-    moved: NDArray[np.bool_]
     named: frozenset[str]
     note: str | None
 
@@ -77,7 +74,6 @@ def parse(
         offsets[spec.slices[part.name]] = SPACES[part.space].offsets
     command = np.where(offsets, 0.0, held)
     wraps = np.array([column.dim.wraps for column in spec.columns], dtype=bool)
-    moved = offsets.copy()
     named: set[str] = set()
     times: list[float] = []
     targets: list[NDArray[np.float64]] = []
@@ -98,7 +94,6 @@ def parse(
             if error is not None:
                 return Refusal(f"{label}: {error}")
             named.add(part.name)
-        moved[list(touched)] = True
 
         target = _absolute(spec, command, start)
         for i, column in enumerate(spec.columns):
@@ -143,13 +138,13 @@ def parse(
 
     # A hand or grip held back by contact or a compliant controller measures short of its command;
     # restarting from the measurement would first move the setpoint back to it.
-    begin = np.where(spec.velocity | offsets, start, held)
+    begin = np.where(offsets, start, held)
     rows = np.vstack(targets)
     previous = begin
     for row in rows:
         row[wraps] = previous[wraps] + _wrap(row[wraps] - previous[wraps])
         previous = row
-    return Call(np.array(times), rows, begin, moved & ~offsets, frozenset(named), note)
+    return Call(np.array(times), rows, begin, frozenset(named), note)
 
 
 def _assign(

@@ -15,7 +15,7 @@ from rua.embodiments.yam import STATE_KEY, YamEmbodiment
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
 from .code_rig import CodeWorld, Runner, cell, code_env, replies
-from .sims import Arm, contract, delayed, lag, sim_env
+from .sims import Arm, contract, lag, sim_env
 from .test_base_velocity import Wheels
 
 if TYPE_CHECKING:
@@ -265,7 +265,7 @@ async def test_a_part_a_step_leaves_out_keeps_its_last_command(
     ],
     ids=["returns", "raises", "times out"],
 )
-async def test_a_velocity_part_keeps_its_velocity_and_is_at_zero_after_the_cell_ends(
+async def test_a_velocity_part_keeps_its_velocity_after_the_cell_ends(
     tmp_path: Path, ending: str
 ) -> None:
     sim = wheels_sim()
@@ -278,33 +278,28 @@ async def test_a_velocity_part_keeps_its_velocity_and_is_at_zero_after_the_cell_
     )
     settings = CodeSettings(step=True, cell_timeout_s=2.0)
     async with fake_env(sim, Wheels(), tmp_path, settings) as (run, control):
-        agent, _ = await run(cell(code), cell("robot.observe().state"))
+        agent, _ = await run(cell(code), cell("robot.step({})\nrobot.observe().state"))
 
     vx = [row[0] for row in sim.actions]
     assert vx[:8] == pytest.approx([0.04, 0.08, 0.12, 0.16, 0.20, 0.20, 0.20, 0.20])
-    assert vx[8:] == pytest.approx([0.15, 0.10, 0.05, 0.0])
-    assert vx[-1] == 0.0
+    assert vx[8:] == pytest.approx([0.20])
     first, second = replies(agent)
-    assert first.body["steps"] == 12
-    assert second.body["steps"] == 0
-    assert len(control.recording.ticks) == 12
+    assert first.body["steps"] == 8
+    assert second.body["steps"] == 1
+    assert len(control.recording.ticks) == 9
 
 
-async def test_a_cell_that_ends_on_a_zero_step_still_waits_for_a_late_base_to_stop(
-    tmp_path: Path,
-) -> None:
-    sim = Arm(contract("joint_pos", [-0.5, -2.0], [0.5, 2.0], ["vx", "wz"]), follow=delayed(3))
+async def test_a_zero_step_stops_a_velocity_part_and_it_stays_stopped(tmp_path: Path) -> None:
+    sim = wheels_sim()
     code = "for v in (0.04, 0.08, 0.04, 0.0):\n    robot.step({'base': {'vx': v}})"
     async with fake_env(sim, Wheels(), tmp_path, STEP) as (run, _):
-        agent, _ = await run(cell(code))
+        agent, _ = await run(cell(code), cell("robot.step({})"))
 
-    assert [row[0] for row in sim.actions][:4] == pytest.approx([0.04, 0.08, 0.04, 0.0])
-    assert len(sim.actions) > 4
-    assert abs(float(sim.state[0])) < 0.05 * 0.5
-    assert replies(agent)[0].body["steps"] == len(sim.actions)
+    assert [row[0] for row in sim.actions] == pytest.approx([0.04, 0.08, 0.04, 0.0, 0.0])
+    assert replies(agent)[0].body["steps"] == 4
 
 
-async def test_a_cell_that_only_moves_and_times_out_still_brakes_a_velocity_part(
+async def test_a_cell_that_only_moves_and_times_out_leaves_a_velocity_part_at_its_command(
     tmp_path: Path,
 ) -> None:
     sim = SlowWheels(contract("joint_pos", [-0.5, -2.0], [0.5, 2.0], ["vx", "wz"]))
@@ -313,9 +308,8 @@ async def test_a_cell_that_only_moves_and_times_out_still_brakes_a_velocity_part
         await run(cell("robot.move([{'t': 5.0, 'base': {'vx': 0.5}}])"))
 
     vx = [row[0] for row in sim.actions]
-    assert max(vx) > 0.05
-    assert vx[-1] == 0.0
-    assert abs(float(sim.state[0])) < 0.05 * 0.5
+    assert vx[-1] > 0.05
+    assert vx[-1] == pytest.approx(vx[-2], abs=0.05)
 
 
 async def test_with_the_flag_off_there_is_no_step_and_the_manual_does_not_mention_it(
@@ -388,10 +382,11 @@ for _ in range(300):
     wanted = max(-0.3, min(0.3, 2.0 * error))
     v += max(-slew, min(slew, wanted - v))
     robot.step({'base': {'vx': v}})
+robot.step({'base': {'vx': 0.0}})
 """
 
 
-async def test_a_cell_drives_one_metre_with_a_proportional_controller_and_leaves_the_base_at_rest(
+async def test_a_cell_drives_one_metre_with_a_proportional_controller_and_stops_the_base(
     tmp_path: Path,
 ) -> None:
     sim = Drive()

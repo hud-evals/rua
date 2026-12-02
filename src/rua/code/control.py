@@ -619,8 +619,6 @@ class CodeControl(DirectControl):
         finally:
             session.active = None
             await self._cancel(cell)
-            if self.code.step:
-                notices += await self.stepper.brake()
             if reply is None:
                 kernel.kill()
                 session.kernel = None

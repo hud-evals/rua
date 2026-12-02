@@ -173,11 +173,6 @@ def offset(by: list[float]) -> Callable[[Arm, NDArray[np.float64]], NDArray[np.f
     return lambda arm, target: target + np.asarray(by)
 
 
-def delayed(ticks: int) -> Callable[[Arm, NDArray[np.float64]], NDArray[np.float64]]:
-    """Follows each command ``ticks`` ticks late."""
-    return lambda arm, target: arm.actions[-1 - ticks] if len(arm.actions) > ticks else arm.home
-
-
 def fingers(arm: Arm, target: NDArray[np.float64]) -> NDArray[np.float64]:
     """Two fingers close 5 cm per tick; the left one jams on an object at 0.3."""
     close = np.minimum(arm.state[1:] + 0.05, target[1:])
