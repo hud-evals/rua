@@ -20,18 +20,18 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from rua.direct import RobotSpec, Veto
 from rua.embodiments.collision import HandClearance, Planned
 from rua.embodiments.contract import ContractEmbodiment
-from rua.environment.control import RobotSpec, Veto
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from numpy.typing import NDArray
 
+    from rua.direct import Embodiment, SpaceKind
+    from rua.direct.curve import Curve
     from rua.embodiments.collision import ClashCheck
-    from rua.environment.control import Embodiment, SpaceKind
-    from rua.environment.control.curve import Curve
 
 logger = logging.getLogger(__name__)
 

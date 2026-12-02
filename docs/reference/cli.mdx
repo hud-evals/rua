@@ -1,6 +1,6 @@
 ---
 title: "CLI"
-description: "Reference for rua's command-line entry points: the sim programs python -m rua.environment.bridge and python -m rua.environment.gym, and their port announcement."
+description: "Reference for rua's command-line entry points: the sim programs python -m rua.sim.bridge and python -m rua.sim.gym, and their port announcement."
 icon: "terminal"
 ---
 
@@ -16,12 +16,12 @@ HUD_SIM_PORT=<control port>
 
 Everything else on stdout is the sim's own logging.
 
-## `python -m rua.environment.bridge`
+## `python -m rua.sim.bridge`
 
 Serve a `RobotBridge` subclass.
 
 ```bash
-python -m rua.environment.bridge path/to/sim.py:ClassName [--init JSON]
+python -m rua.sim.bridge path/to/sim.py:ClassName [--init JSON]
 ```
 
 | Argument | Description |
@@ -32,17 +32,17 @@ python -m rua.environment.bridge path/to/sim.py:ClassName [--init JSON]
 The control channel binds an ephemeral port on `127.0.0.1`.
 
 ```bash
-$ python -m rua.environment.bridge sim.py:PointArm
+$ python -m rua.sim.bridge sim.py:PointArm
 [env] robot listening on ws://127.0.0.1:38679
 HUD_SIM_PORT=35269
 ```
 
-## `python -m rua.environment.gym`
+## `python -m rua.sim.gym`
 
 Serve a gym-style env with `GymBridge`.
 
 ```bash
-python -m rua.environment.gym TARGET [--fps N] [--contract PATH] [--bridge FILE:CLASS] \
+python -m rua.sim.gym TARGET [--fps N] [--contract PATH] [--bridge FILE:CLASS] \
     [--host HOST] [--port PORT] [--num-envs N] [--KEY VALUE ...]
 ```
 
@@ -58,7 +58,7 @@ python -m rua.environment.gym TARGET [--fps N] [--contract PATH] [--bridge FILE:
 | `--KEY VALUE` | | Any other pair becomes a task-arg default named `KEY` with dashes as underscores. `VALUE` is parsed as JSON when it can be, else kept as a string. |
 
 ```bash
-$ python -m rua.environment.gym CartPole-v1 --contract cartpole.json
+$ python -m rua.sim.gym CartPole-v1 --contract cartpole.json
 [env] no contract found; building env to probe observation/action structure
 [env] wrote cartpole.json (edit names to relabel plots)
 [env] robot listening on ws://127.0.0.1:33243
@@ -71,8 +71,8 @@ HUD_SIM_PORT=46803
 `127.0.0.1`.
 </Note>
 
-Both programs print a `RuntimeWarning` from `runpy` at startup, because `rua.environment` imports its `bridge`
+Both programs print a `RuntimeWarning` from `runpy` at startup, because `rua.sim` imports its `bridge`
 and `gym` submodules before `python -m` runs them. It is harmless.
 
-`rua.environment.gym.gym_command(target, *, fps=None, contract="contract.json", bridge=None, **defaults)` returns
+`rua.sim.gym.gym_command(target, *, fps=None, contract="contract.json", bridge=None, **defaults)` returns
 the argv `attach_gym` spawns, if you want to run it yourself.

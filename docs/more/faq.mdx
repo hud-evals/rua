@@ -1,6 +1,6 @@
 ---
 title: "FAQ"
-description: "Common questions about installing and running rua: versions, Python support, the HUD API key, LeRobot recording, startup warnings, and running agents."
+description: "Common questions about installing and running rua: versions, Python support, the HUD API key, startup warnings, and running agents."
 icon: "circle-question"
 ---
 
@@ -22,38 +22,40 @@ icon: "circle-question"
   </Accordion>
 
   <Accordion title="Do I need a GPU?">
-    rua itself doesn't. Whether you need one depends on your simulator and your policy; the
+    rua itself doesn't. Whether you need one depends on your simulator; the
     [Quickstart](/start/quickstart) runs on a CPU.
   </Accordion>
 
-  <Accordion title="How do I install LeRobot for dataset recording?">
-    `DatasetWriter` records only when `lerobot[dataset]` is installed. Current LeRobot needs `numpy>=2`, while
-    `openpi-client` pins `numpy<2`, so install LeRobot with a numpy override:
+  <Accordion title="Can I use a vision-language-action model (VLA)?">
+    rua does not run robot policies. It serves a robot to a language model as tools, through
+    [direct control](/guides/direct-control) or [code control](/guides/code-control). A VLA reached through its
+    provider's SDK is a tool the language model can call. rua does not wrap a provider yet, so such a tool is
+    code you write in the environment.
+  </Accordion>
 
-    ```bash
-    echo 'numpy>=2,<2.3' > numpy-override.txt
-    uv pip install --overrides numpy-override.txt rua "lerobot[dataset]"
-    ```
-
-    Without LeRobot, `save=True` logs a warning and records nothing; everything else still runs.
+  <Accordion title="What perception services does Code Control have, and what do they need?">
+    `segment`, `track` and learned depth call HTTP services you run. rua ships no service and no model, and
+    turns each on only when its URL is set (`RUA_CC_SEGMENT_URL`, `RUA_CC_TRACK_URL`, `RUA_CC_DEPTH_URL`).
+    Nothing extra is installed for them. The `rua[perception]` extra is reserved and installs nothing today.
   </Accordion>
 
   <Accordion title="What is the RuntimeWarning from runpy when a sim starts?">
     ```text
-    RuntimeWarning: 'rua.environment.bridge' found in sys.modules after import of package 'rua.environment', but prior to execution of 'rua.environment.bridge'; this may result in unpredictable behaviour
+    RuntimeWarning: 'rua.sim.bridge' found in sys.modules after import of package 'rua.sim', but prior to execution of 'rua.sim.bridge'; this may result in unpredictable behaviour
     ```
 
-    The sim programs run as `python -m rua.environment.bridge` or `python -m rua.environment.gym`, and
-    `rua.environment` already imports those modules. The warning is harmless.
+    The sim programs run as `python -m rua.sim.bridge` or `python -m rua.sim.gym`, and
+    `rua.sim` already imports those modules. The warning is harmless.
   </Accordion>
 
-  <Accordion title="Can I run a RobotAgent with the hud eval CLI?">
-    No. `hud eval` builds only its built-in agent types, so run a `RobotAgent` from Python with
-    `hud.eval.run.rollout` or `Taskset.run`, as in [Running a policy](/guides/running-a-policy).
+  <Accordion title="Can I run create_direct_agent with the hud eval CLI?">
+    No. `hud eval` builds only its built-in agent types, so it does not use rua's system prompt. Run the agent
+    from Python with `hud.eval.run.rollout` or `Taskset.run`, as in the
+    [quickstart](/start/quickstart#let-an-llm-drive-it).
   </Accordion>
 
   <Accordion title="Where does contract.json come from?">
-    `attach_gym` and `wrap` derive one the first time and write it to `contract.json` in the working directory,
+    `attach_gym` derives one the first time and write it to `contract.json` in the working directory,
     with generic labels such as `act_0`. Edit the names to relabel plots; an existing file always wins. Pass an
     absolute path as `contract=` to keep it beside your code, or `contract=None` to keep it in memory. See
     [Contract](/reference/contract).
@@ -67,7 +69,7 @@ icon: "circle-question"
 
   <Accordion title="Can a sim run on another machine?">
     Yes: run a [sim program](/reference/cli) there and attach with `RobotEndpoint.remote(host, port)`. The bridge
-    publishes its robot WebSocket as `127.0.0.1`, so the agent must reach that address, for example through an SSH
+    publishes its robot WebSocket as `127.0.0.1`, so the env process must reach that address, for example through an SSH
     tunnel or by running on the same host. See [Writing a bridge](/guides/writing-a-bridge#running-it).
   </Accordion>
 </AccordionGroup>

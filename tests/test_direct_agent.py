@@ -17,12 +17,10 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.agents import create_direct_agent, overview
-from rua.agents.direct import OPENAI_LIMITATION
+from rua.direct import DirectControl, Settings, create_direct_agent, overview
+from rua.direct.agent import OPENAI_LIMITATION
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment import DirectControl
-from rua.environment.control import Settings
 
 from .sims import arm_env, filled, yam_sim
 
@@ -51,7 +49,7 @@ def gateway(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("hud.agents.settings.api_key", "test-key")
     monkeypatch.setattr("hud.agents.resolve_gateway_model", resolve)
-    monkeypatch.setattr("rua.agents.direct.resolve_gateway_model", resolve)
+    monkeypatch.setattr("rua.direct.agent.resolve_gateway_model", resolve)
 
 
 class Stream:

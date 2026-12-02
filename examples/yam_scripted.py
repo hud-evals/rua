@@ -23,10 +23,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple, get_args
 import numpy as np
 from fastmcp import Client
 
+from rua.direct import DirectControl, Settings
 from rua.embodiments.yam import Reference, YamEmbodiment
 from rua.embodiments.yam_sim import YamReach, yam_contract
-from rua.environment import DirectControl, GymBridge, RobotEndpoint
-from rua.environment.control import Settings
+from rua.sim import GymBridge, RobotEndpoint
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

@@ -14,12 +14,12 @@ from typing import TYPE_CHECKING, Any, Literal
 import mujoco
 import numpy as np
 
+from rua.direct import Dim, Part, RobotSpec, Veto
+from rua.direct.curve import Curve, too_fast
 from rua.embodiments.assets import menagerie
 from rua.embodiments.composite import Composite
 from rua.embodiments.mujoco_clash import ModelClash
-from rua.environment.control import Dim, Part, RobotSpec, Veto
-from rua.environment.control.curve import Curve, too_fast
-from rua.environment.orientation import (
+from rua.orientation import (
     euler_to_xyzw,
     matrix_to_xyzw,
     xyzw_to_euler,

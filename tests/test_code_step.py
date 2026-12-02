@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from rua.code import CodeControl, CodeSettings
+from rua.direct import Dim, Part, RobotSpec
 from rua.embodiments.yam import STATE_KEY, YamEmbodiment
-from rua.environment.code import CodeControl, CodeSettings
-from rua.environment.control import Dim, Part, RobotSpec
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
 from .code_rig import CodeWorld, Runner, cell, code_env, replies
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from rua.environment.control.curve import Curve
+    from rua.direct.curve import Curve
 
 STEP = CodeSettings(step=True)
 DOWN = {"roll": 180, "pitch": 0, "yaw": 0}

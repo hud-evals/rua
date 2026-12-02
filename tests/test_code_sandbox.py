@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from rua.code import CodeControl, CodeSettings, sandbox
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment.code import CodeControl, CodeSettings, sandbox
 
 from .code_rig import CodeWorld, cell, code_env, replies
 

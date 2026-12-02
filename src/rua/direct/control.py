@@ -1,0 +1,510 @@
+"""Direct control: an LLM moves a robot with timed keyframes served over MCP.
+
+``DirectControl(embodiment).attach(endpoint)`` serves the one ``move`` tool, whose keyframes name
+the parts of the embodiment's spec, beside the ``robot`` capability. A call is parsed against the
+measured state, checked by the embodiment, played tick by tick on the wire, and answered with
+every part's measured state and the camera frames. Every tick streams to the rollout's trace,
+which needs ``HUD_API_KEY`` in the env process.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import math
+import socket
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.tools import Tool
+from hud.capabilities import Capability
+from hud.telemetry import flush
+from hud.telemetry.context import get_mcp_trace_id
+from jsonschema import ValidationError, validate
+from mcp.types import TextContent
+
+from rua.capabilities import RobotClient
+from rua.direct.cameras import describe_cameras
+from rua.direct.curve import Veto, through, too_fast
+from rua.direct.frames import FrameHistory
+from rua.direct.keyframes import Refusal, parse
+from rua.direct.recording import Recording, Tick
+from rua.direct.reply import Content, Outcome, render
+from rua.direct.settings import Settings
+from rua.direct.settle import STOP_S, Settle, Verdict, at_rest
+from rua.direct.tools import (
+    DONE_DESCRIPTION,
+    HINDSIGHT_DESCRIPTION,
+    describe,
+    done_schema,
+    hindsight_schema,
+    move_schema,
+)
+from rua.telemetry.recorder import TraceRecorder
+from rua.telemetry.steps import StateFeature
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from fastmcp.tools import ToolResult
+    from numpy.typing import NDArray
+
+    from rua.direct.embodiment import Embodiment
+    from rua.sim.endpoint import RobotEndpoint
+    from rua.telemetry.steps import RequestStatus
+
+_DONE_REFUSAL = "you already called done. No more moves are accepted."
+
+
+class _SchemaTool(Tool):
+    """A tool that validates arguments against its advertised ``parameters``, then calls ``fn``.
+
+    With ``refuse``, a call the schema rejects is answered by ``refuse(reason)``, not an error.
+    """
+
+    fn: Callable[..., Any]
+    refuse: Callable[[str], Any] | None = None
+
+    async def run(self, arguments: dict[str, Any]) -> ToolResult:
+        try:
+            validate(arguments, self.parameters)
+        except ValidationError as exc:
+            where = "/".join(str(step) for step in exc.absolute_path)
+            reason = f"{where}: {exc.message}" if where else exc.message
+            if self.refuse is None:
+                raise ToolError(reason) from exc
+            return self.convert_result(await self.refuse(reason))
+        return self.convert_result(await self.fn(**arguments))
+
+
+@dataclass
+class CallTiming:
+    """Wall time of the last motion call, and the part spent on the wire."""
+
+    wall_s: float = 0.0
+    wire_s: float = 0.0
+
+    @property
+    def overhead_s(self) -> float:
+        return self.wall_s - self.wire_s
+
+
+@dataclass
+class _Episode:
+    """What one episode has done so far."""
+
+    # Each part's last setpoint. A call holds what it leaves out here, not at the measured state.
+    commands: dict[str, NDArray[np.float64]] = field(default_factory=dict)
+
+
+class DirectControl:
+    """Serve an embodiment's ``move`` tool over MCP on a ``robot`` capability."""
+
+    def __init__(
+        self,
+        embodiment: Embodiment,
+        *,
+        settings: Settings | None = None,
+        robot: str = "robot",
+        name: str = "control",
+    ) -> None:
+        self.embodiment = embodiment
+        self.settings = settings or Settings()
+        self.robot = robot
+        self.name = name
+        self.timing = CallTiming()
+        self._episode = _Episode()
+        self.recording = Recording()  # this episode's ticks, for grading outside the sim
+        self._lock = asyncio.Lock()  # a slot takes one wire connection at a time
+        self._serving: asyncio.Task[None] | None = None
+        self._capability: Capability | None = None
+        self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
+        self._tick = 0
+        self._history: FrameHistory | None = None  # this episode's frames, by tick
+        self._recording = asyncio.Lock()  # one tick is recorded (or the recorder closed) at a time
+
+    def attach(self, endpoint: RobotEndpoint) -> DirectControl:
+        """Register with a robotics endpoint, which owns serving and episode lifecycle."""
+        endpoint.add_direct_control(self)
+        return self
+
+    async def start(self, robot: Capability) -> Capability:
+        """Serve the tools; return their ``mcp`` capability."""
+        if self._capability is not None:
+            return self._capability
+        self._robot = robot
+        features: dict[str, dict[str, Any]] = robot.params["contract"]["features"]
+        self._rate = float(robot.params["contract"]["control_rate"])
+        self._obs_space = {n: f for n, f in features.items() if f["role"] == "observation"}
+        self._recorded_space = {
+            n: f for n, f in features.items() if f["role"] in ("observation", "privileged")
+        }
+        self._state_names = [n for n, f in self._obs_space.items() if f.get("type") != "rgb"]
+        self._hidden = [n for n, f in features.items() if f["role"] == "privileged"]
+        self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
+        self.camera_text = describe_cameras(self._obs_space)
+        self._spec = self.embodiment.spec()
+        self._max_ticks = max(1, math.ceil(self.settings.max_call_s * self._rate))
+        self._offsets = self._frame_offsets()
+
+        server = FastMCP(name=self.name)
+        for tool in self._tools():
+            server.add_tool(tool)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        # A reply carries several camera frames. Streamed as SSE, which the server does for any call
+        # over 15 s, the client drops it past 1 MiB (mcp 2.3.0), so every reply is one JSON body.
+        # hud's MCP client drops an idle connection after 5 s, uvicorn's default keep-alive. The
+        # server must outlast it, or a call ~5 s after the last meets a closed connection and the
+        # session dies with it.
+        self._serving = asyncio.create_task(
+            server.run_async(
+                transport="http",
+                host="127.0.0.1",
+                port=port,
+                show_banner=False,
+                json_response=True,
+                uvicorn_config={"timeout_keep_alive": 3600},
+            )
+        )
+        await _wait_until_listening(self._serving, port)
+        self._capability = Capability.mcp(name=self.name, url=f"http://127.0.0.1:{port}/mcp")
+        return self._capability
+
+    async def stop(self) -> None:
+        await self.end_episode()
+        if self._serving is None:
+            return
+        self._serving.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await self._serving
+        self._serving = None
+        self._capability = None
+
+    def begin_episode(self) -> None:
+        """Start a new episode: no commands, no frames, an empty recording."""
+        self._episode = _Episode()
+        self.recording = Recording()
+        self._history = None
+
+    def _frame_offsets(self) -> list[int]:
+        """The settings' frame offsets as tick counts. Two offsets must not share a tick."""
+        history = self.settings.frame_history
+        if self.settings.frame_unit == "steps":
+            offsets = [round(offset) for offset in history]
+        else:
+            offsets = [round(offset * self._rate) for offset in history]
+        if len(set(offsets)) < len(offsets):
+            raise ValueError(
+                f"frame_history {history} in {self.settings.frame_unit} gives the ticks {offsets} "
+                f"at {self._rate:g} Hz. Each offset needs its own tick."
+            )
+        return offsets
+
+    async def end_episode(self) -> None:
+        """Close the episode's trace telemetry. A move still playing stops recording."""
+        recorder, self._recorder = self._recorder, None
+        if recorder is not None:
+            async with self._recording:
+                await asyncio.to_thread(recorder.close)  # flushes the video tails
+                await asyncio.to_thread(flush)
+
+    def _tools(self) -> list[Tool]:
+        tools: list[Tool] = [
+            _SchemaTool(
+                name="move",
+                description=describe(self._spec, self.settings, cameras=self.camera_text),
+                parameters=move_schema(self._spec, self.settings),
+                fn=self._move,
+                refuse=self._refuse,
+            )
+        ]
+        if self.settings.notes:
+            tools.append(
+                _SchemaTool(
+                    name="done",
+                    description=DONE_DESCRIPTION,
+                    parameters=done_schema(),
+                    fn=self._done,
+                )
+            )
+        if self.settings.hindsight:
+            tools.append(
+                _SchemaTool(
+                    name="hindsight",
+                    description=HINDSIGHT_DESCRIPTION,
+                    parameters=hindsight_schema(),
+                    fn=self._hindsight,
+                )
+            )
+        return tools
+
+    async def _done(self, reason: str) -> Content:
+        await self.open_recording()
+        self.recording.done_reason = reason
+        return [TextContent(type="text", text="Done. No more moves are accepted.")]
+
+    async def _hindsight(self, difficult: str, did_not_work: str) -> Content:
+        await self.open_recording()
+        self.recording.hindsight = f"difficult: {difficult}\ndid not work: {did_not_work}"
+        return [TextContent(type="text", text="Noted.")]
+
+    async def open_recording(self) -> None:
+        """Open the episode's trace telemetry at the scene as it is now, if it is not open.
+
+        Every tool opens it on its first call, so a trace records the scene the agent first acted
+        on even when no move ever plays.
+        """
+        if self._recorder is not None or get_mcp_trace_id() is None:
+            return
+        async with self._lock:
+            client = await RobotClient.connect(self._robot)
+            try:
+                await self._open_recording(await client.get_observation(privileged=True))
+            finally:
+                await client.close()
+
+    async def _refuse(self, reason: str) -> Content:
+        """A call the schema rejects: nothing moves, and the reply is a refusal like any other."""
+        return await self._move([], None, invalid=reason)
+
+    async def _move(
+        self,
+        keyframes: list[dict[str, Any]],
+        note: str | None = None,
+        *,
+        invalid: str | None = None,
+    ) -> Content:
+        """Observe, measure, parse, check, play, observe, and render."""
+        began = time.perf_counter()
+        started_at = datetime.now(UTC)
+        wire = 0.0
+        played = 0
+        sent: list[NDArray[np.float64]] = []
+        verdict: Verdict | None = None
+        # One short wire connection per call: the sim is frozen while the model thinks.
+        async with self._lock:
+            client = await RobotClient.connect(self._robot)
+            try:
+                mark = time.perf_counter()
+                obs = await client.get_observation(privileged=True)
+                wire += time.perf_counter() - mark
+                await self._open_recording(obs)
+                first_tick = self._tick - 1
+                history = self._history
+                if history is None:
+                    history = self._history = FrameHistory(self._offsets)
+                if len(history) == 0:
+                    history.push(self._cameras_of(obs))
+                measured = self.embodiment.measure(obs["data"])
+                outcome, rows, poses = self._plan(keyframes, note, obs, measured, invalid)
+                watch = None
+                if self.settings.settle and outcome.target is not None:
+                    watch = Settle(self._spec, outcome.target, self._rate)
+                    watch.observe(self._spec.flatten(measured))
+
+                async def send(row: NDArray[np.float64]) -> None:
+                    nonlocal obs, wire, played
+                    mark = time.perf_counter()
+                    await client.send_action(row)
+                    sent.append(row)
+                    obs = await client.get_observation(privileged=True)
+                    wire += time.perf_counter() - mark
+                    await self._record(obs)
+                    history.push(self._cameras_of(obs))
+                    self._tick_recorded(obs)
+                    played += 1
+
+                def flat() -> NDArray[np.float64]:
+                    return self._spec.flatten(self.embodiment.measure(obs["data"]))
+
+                for row in rows[: self._max_ticks]:
+                    await send(row)
+                    if watch is not None:
+                        watch.observe(flat())
+                    if obs["terminated"]:
+                        break
+                if watch is not None and played == len(rows) and not obs["terminated"]:
+                    while played < self._max_ticks and verdict is None:
+                        await send(rows[-1])
+                        verdict = watch.hold(flat())
+                        if obs["terminated"]:
+                            break
+                velocity = self._spec.velocity
+                if len(rows) and velocity.any() and played >= len(rows):
+                    limit = min(self._max_ticks, played + math.ceil(STOP_S * self._rate))
+                    while (
+                        played < limit
+                        and not obs["terminated"]
+                        and (verdict is not None or watch is None)
+                        and not at_rest(self._spec, flat())[velocity].all()
+                    ):
+                        await send(rows[-1])
+            finally:
+                await client.close()
+        ended = obs["terminated"]
+        cut = not ended and (len(rows) > played or (watch is not None and verdict is None))
+        if played and poses is not None:
+            last = self._spec.split(poses[min(played, len(poses)) - 1])
+            self._episode.commands.update({name: values.copy() for name, values in last.items()})
+        if not played and ended and outcome.status == "completed":
+            outcome = Outcome("ended", 0, 0.0)
+        if played:
+            outcome = Outcome(
+                "ended" if ended else "cut_short" if cut else "completed",
+                played,
+                played / self._rate,
+                named=outcome.named,
+                target=outcome.target,
+                settle=None if cut else verdict,
+            )
+        self.record_request(first_tick, sent, outcome.status, outcome.reason, started_at)
+        reply = render(
+            outcome,
+            self.embodiment.measure(obs["data"]),
+            self.embodiment.report(obs["data"]),
+            history.pick(self._rate),
+            self._spec,
+        )
+        self.timing = CallTiming(time.perf_counter() - began, wire)
+        return reply
+
+    def record_request(
+        self,
+        tick: int,
+        rows: list[NDArray[np.float64]],
+        status: RequestStatus,
+        reason: str | None,
+        started_at: datetime,
+    ) -> None:
+        """Record one request to the trace: the rows it played from ``tick`` and how it ended."""
+        if self._recorder is not None:
+            self._recorder.record_inference(
+                np.asarray(rows),
+                tick=tick,
+                status=status,
+                reason=reason,
+                played=len(rows),
+                started_at=started_at,
+            )
+
+    def _tick_recorded(self, obs: dict[str, Any]) -> None:
+        data = obs["data"]
+        self.recording.ticks.append(
+            Tick(
+                (len(self.recording.ticks) + 1) / self._rate,
+                {name: np.array(data[name]) for name in self._state_names if name in data},
+                {name: np.array(data[name]) for name in self._hidden if name in data},
+            )
+        )
+
+    def _cameras_of(self, obs: dict[str, Any]) -> dict[str, NDArray[np.uint8]]:
+        return {camera.rsplit("/", 1)[-1]: obs["data"][camera] for camera in self._cameras}
+
+    def _plan(
+        self,
+        keyframes: list[dict[str, Any]],
+        note: str | None,
+        obs: dict[str, Any],
+        measured: Mapping[str, NDArray[np.float64]],
+        invalid: str | None = None,
+    ) -> tuple[Outcome, NDArray[np.float64], NDArray[np.float64] | None]:
+        """The outcome if nothing plays, the rows to play, and the setpoint at each row."""
+        nothing = np.zeros((0, 0))
+        idle = Outcome("completed", 0, 0.0)
+        if self.recording.done_reason is not None:
+            return Outcome("refused", 0, 0.0, _DONE_REFUSAL), nothing, None
+        if invalid is not None:
+            return Outcome("refused", 0, 0.0, invalid), nothing, None
+        if obs["terminated"]:
+            return idle, nothing, None
+        spec = self._spec
+        start = spec.flatten(measured)
+        start[at_rest(spec, start)] = 0.0
+        held = start.copy()
+        for name, command in self._episode.commands.items():
+            held[spec.slices[name]] = command
+        held[spec.velocity] = 0.0
+        call = parse(
+            keyframes,
+            note,
+            spec=spec,
+            start=start,
+            held=held,
+            settings=self.settings,
+            rate=self._rate,
+        )
+        if isinstance(call, Refusal):
+            return Outcome("refused", 0, 0.0, call.reason), nothing, None
+        curve = through(call, call.start, spec, self._rate, self.settings.path_density)
+        veto = too_fast(curve, spec)
+        rows: Any = veto
+        if veto is None:
+            rows = self.embodiment.realize(curve, measured)
+        if isinstance(rows, Veto):
+            return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None
+        planned = Outcome("completed", 0, 0.0, named=call.named, target=curve.poses[-1])
+        return planned, np.asarray(rows), curve.poses
+
+    async def _open_recording(self, obs: dict[str, Any]) -> None:
+        if self._recorder is None and (trace_id := get_mcp_trace_id()) is not None:
+            self._tick = 0
+            self._recorder = TraceRecorder(
+                trace_id=trace_id,
+                fps=max(1, round(self._rate)),
+                obs_space=self._recorded_space,
+                sim_clock=True,
+                keep_every_video_frame=True,
+            )
+            await self._record(obs)  # the episode's opening scene
+
+    async def _record(self, obs: dict[str, Any]) -> None:
+        """Stream one tick's state and camera frames to the trace."""
+        if (recorder := self._recorder) is not None:
+            # Shielded: a cancelled move must not release the lock while the thread still writes.
+            await asyncio.shield(self._record_tick(recorder, obs))
+
+    async def _record_tick(self, recorder: TraceRecorder, obs: dict[str, Any]) -> None:
+        async with self._recording:
+            if recorder is self._recorder:  # the episode may have ended while waiting
+                measured = self._measured_state(obs)
+                # Off the loop: an encoder that keeps every frame blocks while its queue drains.
+                await asyncio.to_thread(
+                    recorder.record_observation, obs["data"], tick=self._tick, measured=measured
+                )
+                self._tick += 1
+
+    def _measured_state(self, obs: dict[str, Any]) -> dict[str, StateFeature]:
+        """Each part as the embodiment measures it, on its dims: what a move starts from."""
+        measured = self.embodiment.measure(obs["data"])
+        return {
+            f"measured/{part.name}": StateFeature(
+                names=[dim.name for dim in part.dims],
+                values=np.asarray(measured[part.name], dtype=np.float64).ravel().tolist(),
+                role="measured",
+            )
+            for part in self._spec.parts
+        }
+
+
+async def _wait_until_listening(task: asyncio.Task[None], port: int) -> None:
+    """Wait for FastMCP's loopback listener, surfacing startup failure."""
+    while True:
+        if task.done():
+            await task
+            raise RuntimeError("direct-control MCP server stopped during startup")
+        try:
+            _, writer = await asyncio.open_connection("127.0.0.1", port)
+        except OSError:
+            await asyncio.sleep(0.01)
+            continue
+        writer.close()
+        await writer.wait_closed()
+        return

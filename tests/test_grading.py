@@ -16,10 +16,9 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
+from rua.direct import DirectControl, Measure, Recording, Settings, Task, Tick, grade
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment import DirectControl
-from rua.environment.control import Measure, Recording, Settings, Task, Tick, grade
 
 from .sims import ScriptedLLM, arm_env, move, yam_sim
 from .yam_rig import World, drive

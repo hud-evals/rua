@@ -16,8 +16,9 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` serves an e
 
   from hud import Environment
 
+  from rua.direct import DirectControl
   from rua.embodiments.contract import ContractEmbodiment
-  from rua.environment import DirectControl, RobotEndpoint
+  from rua.sim import RobotEndpoint
   from sim import CONTRACT, PointArm
 
   env = Environment(name="arm")
@@ -72,7 +73,7 @@ A robot with several arms is served the same way. `contract_arms` builds one `Co
 ```python sim.py
 import numpy as np
 
-from rua.environment import RobotBridge
+from rua.sim import RobotBridge
 
 NAMES = ["left.x", "left.y", "left.grip", "right.x", "right.y", "right.grip"]
 
@@ -122,8 +123,9 @@ class TwoArms(RobotBridge):
 In `env.py`, the embodiment is the only change. The hooks and the template are the same, with `TwoArms` in place of `PointArm`:
 
 ```python env.py
+from rua.direct import DirectControl
 from rua.embodiments.composite import contract_arms
-from rua.environment import DirectControl, RobotEndpoint
+from rua.sim import RobotEndpoint
 from sim import CONTRACT, TwoArms
 
 sim = RobotEndpoint(TwoArms).attach(env)

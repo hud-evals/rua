@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from rua.environment.control import Settings
+from rua.direct import Settings
 
 from .sims import move
 from .yam_rig import World, drive, pictures

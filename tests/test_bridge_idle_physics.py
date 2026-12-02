@@ -17,7 +17,7 @@ import time
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
-from rua.environment.bridge import PLAY_SIMULATIONS
+from rua.sim.bridge import PLAY_SIMULATIONS
 
 from .sims import Reach
 

@@ -3,7 +3,7 @@
 ``RobotEndpoint(bridge)`` and ``attach_gym(env, factory)`` both run the sim in a child
 process; a ``GymBridge`` can also be served in this one. These scenarios drive
 the sims in ``sims`` through the public surface: the endpoint's control calls,
-the served env's ``robot`` binding, and ``RobotClient`` on the ``openpi/0``
+the served env's ``robot`` binding, and ``RobotClient`` on the ``rua/0``
 wire. A gym env reports in its observation the shape of the action it was
 stepped with.
 """
@@ -20,10 +20,9 @@ import websockets
 from hud import Environment, Task
 from hud.clients import connect
 from hud.runtime import LocalRuntime
-from openpi_client import msgpack_numpy
 
-from rua.capabilities import RobotClient, robot_capability
-from rua.environment import GymBridge, RobotEndpoint, attach_gym
+from rua.capabilities import RobotClient, robot_capability, unpackb
+from rua.sim import GymBridge, RobotEndpoint, attach_gym
 
 from .sims import Reach, hidden_env, plain_env, vector_env
 
@@ -48,7 +47,7 @@ async def test_a_spawned_bridge_carries_its_declaration_into_the_child() -> None
         (robot,) = await endpoint.capabilities()
         first = await endpoint.reset()
         async with websockets.connect(robot.url) as socket:
-            greeting = msgpack_numpy.unpackb(await socket.recv())
+            greeting = unpackb(await socket.recv())
     finally:
         await endpoint.stop()
 

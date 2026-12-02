@@ -33,7 +33,7 @@ class StateFeature(BaseModel):
 
 
 class ObservationStep(Step[RobotStepSource]):
-    """What the policy saw at one control tick; ``tick`` pairs it with its ``InferenceStep``."""
+    """What the robot reported at one control tick; ``tick`` pairs it with its ``InferenceStep``."""
 
     schema_tag: ClassVar[str] = ROBOT_STEP_SCHEMA
     source: RobotStepSource = "observation"
@@ -108,11 +108,11 @@ class ObservationStep(Step[RobotStepSource]):
 
 
 class InferenceStep(Step[RobotStepSource]):
-    """The ``[T, A]`` action chunk the policy executed from one control tick.
+    """The ``[T, A]`` action rows one request played from one control tick.
 
-    A single action is a length-1 chunk; ``tick`` matches the paired observation. A direct-control
-    request also records how it ended: ``status``, the refusal or veto ``reason``, and the ticks
-    it ``played`` from ``tick + 1`` on. A refused or vetoed request has an empty chunk.
+    ``tick`` matches the paired observation. A direct-control request also records how it ended:
+    ``status``, the refusal or veto ``reason``, and the ticks it ``played`` from ``tick + 1`` on.
+    A refused or vetoed request has an empty chunk.
     """
 
     schema_tag: ClassVar[str] = ROBOT_STEP_SCHEMA

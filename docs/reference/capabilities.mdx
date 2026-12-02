@@ -1,14 +1,14 @@
 ---
 title: "Capabilities"
-description: "Reference for rua.capabilities and the wire: robot_capability, RobotClient, the openpi/0 frame sequence, the msgpack codec, and the sim's JSON-RPC control channel."
+description: "Reference for rua.capabilities and the wire: robot_capability, RobotClient, the rua/0 frame sequence, the msgpack codec, and the sim's JSON-RPC control channel."
 icon: "plug"
 ---
 
-`rua.capabilities` holds the `openpi/0` wire both sides share: the capability factory, the agent-side client,
-and the codec.
+`rua.capabilities` holds the `rua/0` wire both sides share: the capability factory, the client, and the codec.
+Direct control and code control are the clients of a running env, so an agent does not dial it.
 
 ```python
-from rua.capabilities import RobotClient, packb, robot_capability, unpackb
+from rua.capabilities import PROTOCOL, RobotClient, packb, robot_capability, unpackb
 ```
 
 ## `robot_capability`
@@ -17,17 +17,17 @@ from rua.capabilities import RobotClient, packb, robot_capability, unpackb
 robot_capability(*, name: str = "robot", url: str, contract: dict[str, Any]) -> hud.capabilities.Capability
 ```
 
-Builds the manifest entry for a robot wire: protocol `openpi/0`, the URL normalized with default scheme `ws`
+Builds the manifest entry for a robot wire: protocol `rua/0`, the URL normalized with default scheme `ws`
 and default port `9091`, and `params={"contract": contract}`. Bridges call it from `capabilities()`.
 
 ## `RobotClient`
 
 ```python
 class RobotClient(hud.capabilities.CapabilityClient):
-    protocol = "openpi/0"
+    protocol = "rua/0"
 ```
 
-A live `openpi/0` connection. Importing `rua` registers it with HUD, so `await run.client.open("robot")`
+A live `rua/0` connection. Importing `rua` registers it with HUD, so `await run.client.open("robot")`
 returns one. To dial directly:
 
 ```python
@@ -41,11 +41,8 @@ await client.close()
 |--------|-------------|
 | `await RobotClient.connect(cap, *, token=None)` | Classmethod. Dial `cap.url` (30 s open timeout), read the metadata frame, and send the claim when the server requires one or `token` is given. Raises `RuntimeError` on an error frame or a rejected claim, and after 30 s without a first observation. |
 | `contract` | Property: a copy of the capability's contract. |
-| `get_control_rate(default=10) -> int` | The contract's `control_rate`, rounded and at least 1; `default` when unset. |
-| `spaces() -> (action_space, observation_space)` | The first action feature, and a dict of observation features in contract order. |
 | `await get_observation() -> dict` | The latest observation (see below). Raises `RuntimeError` on an error frame, and on every read after the connection ends. |
 | `await send_action(action)` | Send one action as float32 under `"actions"`. |
-| `await send_chunk(chunk, *, obs_index=None, delay_used=None)` | Send a whole `[T, A]` chunk to a realtime bridge, with the index of the observation it came from. |
 | `await close()` | Stop receiving and close the socket. |
 
 `get_observation` returns:
@@ -61,15 +58,10 @@ await client.close()
 
 The client keeps only the newest unread observation; an older one is dropped when a newer one arrives.
 
-<Warning>
-`send_chunk` targets realtime bridges, which rua does not include. `RobotBridge` treats every frame's
-`"actions"` as a single action and ignores `obs_index` and `delay_used`, so use `send_action` with rua's bridges.
-</Warning>
-
 ## The wire
 
-The robot wire (protocol `openpi/0`) is a WebSocket carrying msgpack frames, with numpy arrays encoded by openpi's
-`msgpack_numpy` codec (`packb` / `unpackb`). The env is the server. A string (text) frame in either direction is
+The robot wire (protocol `rua/0`, the constant `PROTOCOL`) is a WebSocket carrying msgpack frames, with numpy
+arrays encoded by the [codec](#codec) below (`packb` / `unpackb`). The env is the server. A string (text) frame in either direction is
 an error message, usually a traceback.
 
 | # | Direction | Frame |
@@ -85,8 +77,7 @@ sim put one in its data. A frame with `terminated: true` is the slot's last; the
 actions. Rejections (an unknown token, a slot that already has a connection, a malformed claim) arrive as a
 string frame, then the socket closes.
 
-`RobotClient` also works with plain openpi servers that don't send `claim_required`: it skips the claim when no
-token is given.
+`RobotClient` skips the claim when the server doesn't send `claim_required` and no token is given.
 
 ## The control channel
 
@@ -111,5 +102,13 @@ is free again.
 
 ## Codec
 
-`packb` and `unpackb` are `openpi_client.msgpack_numpy.packb` / `unpackb`, re-exported so both ends of the wire
-use one codec. They serialize nested numpy arrays without manual wrapping.
+`packb(frame) -> bytes` and `unpackb(data)` are msgpack with numpy support, so nested arrays and numpy scalars
+travel without manual wrapping. Both ends of the wire use them.
+
+| Value | On the wire |
+|-------|-------------|
+| `numpy.ndarray` | A map with `__ndarray__: true`, `data` (the raw bytes), `dtype` (for example `"<f4"`) and `shape`. |
+| numpy scalar | A map with `__npgeneric__: true`, `data` (the Python value) and `dtype`. It comes back as the numpy scalar. |
+
+Keys of those maps are byte strings. Structured, object and complex dtypes raise `ValueError` on `packb`. Frames
+packed by one version of `rua/0` unpack under any other.

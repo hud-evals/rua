@@ -17,8 +17,8 @@ from urllib.parse import urlsplit
 
 from hud.capabilities import Capability, MCPClient
 
+from rua.direct import DirectControl
 from rua.embodiments.contract import ContractEmbodiment
-from rua.environment import DirectControl
 
 from .sims import Arm, contract, filled, move, sim_env
 

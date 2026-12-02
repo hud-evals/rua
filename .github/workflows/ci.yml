@@ -88,4 +88,4 @@ jobs:
         run: |
           uv venv --seed /tmp/wheel-check
           /tmp/wheel-check/bin/pip install dist/*.whl
-          /tmp/wheel-check/bin/python -c "import rua, rua.agents, rua.environment, rua.telemetry.video; from importlib.metadata import version; assert rua.__version__ == version('rua'); print(rua.__version__)"
+          /tmp/wheel-check/bin/python -c "import rua, rua.direct, rua.code, rua.sim, rua.telemetry.video; from importlib.metadata import version; assert rua.__version__ == version('rua'); print(rua.__version__)"
