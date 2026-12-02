@@ -16,7 +16,7 @@ from hud import Task
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.direct import Call, Dim, DirectControl, Part, RobotSpec, Settings, Veto, parse, through
+from rua.direct import FLAGS, Call, Dim, DirectControl, Part, RobotSpec, Veto, parse, through
 from rua.embodiments.collision import HandClearance
 from rua.embodiments.composite import Composite, contract_arms
 from rua.embodiments.contract import ContractEmbodiment
@@ -50,7 +50,7 @@ def plan(robot: Composite, state: NDArray[Any], *keyframes: dict[str, Any]) -> A
     measured = robot.measure({"observation/state": state})
     spec = robot.spec()
     start = spec.flatten(measured)
-    call = parse(list(keyframes), None, spec=spec, start=start, settings=Settings(), rate=RATE)
+    call = parse(list(keyframes), None, spec=spec, start=start, flags=FLAGS, rate=RATE)
     assert isinstance(call, Call)
     return robot.realize(through(call, start, spec, RATE, "keyframes"), measured)
 

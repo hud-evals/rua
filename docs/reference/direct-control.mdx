@@ -1,6 +1,6 @@
 ---
 title: "Direct Control"
-description: "Reference for Direct Control standard v0.2: the move tool, spaces, replies, vetoes, and settings."
+description: "Reference for Direct Control standard v0.2: the move tool, spaces, replies, vetoes, and flags."
 icon: "hand-pointer"
 ---
 
@@ -41,7 +41,7 @@ A part or dimension a keyframe leaves out holds, and so does one set to null. A 
 
 ## Replies and vetoes
 
-A reply opens with a JSON block, then a caption and an image per camera for each frame in the history: by default one frame, now, captioned `camera front, now:`. With `observe` on, each keyframe with `observe: true` adds a snapshot of every camera at its `t`, captioned `camera front at t=2.00 s of this call:` and sorted by time with the history frames; see [Settings](#settings).
+A reply opens with a JSON block, then a caption and an image per camera for each frame in the history: by default one frame, now, captioned `camera front, now:`. With `observe` on, each keyframe with `observe: true` adds a snapshot of every camera at its `t`, captioned `camera front at t=2.00 s of this call:` and sorted by time with the history frames; see [Flags](#flags).
 
 ```json
 {"status": "completed", "elapsed_s": 2.0, "steps": 30, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3005, "y": 0.0, "z": 0.1501, "roll": -180.0, "pitch": -0.3, "yaw": 0.0}, "joints": {"j1": 0.0, "j2": 106.1, "j3": 99.6, "j4": -83.2, "j5": -0.0, "j6": 0.0}, "gap": {"pos_mm": 0.5, "rot_deg": 0.3}}, "gripper": {"grip": 0.94, "gap": 0.06}}}
@@ -220,15 +220,20 @@ unit)`, or `None` when there is nothing to measure. `last_above_first(feature, i
 exactly `value >= bar`, the `measure`, and the agent's `done_reason` and `hindsight`. Those two are the agent's
 claims, kept beside the measure so a review can check one against the other.
 
-## Settings
+## Flags
 
-`rua.direct.Settings` holds the tunable factors. Each has one default, and `Settings.from_env(os.environ)` reads a `RUA_DC_<NAME>` variable for each.
+The interface flags are the tunable factors of the interface itself, not of a task or an eval. `rua.direct.FLAGS` holds each flag's one default. `DirectControl(embodiment)` and `create_direct_agent(...)` each resolve every flag the same way, so the tool and the prompt agree: the value in their `flags=` argument, else the `RUA_DC_<NAME>` variable, else the default. `read_flags(overrides, environ)` does that resolving and returns the dict. A flag it does not know, or a value that does not parse, raises a `ValueError` that names it, and so does a `RUA_DC_` variable that is not a flag. A run on Modal, Docker or a deployed env sets the variables where the env runs, and where the agent runs.
 
-| Setting | Default |
-|---------|---------|
+```python
+DirectControl(embodiment, flags={"settle": True})
+create_direct_agent(model, spec=spec, cameras=3, max_turns=40, flags={"settle": True})
+```
+
+| Flag | Default |
+|------|---------|
 | `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
 | `frame_history` | `(0,)`: each camera now only. `RUA_DC_FRAME_HISTORY=-14,-7,0` also shows each camera 14 and 7 control steps ago, oldest first, so a reply shows the motion of the move. Offsets increase and end at 0. `frame_unit` is `steps`, or `seconds`. |
-| `observe` | Off, and `observe` is not in the schema, the description or the prompt. `RUA_DC_OBSERVE=1` lets a keyframe take `observe: true` (or false or null). The reply then shows every camera at each observed keyframe's `t`, at the nearest tick, captioned with that time. A snapshot at the call's last tick is the now frame and reads `camera front at t=3.00 s of this call, now:`, and one the history frames already show appears once. Keyframes with only `t` and `observe` hold and watch. At most 5 keyframes of a call may observe; more is refused and nothing plays. Snapshots are JPEG (quality 85); the now and history frames stay PNG. When the reply's images would pass 3 MiB of base64, every snapshot is scaled down together to 75%, 50%, 35% or 25%, whichever is the largest that fits, and its caption says `scaled to 320x240`. When even 25% does not fit, no snapshot is sent and the reply's `status` is `observe_failed` with a `reason`, while the move itself has played. The 3 MiB is rua's own choice, not a transport limit: the reply is one JSON body, so the MCP client's 1 MiB cap on a streamed event does not apply. `images_per_reply` counts 5 snapshots, so the image horizon keeps `image_turns` replies at the most images each carries, up to the 100-image cap of `image_turns`. A 3-camera env with the default `frame_history` and `image_turns=10` would need 180, so the newest 100 stay. |
+| `observe` | Off, and `observe` is not in the schema, the description or the prompt. `RUA_DC_OBSERVE=1` lets a keyframe take `observe: true` (or false or null). The reply then shows every camera at each observed keyframe's `t`, at the nearest tick, captioned with that time. A snapshot at the call's last tick is the now frame and reads `camera front at t=3.00 s of this call, now:`, and one the history frames already show appears once. Keyframes with only `t` and `observe` hold and watch. At most 5 keyframes of a call may observe; more is refused and nothing plays. Snapshots are JPEG (quality 85); the now and history frames stay PNG. When the reply's images would pass 3 MiB of base64, every snapshot is scaled down together to 75%, 50%, 35% or 25%, whichever is the largest that fits, and its caption says `scaled to 320x240`. When even 25% does not fit, no snapshot is sent and the reply's `status` is `observe_failed` with a `reason`, while the move itself has played. The 3 MiB is rua's own choice, not a transport limit: the reply is one JSON body, so the MCP client's 1 MiB cap on a streamed event does not apply. The agent counts 5 snapshots per reply, so the image horizon keeps `image_turns` replies at the most images each carries, up to the 100-image cap of `image_turns`. A 3-camera env with the default `frame_history` and `image_turns=10` would need 180, so the newest 100 stay. |
 | `max_call_s` | 10 s |
 | `max_keyframes` | 10 |
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |
@@ -244,7 +249,7 @@ An episode has no limit of rua's own. If a benchmark's standard implementation h
 from rua.direct import create_direct_agent, overview, supports_image_turns
 
 create_direct_agent(
-    model: str, *, spec: RobotSpec, settings: Settings, cameras: int, max_turns: int, image_turns: int | None = 10, **kwargs
+    model: str, *, spec: RobotSpec, cameras: int, max_turns: int, image_turns: int | None = 10, flags: Mapping[str, Any] | None = None, **kwargs
 ) -> GatewayAgent
 ```
 
@@ -253,8 +258,9 @@ Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Direct Control's sys
 | Parameter | Description |
 |-----------|-------------|
 | `cameras` | The number of cameras a reply shows. With `frame_history`, it sets how many images a turn carries. |
+| `flags` | The [flags](#flags) the env's `DirectControl` gets. Default: none, so each is read from its variable. |
 | `max_turns` | The model's turn cap. |
 | `image_turns` | The images of the most recent turns that stay in the model's context. Older images are replaced by a text stub. Default 10. The limit is capped at 100 images, the most Anthropic accepts in one request, so a longer horizon keeps the newest 100. `None` keeps every image. Must be at least 1. |
 | `kwargs` | Go to `hud.agents.create_agent`. |
 
-`image_turns` works with Claude agents only today. Any other agent type raises a `ValueError` unless `image_turns` is `None`. `supports_image_turns(model)` says which case a model is, and `overview(settings, spec)` returns the prompt alone.
+`image_turns` works with Claude agents only today. Any other agent type raises a `ValueError` unless `image_turns` is `None`. `supports_image_turns(model)` says which case a model is, and `overview(read_flags(), spec)` returns the prompt alone.

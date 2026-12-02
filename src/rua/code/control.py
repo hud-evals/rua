@@ -7,7 +7,7 @@ control's ``done`` and ``hindsight``. A cell runs in the episode's kernel, a chi
 cell's motion gets the same schema check, refusals, vetoes, playback and recording.
 
 A request is one row of ``REQUESTS``. A feature adds its handler file, one row there, one method
-on ``robot.Robot``, one field on ``CodeSettings`` and a section file in ``manual/``.
+on ``robot.Robot``, one flag in ``CODE_FLAGS`` and a section file in ``manual/``.
 """
 
 from __future__ import annotations
@@ -40,21 +40,23 @@ from PIL import Image
 from rua.capabilities import RobotClient
 from rua.code import sandbox, services, wire
 from rua.code.cameras import CameraSource, observed_cameras
+from rua.code.flags import read_code_flags, served_services
 from rua.code.preview import serve_preview
-from rua.code.settings import CodeSettings
 from rua.code.step import Stepper, serve_step
 from rua.direct import control as direct
 from rua.direct.control import DirectControl, _SchemaTool
+from rua.direct.flags import FLAGS
 from rua.direct.reply import Content, Outcome, render
 from rua.direct.tools import NOTE, bounds, describe, object_schema
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 
     from fastmcp.tools import Tool
     from hud.capabilities import Capability
 
     from rua.direct.embodiment import Embodiment
+    from rua.direct.flags import Flags
     from rua.sim.endpoint import RobotEndpoint
 
 HERE = Path(__file__).parent
@@ -82,10 +84,10 @@ _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
 
 @dataclass(frozen=True)
 class Request:
-    """One thing the kernel may ask. ``enabled`` says whether the settings serve it."""
+    """One thing the kernel may ask. ``enabled`` says whether the flags serve it."""
 
     handler: Callable[[CodeControl, dict[str, Any]], Awaitable[Any]]
-    enabled: Callable[[CodeSettings], bool] = lambda _settings: True
+    enabled: Callable[[Flags], bool] = lambda _flags: True
 
 
 async def serve_spec(control: CodeControl, args: dict[str, Any]) -> dict[str, Any]:
@@ -124,31 +126,31 @@ REQUESTS: dict[str, Request] = {
     "spec": Request(serve_spec),
     "observe": Request(serve_observe),
     "move": Request(serve_move),
-    "preview": Request(serve_preview, lambda s: s.preview),
-    "step": Request(serve_step, lambda s: s.step),
-    "segment": Request(services.serve_segment, lambda s: "segment" in s.services),
-    "track": Request(services.serve_track, lambda s: "track" in s.services),
+    "preview": Request(serve_preview, lambda f: f["preview"]),
+    "step": Request(serve_step, lambda f: f["step"]),
+    "segment": Request(services.serve_segment, lambda f: "segment" in served_services(f)),
+    "track": Request(services.serve_track, lambda f: "track" in served_services(f)),
 }
 
 # The manual is these files of ``manual/``, joined in order, for the sections that are on.
-MANUAL: list[tuple[str, Callable[[CodeSettings], bool]]] = [
-    ("basics", lambda _settings: True),
-    ("preview", lambda s: s.preview),
-    ("step", lambda s: s.step),
-    ("cameras", lambda _settings: True),
-    ("hybrid", lambda s: s.hybrid),
-    ("segment", lambda s: "segment" in s.services),
-    ("track", lambda s: "track" in s.services),
-    ("depth", lambda s: "depth" in s.services),
+MANUAL: list[tuple[str, Callable[[Flags], bool]]] = [
+    ("basics", lambda _flags: True),
+    ("preview", lambda f: f["preview"]),
+    ("step", lambda f: f["step"]),
+    ("cameras", lambda _flags: True),
+    ("hybrid", lambda f: f["hybrid"]),
+    ("segment", lambda f: "segment" in served_services(f)),
+    ("track", lambda f: "track" in served_services(f)),
+    ("depth", lambda f: "depth" in served_services(f)),
 ]
 
 
-def manual_text(settings: CodeSettings) -> str:
+def manual_text(flags: Flags) -> str:
     """``MANUAL.md``: one section per feature that is switched on."""
     sections = [
         (HERE / "manual" / f"{name}.md").read_text().strip()
         for name, enabled in MANUAL
-        if enabled(settings)
+        if enabled(flags)
     ]
     return "\n\n".join(sections) + "\n"
 
@@ -242,20 +244,22 @@ class CodeControl(DirectControl):
         self,
         embodiment: Embodiment,
         *,
-        settings: CodeSettings | None = None,
+        flags: Mapping[str, Any] | None = None,
         cameras: CameraSource | None = None,
         robot: str = "robot",
         name: str = "control",
         workspace_root: Path | None = None,
     ) -> None:
-        self.code = settings or CodeSettings()
+        self.code = read_code_flags(flags)
         self.camera_source = cameras
-        super().__init__(embodiment, settings=self.code.control, robot=robot, name=name)
-        self.sandbox_mode = sandbox.resolve(self.code.sandbox)
+        super().__init__(
+            embodiment, flags={flag: self.code[flag] for flag in FLAGS}, robot=robot, name=name
+        )
+        self.sandbox_mode = sandbox.resolve(self.code["sandbox"])
         self.services = services.Services(self.code)
         self.sandbox_fallback = (
             sandbox.unavailable()
-            if self.code.sandbox == "auto" and self.sandbox_mode == "none"
+            if self.code["sandbox"] == "auto" and self.sandbox_mode == "none"
             else None
         )
         self.workspace_root = workspace_root
@@ -306,7 +310,7 @@ class CodeControl(DirectControl):
             "kernels_started": self.kernels_started,
             "robot_calls": self.call_summary(),
         }
-        if self.code.hybrid:
+        if self.code["hybrid"]:
             extra["move_tool_calls"] = self.move_tool_calls
         return extra
 
@@ -360,12 +364,12 @@ class CodeControl(DirectControl):
         properties: dict[str, Any] = {
             "code": {"type": "string", "description": "The cell: Python source."}
         }
-        if self.settings.notes:
+        if self.flags["notes"]:
             properties["note"] = {"type": ["string", "null"], "description": NOTE}
         return [
             _SchemaTool(
                 name="python",
-                description=PYTHON_DESCRIPTION + (PREVIEW_HINT if self.code.preview else ""),
+                description=PYTHON_DESCRIPTION + (PREVIEW_HINT if self.code["preview"] else ""),
                 parameters=object_schema(properties),
                 fn=self._python,
             ),
@@ -377,7 +381,7 @@ class CodeControl(DirectControl):
                 ),
                 fn=self._view_image,
             ),
-            *([self._hybrid_move()] if self.code.hybrid else []),
+            *([self._hybrid_move()] if self.code["hybrid"] else []),
             *(tool for tool in inherited if tool.name != "move"),
         ]
 
@@ -428,7 +432,7 @@ class CodeControl(DirectControl):
     def spec_payload(self) -> dict[str, Any]:
         """``robot.spec``: the move tool's text for the parts, and the parts as data."""
         text = "\n".join(
-            describe(self._spec, self.settings, cameras=self.camera_text).splitlines()[2:]
+            describe(self._spec, self.flags, cameras=self.camera_text).splitlines()[2:]
         )
         parts = {
             part.name: {
@@ -554,13 +558,13 @@ class CodeControl(DirectControl):
                 "--enabled",
                 served,
                 "--max-images",
-                str(self.code.max_images_per_cell),
+                str(self.code["max_images_per_cell"]),
             ],
             sandbox.Launch(
                 session.workspace,
                 session.sockets,
-                self.code.sandbox_memory_mb,
-                self.code.sandbox_file_mb,
+                self.code["sandbox_memory_mb"],
+                self.code["sandbox_file_mb"],
             ),
         )
         try:
@@ -603,7 +607,7 @@ class CodeControl(DirectControl):
             reply, interrupted = await self._await_reply(kernel, cell)
             if interrupted:
                 notices.append(
-                    f"The cell ran longer than {self.code.cell_timeout_s:g} s and was "
+                    f"The cell ran longer than {self.code['cell_timeout_s']:g} s and was "
                     + (
                         "interrupted. The namespace survived."
                         if reply is not None
@@ -630,7 +634,7 @@ class CodeControl(DirectControl):
         """The kernel's answer and whether the cell timed out. ``None`` is a kernel that died or
         that did not stop when interrupted."""
         waiting = asyncio.ensure_future(wire.arecv(kernel.reader))
-        deadline = time.monotonic() + self.code.cell_timeout_s
+        deadline = time.monotonic() + self.code["cell_timeout_s"]
         beats = 0
         try:
             while True:
@@ -677,7 +681,7 @@ class CodeControl(DirectControl):
         if reply["unshown"]:
             blocks.append(
                 f"{len(reply['unshown'])} more images were saved and not shown, because a cell "
-                f"shows at most {self.code.max_images_per_cell}: " + ", ".join(reply["unshown"])
+                f"shows at most {self.code['max_images_per_cell']}: " + ", ".join(reply["unshown"])
             )
         blocks += notices
         text = "\n".join(block for block in blocks if block)
@@ -698,7 +702,7 @@ class CodeControl(DirectControl):
 
     def _cut(self, text: str, output: Path) -> str:
         """``text`` as is, or its start and its end with the full text saved in ``output``."""
-        limit = self.code.output_chars
+        limit = self.code["output_chars"]
         if len(text) <= limit:
             output.unlink(missing_ok=True)
             return text

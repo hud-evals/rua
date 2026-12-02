@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from rua.direct import DirectControl, Settings
+from rua.direct import FLAGS, DirectControl, Flags, read_flags
 from rua.direct.reply import REPLY_IMAGE_BUDGET
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import yam_contract
@@ -23,8 +23,8 @@ pytestmark = pytest.mark.yam
 
 SWEEP = move({"t": 2.0, "arm": {"j1": 20}})
 JOINTS = {"reference": "joint_abs"}
-MOTION = Settings.from_env({"RUA_DC_FRAME_HISTORY": "-14,-7,0"})
-OBSERVE = Settings.from_env({"RUA_DC_OBSERVE": "1"})
+MOTION = read_flags({"frame_history": (-14.0, -7.0, 0.0)})
+OBSERVE = read_flags({"observe": True})
 WATCHED = move(
     {"t": 1.0, "arm": {"j1": 10}, "observe": True},
     {"t": 2.0, "arm": {"j1": 20}, "observe": True},
@@ -50,7 +50,7 @@ async def test_by_default_a_reply_carries_each_camera_now_and_nothing_older(
 async def test_motion_frames_read_minus_point_nine_three_minus_point_four_seven_and_now(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, SWEEP, settings=MOTION, **JOINTS)
+    agent, _ = await drive(world, tmp_path, SWEEP, flags=MOTION, **JOINTS)
 
     assert captions(agent.results[0]) == [
         "camera front at -0.93 s:",
@@ -65,7 +65,7 @@ async def test_motion_frames_read_minus_point_nine_three_minus_point_four_seven_
 async def test_motion_frames_are_the_ones_recorded_fourteen_and_seven_ticks_back(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, SWEEP, settings=MOTION, **JOINTS)
+    agent, _ = await drive(world, tmp_path, SWEEP, flags=MOTION, **JOINTS)
 
     fronts = [image for caption, image in pictures(agent.results[0]) if "front" in caption]
     assert world.env is not None
@@ -78,9 +78,9 @@ async def test_motion_frames_are_the_ones_recorded_fourteen_and_seven_ticks_back
 async def test_frame_unit_seconds_rounds_each_offset_to_the_nearest_tick(
     world: World, tmp_path: Path
 ) -> None:
-    settings = Settings(frame_unit="seconds", frame_history=(-1.0, -0.5, 0.0))
+    flags = read_flags({"frame_unit": "seconds", "frame_history": (-1.0, -0.5, 0.0)})
 
-    agent, _ = await drive(world, tmp_path, SWEEP, settings=settings, **JOINTS)
+    agent, _ = await drive(world, tmp_path, SWEEP, flags=flags, **JOINTS)
 
     fronts = [(c, i) for c, i in pictures(agent.results[0]) if "front" in c]
     assert [caption for caption, _ in fronts] == [
@@ -97,7 +97,7 @@ async def test_a_young_episode_shows_each_tick_once_labelled_with_its_true_age(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(
-        world, tmp_path, move({"t": 0.33, "arm": {"j1": 5}}), settings=MOTION, **JOINTS
+        world, tmp_path, move({"t": 0.33, "arm": {"j1": 5}}), flags=MOTION, **JOINTS
     )
 
     fronts = [(c, i) for c, i in pictures(agent.results[0]) if "front" in c]
@@ -109,9 +109,9 @@ async def test_a_young_episode_shows_each_tick_once_labelled_with_its_true_age(
     np.testing.assert_array_equal(fronts[0][1], world.env.frames[-6])
 
 
-@pytest.mark.parametrize("settings", [Settings(), MOTION], ids=["now", "motion"])
-async def test_every_kind_of_reply_carries_the_settings_image_count_once_the_episode_is_old(
-    world: World, tmp_path: Path, settings: Settings
+@pytest.mark.parametrize("flags", [FLAGS, MOTION], ids=["now", "motion"])
+async def test_every_kind_of_reply_carries_the_flags_image_count_once_the_episode_is_old(
+    world: World, tmp_path: Path, flags: Flags
 ) -> None:
     agent, _ = await drive(
         world,
@@ -120,7 +120,7 @@ async def test_every_kind_of_reply_carries_the_settings_image_count_once_the_epi
         move({"t": 1.0, "arm": {"j1": 10}}, {"t": 1.0, "arm": {"j1": 5}}),
         move({"t": 0.2, "arm": {"j1": -60}}),
         move({"t": 12.0, "arm": {"j1": -20}}),
-        settings=settings,
+        flags=flags,
         **JOINTS,
     )
 
@@ -130,7 +130,7 @@ async def test_every_kind_of_reply_carries_the_settings_image_count_once_the_epi
         "vetoed",
         "cut_short",
     ]
-    assert agent.images() == [settings.images_per_reply(2)] * 4
+    assert agent.images() == [2 * len(flags["frame_history"])] * 4
 
 
 async def test_with_motion_frames_a_refusal_before_any_move_shows_each_camera_once(
@@ -140,7 +140,7 @@ async def test_with_motion_frames_a_refusal_before_any_move_shows_each_camera_on
         world,
         tmp_path,
         move({"t": 1.0, "arm": {"j1": 10}}, {"t": 1.0}),
-        settings=MOTION,
+        flags=MOTION,
         **JOINTS,
     )
 
@@ -149,11 +149,11 @@ async def test_with_motion_frames_a_refusal_before_any_move_shows_each_camera_on
 
 
 async def test_two_offsets_that_round_to_one_tick_are_an_error() -> None:
-    settings = Settings(frame_unit="seconds", frame_history=(-0.04, -0.02, 0.0))
+    flags = read_flags({"frame_unit": "seconds", "frame_history": (-0.04, -0.02, 0.0)})
     robot = SimpleNamespace(params={"contract": yam_contract()})
 
     with pytest.raises(ValueError, match="own tick"):
-        await DirectControl(YamEmbodiment(), settings=settings).start(robot)  # type: ignore[arg-type]
+        await DirectControl(YamEmbodiment(), flags=flags).start(robot)  # type: ignore[arg-type]
 
 
 def front_captions(result: object) -> list[str]:
@@ -163,7 +163,7 @@ def front_captions(result: object) -> list[str]:
 async def test_each_observed_keyframe_shows_every_camera_at_its_t(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, WATCHED, settings=OBSERVE, **JOINTS)
+    agent, _ = await drive(world, tmp_path, WATCHED, flags=OBSERVE, **JOINTS)
 
     (result,) = agent.results
     assert captions(result) == [
@@ -189,7 +189,7 @@ async def test_an_observed_keyframe_between_ticks_shows_the_nearest_tick(
         world,
         tmp_path,
         move({"t": 1.03, "arm": {"j1": 10}, "observe": True}, {"t": 2.0, "arm": {"j1": 20}}),
-        settings=OBSERVE,
+        flags=OBSERVE,
         **JOINTS,
     )
 
@@ -210,7 +210,7 @@ async def test_keyframes_with_only_t_and_observe_watch_the_robot_hold(
         tmp_path,
         SWEEP,
         move({"t": 0.4, "observe": True}, {"t": 1.0, "observe": True}),
-        settings=OBSERVE,
+        flags=OBSERVE,
         **JOINTS,
     )
 
@@ -227,7 +227,7 @@ async def test_more_than_five_observed_keyframes_are_refused_and_nothing_moves(
 ) -> None:
     six = move(*({"t": 0.5 * (i + 1), "observe": True} for i in range(6)))
 
-    agent, _ = await drive(world, tmp_path, six, settings=OBSERVE, **JOINTS)
+    agent, _ = await drive(world, tmp_path, six, flags=OBSERVE, **JOINTS)
 
     (refused,) = agent.bodies()
     assert (refused["status"], refused["steps"]) == ("refused", 0)
@@ -246,7 +246,7 @@ async def test_more_than_five_observed_keyframes_are_refused_and_nothing_moves(
 async def test_a_call_that_observes_nothing_carries_only_the_history_frames(
     world: World, tmp_path: Path, call: tuple[str, dict[str, object]]
 ) -> None:
-    agent, _ = await drive(world, tmp_path, call, settings=OBSERVE, **JOINTS)
+    agent, _ = await drive(world, tmp_path, call, flags=OBSERVE, **JOINTS)
 
     assert captions(agent.results[0]) == ["camera front, now:", "camera wrist, now:"]
 
@@ -254,13 +254,13 @@ async def test_a_call_that_observes_nothing_carries_only_the_history_frames(
 async def test_an_observed_tick_the_history_already_shows_appears_once_with_its_t(
     world: World, tmp_path: Path
 ) -> None:
-    settings = Settings(frame_history=(-15, 0), observe=True)
+    flags = read_flags({"frame_history": (-15.0, 0.0), "observe": True})
 
     agent, _ = await drive(
         world,
         tmp_path,
         move({"t": 1.0, "arm": {"j1": 10}, "observe": True}, {"t": 2.0, "arm": {"j1": 20}}),
-        settings=settings,
+        flags=flags,
         **JOINTS,
     )
 
@@ -281,7 +281,7 @@ def mimes(result: object) -> list[str]:
 async def test_snapshots_are_jpeg_and_the_reply_stays_inside_the_image_budget(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, WATCHED, settings=OBSERVE, noise=True, **JOINTS)
+    agent, _ = await drive(world, tmp_path, WATCHED, flags=OBSERVE, noise=True, **JOINTS)
 
     (result,) = agent.results
     assert sum(len(block.data) for block in result.content if block.type == "image") <= (
@@ -296,7 +296,7 @@ async def test_snapshots_that_cannot_fit_fail_the_call_loudly_and_none_are_shown
 ) -> None:
     monkeypatch.setattr("rua.direct.reply.REPLY_IMAGE_BUDGET", 1024)
 
-    agent, _ = await drive(world, tmp_path, WATCHED, settings=OBSERVE, noise=True, **JOINTS)
+    agent, _ = await drive(world, tmp_path, WATCHED, flags=OBSERVE, noise=True, **JOINTS)
 
     (body,) = agent.bodies()
     assert body["status"] == "observe_failed"

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from rua.direct import Settings
+from rua.direct import read_flags
 
 from .sims import move
 from .yam_rig import World, drive
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.yam
 
 NUDGE = move({"t": 1.0, "arm": {"j1": 20}})
-SETTLE = Settings(settle=True)
+SETTLE = read_flags(dict(settle=True))
 JOINTS = {"reference": "joint_abs"}
 
 
@@ -36,7 +36,7 @@ async def test_with_settle_off_the_call_returns_right_after_the_last_setpoint(
 async def test_settle_holds_the_final_row_until_the_arm_arrives(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, NUDGE, settings=SETTLE, **JOINTS)
+    agent, _ = await drive(world, tmp_path, NUDGE, flags=SETTLE, **JOINTS)
 
     (body,) = agent.bodies()
     assert body["settle"] == "arrived"
@@ -54,7 +54,7 @@ async def test_settle_reports_an_arm_that_rests_short_of_the_target(
         tmp_path,
         move({"t": 2.0, "arm": {"x": 0.3, "y": 0.0, "z": 0.12, "roll": 180}}),
         move({"t": 2.0, "arm": {"z": 0.0}}),
-        settings=SETTLE,
+        flags=SETTLE,
     )
 
     _, pressed = agent.bodies()
@@ -65,7 +65,7 @@ async def test_settle_reports_an_arm_that_rests_short_of_the_target(
 async def test_settle_gives_up_after_three_seconds_on_an_arm_that_never_rests(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(world, tmp_path, NUDGE, settings=SETTLE, drift=2e-3, **JOINTS)
+    agent, _ = await drive(world, tmp_path, NUDGE, flags=SETTLE, drift=2e-3, **JOINTS)
 
     (body,) = agent.bodies()
     assert body["settle"] == "timeout"
@@ -74,7 +74,7 @@ async def test_settle_gives_up_after_three_seconds_on_an_arm_that_never_rests(
 
 async def test_the_hold_counts_toward_the_call_cap(world: World, tmp_path: Path) -> None:
     agent, _ = await drive(
-        world, tmp_path, move({"t": 9.5, "arm": {"j1": 60}}), settings=SETTLE, **JOINTS
+        world, tmp_path, move({"t": 9.5, "arm": {"j1": 60}}), flags=SETTLE, **JOINTS
     )
 
     (body,) = agent.bodies()

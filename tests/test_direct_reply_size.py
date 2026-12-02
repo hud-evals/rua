@@ -10,8 +10,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from rua.direct import Settings
-
 from .sims import move
 from .yam_rig import World, drive, pictures
 
@@ -33,7 +31,7 @@ async def test_a_long_call_returns_over_a_mebibyte_of_full_size_frames(
         world,
         tmp_path,
         move({"t": 2.0, "arm": {"j1": 20}}),
-        settings=Settings(frame_history=(-14.0, -7.0, 0.0)),
+        flags={"frame_history": (-14.0, -7.0, 0.0)},
         noise=True,
         reference="joint_abs",
     )

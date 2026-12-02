@@ -30,13 +30,12 @@ from .sims import ScriptedLLM, filled, sim_env, yam_sim
 from .yam_rig import Logged
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable
+    from collections.abc import AsyncGenerator, Callable, Mapping
     from pathlib import Path
 
     from hud import Environment, Run, Trace
     from hud.capabilities import MCPClient
 
-    from rua.code import CodeSettings
     from rua.code.cameras import CameraSource
     from rua.direct import Task
     from rua.embodiments.yam import Reference
@@ -160,7 +159,7 @@ async def code_env(
     world: CodeWorld,
     tmp_path: Path,
     *,
-    settings: CodeSettings | None = None,
+    flags: Mapping[str, Any] | None = None,
     task: Task | None = None,
     reference: Reference = "ee_abs",
     calibrated: bool = False,
@@ -182,7 +181,7 @@ async def code_env(
         cameras = YamCameras(lambda: cast("Logged", world.env), depth=depth)
     control = world.control = CodeControl(
         YamEmbodiment(reference),
-        settings=settings,
+        flags=flags,
         cameras=cameras,
         workspace_root=tmp_path / "workspaces",
     )

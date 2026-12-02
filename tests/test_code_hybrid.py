@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import pytest
 
-from rua.code import CodeSettings, control, manual_text
+from rua.code import control, manual_text, read_code_flags
 from rua.code.agent import overview
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.yam
 
-HYBRID = CodeSettings(hybrid=True)
+HYBRID = read_code_flags({"hybrid": True}, {})
 DOWN = {"roll": 180, "pitch": 0, "yaw": 0}
 ABOVE = {"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}, "gripper": 0.0}
 LOWER = {"t": 1.0, "arm": {"z": 0.05}}
@@ -52,7 +52,7 @@ def body_of(result: Any) -> dict[str, Any]:
 async def test_hybrid_adds_the_move_tool_to_the_tool_list_and_off_leaves_it_out(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, folder(tmp_path, "on"), settings=HYBRID) as run:
+    async with code_env(world, folder(tmp_path, "on"), flags=HYBRID) as run:
         on, _ = await run(cell("1"))
     async with code_env(CodeWorld(), folder(tmp_path, "off")) as run:
         off, _ = await run(cell("1"))
@@ -68,7 +68,7 @@ async def test_move_calls_and_robot_move_in_a_cell_share_one_recording_in_call_o
 ) -> None:
     direct = World(embodiment=YamEmbodiment())
     await drive(direct, folder(tmp_path, "direct"), move(ABOVE), move(LOWER), move(CLOSE))
-    async with code_env(world, folder(tmp_path, "code"), settings=HYBRID) as run:
+    async with code_env(world, folder(tmp_path, "code"), flags=HYBRID) as run:
         agent, _ = await run(
             move(ABOVE),
             cell(f"robot.move([{LOWER!r}]).status"),
@@ -91,7 +91,7 @@ async def test_move_calls_and_robot_move_in_a_cell_share_one_recording_in_call_o
 async def test_a_part_a_move_leaves_out_holds_what_the_other_interface_set(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, settings=HYBRID) as run:
+    async with code_env(world, tmp_path, flags=HYBRID) as run:
         await run(
             move(ABOVE),
             cell(f"robot.move([{CLOSE!r}])"),
@@ -136,7 +136,7 @@ async def test_a_move_call_during_a_running_cell_waits_for_the_cell(
     await drive(direct, folder(tmp_path, "direct"), move(ABOVE), move(CLOSE), move(LOWER))
     cell_code = f"import time\nrobot.move([{ABOVE!r}])\ntime.sleep(2.5)\nrobot.move([{CLOSE!r}])\n"
     agent = Racing(cell_code, then=move(LOWER)[1], after_s=1.0)
-    async with code_env(world, folder(tmp_path, "code"), settings=HYBRID) as run:
+    async with code_env(world, folder(tmp_path, "code"), flags=HYBRID) as run:
         await run.play(agent)
 
     assert agent.finished == ["python", "move"]
@@ -167,7 +167,7 @@ async def test_a_cell_sent_while_a_move_call_plays_starts_after_it(
             await slow
             run.trace.content = "done"
 
-    async with code_env(world, folder(tmp_path, "code"), settings=HYBRID) as run:
+    async with code_env(world, folder(tmp_path, "code"), flags=HYBRID) as run:
         await run.play(Other("", then={}, after_s=0))
 
     np.testing.assert_array_equal(np.array(world.actions), np.array(direct.actions))
@@ -180,7 +180,7 @@ async def test_a_refused_and_a_vetoed_move_call_reply_with_the_reason_and_play_n
     told, _ = await drive(
         direct, folder(tmp_path, "direct"), move({"t": 1.0, "gripper": 2.0}), move(CLOSE)
     )
-    async with code_env(world, folder(tmp_path, "code"), settings=HYBRID) as run:
+    async with code_env(world, folder(tmp_path, "code"), flags=HYBRID) as run:
         agent, _ = await run(
             move({"t": 1.0, "gripper": 2.0}),
             move({"t": 0.05, "arm": {"z": 0.3}}),
@@ -200,7 +200,7 @@ async def test_a_refused_and_a_vetoed_move_call_reply_with_the_reason_and_play_n
 async def test_the_move_tool_replies_with_the_cameras_after_a_cell_moved(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, settings=HYBRID) as run:
+    async with code_env(world, tmp_path, flags=HYBRID) as run:
         agent, _ = await run(cell(f"robot.move([{ABOVE!r}])"), move(LOWER))
 
     kinds = [block.type for block in agent.results[1].content]
@@ -211,7 +211,7 @@ async def test_the_move_tool_replies_with_the_cameras_after_a_cell_moved(
 async def test_the_episode_result_counts_each_tool_and_only_in_hybrid(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, folder(tmp_path, "on"), settings=HYBRID) as run:
+    async with code_env(world, folder(tmp_path, "on"), flags=HYBRID) as run:
         await run(move(ABOVE), cell(f"robot.move([{LOWER!r}])"), move(CLOSE))
         await run(cell("1"))
         await run(move(ABOVE))
@@ -230,7 +230,7 @@ async def test_the_episode_result_counts_each_tool_and_only_in_hybrid(
 async def test_mixed_tool_and_code_episode_lifts_the_cube_and_the_sim_grades_success(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, settings=HYBRID, task=LIFT_TASK) as run:
+    async with code_env(world, tmp_path, flags=HYBRID, task=LIFT_TASK) as run:
         agent, trace = await run(
             cell("show(robot.observe().cameras['front'], 'before')"),
             move(ABOVE),
@@ -249,21 +249,22 @@ async def test_mixed_tool_and_code_episode_lifts_the_cube_and_the_sim_grades_suc
 
 
 def test_hybrid_is_read_from_rua_cc_hybrid_and_a_bad_value_names_itself() -> None:
-    assert CodeSettings().hybrid is False
-    assert CodeSettings.from_env({"RUA_CC_HYBRID": "1"}).hybrid is True
-    assert CodeSettings.from_env({"RUA_CC_HYBRID": "off"}).hybrid is False
-    assert CodeSettings.from_env({"RUA_DC_HYBRID": "1"}).hybrid is False
+    assert read_code_flags({}, {})["hybrid"] is False
+    assert read_code_flags({}, {"RUA_CC_HYBRID": "1"})["hybrid"] is True
+    assert read_code_flags({}, {"RUA_CC_HYBRID": "off"})["hybrid"] is False
+    with pytest.raises(ValueError, match="RUA_DC_HYBRID"):
+        read_code_flags({}, {"RUA_DC_HYBRID": "1"})
     with pytest.raises(ValueError, match="RUA_CC_HYBRID='maybe'"):
-        CodeSettings.from_env({"RUA_CC_HYBRID": "maybe"})
+        read_code_flags({}, {"RUA_CC_HYBRID": "maybe"})
 
 
 def test_the_prompt_and_manual_name_the_move_tool_only_in_hybrid() -> None:
     spec = YamEmbodiment().spec()
 
-    assert "`move`" not in overview(CodeSettings(), spec)
+    assert "`move`" not in overview(read_code_flags({}, {}), spec)
     assert "tool `move`" in overview(HYBRID, spec)
     assert "starts where the other stopped" in overview(HYBRID, spec)
-    assert "The `move` tool beside code" not in manual_text(CodeSettings())
+    assert "The `move` tool beside code" not in manual_text(read_code_flags({}, {}))
     assert "The `move` tool beside code" in manual_text(HYBRID)
 
 
@@ -278,7 +279,7 @@ async def test_a_move_call_that_waits_for_a_long_cell_sends_heartbeats(
     monkeypatch.setattr(control, "HEARTBEAT_S", 0.4)
     monkeypatch.setattr(control, "_heartbeat", beat)
     agent = Racing("import time\ntime.sleep(1.6)", then=move(LOWER)[1], after_s=0.1)
-    async with code_env(world, tmp_path, settings=HYBRID) as run:
+    async with code_env(world, tmp_path, flags=HYBRID) as run:
         await run.play(agent)
 
     waiting = [beat for beat in beats if beat.startswith("a cell is still running")]

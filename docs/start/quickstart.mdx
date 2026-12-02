@@ -22,7 +22,7 @@ pip install rua
 </CodeGroup>
 
 <Note>
-These pages describe rua 0.2.2 and later. The `rua` 0.0.1 release on PyPI holds only the
+These pages describe rua 0.2.3 and later. The `rua` 0.0.1 release on PyPI holds only the
 [eval interface](/guides/eval-interface). To try an unreleased commit, install
 `"rua @ git+https://github.com/hud-evals/rua.git@<sha>"`.
 </Note>
@@ -199,16 +199,13 @@ Swap the scripted agent for a model from the HUD gateway. `create_direct_agent` 
 prompt for `move`, and needs `HUD_API_KEY`. In `run.py`, replace `Scripted()` with:
 
 ```python
-import os
-
 from env import embodiment
 
-from rua.direct import Settings, create_direct_agent
+from rua.direct import create_direct_agent
 
 agent = create_direct_agent(
     "claude-sonnet-4-6",
     spec=embodiment.spec(),
-    settings=Settings.from_env(os.environ),
     cameras=1,
     max_turns=12,
 )
@@ -227,7 +224,7 @@ agent = create_direct_agent(
   Build args, vectorized envs, and contract files.
 </Card>
 <Card title="Direct control" icon="hand-pointer" href="/guides/direct-control">
-  Spaces, units, settings and two arms.
+  Spaces, units, flags and two arms.
 </Card>
 <Card title="Code control" icon="code" href="/guides/code-control">
   Let an LLM write Python against the same checked moves.
