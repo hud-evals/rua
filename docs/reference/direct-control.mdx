@@ -59,7 +59,7 @@ Readouts of something no part commands, such as a legged robot's trunk, go under
 |------|--------|
 | Bad call: an unknown part or dimension, a value outside the schema's range, a missing `t`, a `t` that is not above the previous one, more than `max_keyframes` keyframes | Refused with a JSON reply and the camera frames, not a tool error. Nothing plays and the robot holds. A schema error names its path, such as `keyframes/1/arm/x`. Every other reason names the part and keyframe, such as `keyframe 2: t=1 must be above the previous keyframe's 2.` Paths count keyframes from 0 and these reasons count from 1. |
 | A call after `done` | Refused: no more moves are accepted. |
-| Joint limit, self-collision, unreachable pose, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. The embodiment decides which of these it can check. A speed or acceleration veto names the part, keyframe and limit (`position`, `rotation`, `linear` for a base's velocities, or a dimension) and gives the minimum feasible time, rounded up to the hundredth of a second. |
+| Joint limit, self-collision, one arm hitting another, unreachable pose, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. The embodiment decides which of these it can check. A speed or acceleration veto names the part, keyframe and limit (`position`, `rotation`, `linear` for a base's velocities, or a dimension) and gives the minimum feasible time, rounded up to the hundredth of a second. |
 | A contract arm's controller limit | Vetoed when a row would leave the controller's declared limits, for example a step above the per-step limit of a delta controller. The reason names the part, keyframe, dimension and step. There is no minimum time. |
 | A contract arm that reads past a limit | Played, with the rows clipped. See [clipping](#clipping). |
 | Move reaches the seconds limit | Cut short at `max_call_s`, and the reply says so. Keyframes after the limit are not refused: the call plays up to the limit, and the next call starts from the last setpoint played. |
@@ -100,7 +100,8 @@ Values are in metres, radians and a grip from 0 open to 1 closed. rua ships thre
 |------------|-------|----------------|
 | `rua.embodiments.yam.YamEmbodiment(reference="ee_abs")` | One YAM arm and gripper, modelled in full. `reference` is `ee_abs`, `ee_delta` or `joint_abs`. | Reach, joint limits, self-collision and joint speed, on top of the shared speed check. |
 | `rua.embodiments.contract.ContractEmbodiment` | One arm known only by its contract. | The contract's action bounds and the speed limits you give it. It has no model of the arm, so it cannot veto an unreachable pose or a self-collision. |
-| `rua.embodiments.composite.Composite` | Several embodiments served as one robot, such as two arms. | What each member checks, on its own. |
+| `rua.embodiments.composite.Composite` | Several embodiments served as one robot, such as two arms. | What each member checks, on its own, and with `clash=` one member against another. |
+| `rua.embodiments.yam.yam_arms(mounts, state_keys=...)` | Several YAM arms, each at its mount, as one `Composite`. | Each arm as a `YamEmbodiment`, and every arm against every other arm. |
 
 ### Composite
 
@@ -111,12 +112,46 @@ Values are in metres, radians and a grip from 0 open to 1 closed. rua ships thre
 | `members` | `Mapping[str, Embodiment]` | Each member's embodiment by part prefix, at least two. |
 | `columns` | `Mapping[str, Sequence[int]]` | The robot's action columns each member's rows fill. Together they cover every column once. |
 | `robot_class` | `str` | The class the spec shows. Default `bimanual`. |
+| `clash` | `ClashCheck \| None` | Checks the members against each other on the planned path, after each member's own checks pass: `ModelClash` or `HandClearance`. Default `None`, no check between members. |
 
 The spec's `reference` joins the members' references, so an arm in joints beside an arm in hand pose reads `joint_abs + ee_abs`. A veto from one member leads with the robot's part name, such as `left_arm, keyframe 1: x would need a step of 0.0228 at step 2, outside the controller's limits of -0.02 to 0.02.`, and keeps its minimum time.
 
+#### Arm against arm
+
+A `clash` check sees every member's planned path at every tick, including between keyframes, and vetoes the whole call at the first tick on which two members would collide. The veto names both arms, the keyframe, what would touch and the time, and has no minimum time, since going slower does not help:
+
+```json
+{"status": "vetoed", "reason": "left_arm and right_arm, keyframe 1: collision, left link_4 would hit right link_4 at t=1.87 s."}
+```
+
+| Check | Needs | What it sees |
+|-------|-------|--------------|
+| `rua.embodiments.mujoco_clash.ModelClash(model, qpos)` | One MuJoCo model of the whole robot whose joints and bodies are named `<member>_...`, and per member a function from its controller rows to its joint values. | Contacts between the collision geometry of two different members. Each member's own self-collision and the world (floor, table) are left out. One collision pass per tick. |
+| `rua.embodiments.collision.HandClearance(min_distance_m)` | Members whose `arm` part is in `ee_abs` or `ee_delta`. | The distance between every two hand points. Elbows and forearms are not seen. |
+
 <Warning>
-Each member is checked alone, so `Composite` has no arm against arm collision check. A robot whose members are known only by their contracts has no model to check one with. Say in the task prompt that the arms can collide.
+A robot whose members are known only by their contracts has no model of their links, so `HandClearance` is the most it can check. Say in the task prompt that the arms can collide.
 </Warning>
+
+`yam_arms` builds a `Composite` of one `YamEmbodiment` per arm with a `ModelClash` over all of them:
+
+```python
+from rua.embodiments.yam import yam_arms
+
+robot = yam_arms(
+    {"left": LEFT_MOUNT, "right": RIGHT_MOUNT},
+    state_keys={"left": "observation/left_state", "right": "observation/right_state"},
+)
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `mounts` | `Mapping[str, NDArray \| None]` | Each arm's 4 by 4 rigid transform from its own base to the robot's base frame, by part prefix, in the order the parts are listed. |
+| `state_keys` | `Mapping[str, str]` | The observation that holds each arm's six joints and gripper opening. |
+| `reference` | `str` | Every arm's space: `ee_abs` (default), `ee_delta` or `joint_abs`. |
+| `robot_class` | `str` | Default `bimanual`. |
+
+Each arm fills seven action columns, in the order given: six joint targets in radians, then its gripper command in metres. Hand poses and each arm's workspace box are in the robot's base frame. A single `YamEmbodiment` takes the same `base_from_arm` and `state_key`, both off by default.
 
 `contract_arms` builds a `Composite` of one `ContractEmbodiment` per arm from a contract whose action columns are named `<prefix>.<column>`, such as `left.x` or `right.grip`:
 
@@ -136,6 +171,7 @@ robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5})
 | `max_speed` | `Mapping` | Required. Starting speed limits, for every arm or per part prefix: `position` (m/s), `rotation` and `joint` (rad/s), and optionally `grip` (per second). |
 | `space` | `SpaceKind \| Mapping \| None` | The arms' space, for every arm or per part prefix. See `ContractEmbodiment`. |
 | `robot_class` | `str` | Default `bimanual`. |
+| `hand_clearance` | `float \| None` | The least distance in metres every two hands keep on the planned path, as a `HandClearance` check. Default `None`, no check between the arms. |
 
 A column without a prefix, or an arm without a column, raises a `ValueError` that names it. Arms may differ in space, for example one in joints and one in hand pose: build each `ContractEmbodiment` and pass them to `Composite` with their `columns`.
 

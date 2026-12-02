@@ -161,7 +161,8 @@ An arm known only by its contract has one more rule. It never sends the controll
 - **Precision.** A move ends when its last setpoint plays, so the arm can finish short. The gap shows by how much.
 - **Moving things.** The agent sees one snapshot per camera. Past frames are opt-in (`frame_history`), and how best to see motion is an open question.
 - **Reaction.** Control returns at least every 10 s by default, and the agent cannot interrupt a move that is playing.
-- **Collisions between arms.** Two arms known only by their contracts are each checked alone, so nothing vetoes one arm hitting the other. The task prompt should say they can collide.
+- **Collisions between arms.** A modelled pair (`yam_arms`) vetoes one arm hitting the other. Two arms known only by their contracts get at most a hand clearance, so elbows and forearms can still meet. The task prompt should say they can collide.
+- **The table and objects.** No embodiment checks the arm against the table or the objects. The simulator decides contact.
 
 <Warning>
 **Image memory works with Claude agents only.** The standard keeps images from the last 10 turns. OpenAI keeps its conversation on its own servers, so an OpenAI agent keeps every image and behaves differently on the same task. Do not compare the two until a `hud-python` change lands.

@@ -52,7 +52,7 @@ Every robot gets the shared speed and acceleration check on the whole curve. Bey
 |-------|:-----:|:------------:|:--------------:|------|
 | YAM arm | yes | yes | yes | |
 | Arm from a contract | no | controller bounds | no | One end effector |
-| Bimanual | per arm | per arm | per arm | No arm against arm check |
+| Bimanual | per arm | per arm | per arm | Arm against arm for YAM pairs; a hand clearance, if set, for contract arms |
 | Dexterous hand on a Panda | yes | yes | yes | Finger against finger |
 | Complex upper body (G2) | yes | yes | forearms, chest | |
 | Mobile base | n/a | n/a | n/a | Acceleration only |
