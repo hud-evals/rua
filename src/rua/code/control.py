@@ -1,0 +1,830 @@
+"""Code Control: an LLM controls a robot by writing Python cells, served over MCP.
+
+``CodeControl(embodiment).attach(endpoint)`` serves ``python`` and ``view_image`` beside direct
+control's ``done`` and ``hindsight``. A cell runs in the episode's kernel, a child process whose
+``robot`` client sends each call to this control over a unix socket. ``robot.move`` is the
+``move`` tool of direct control: this class builds that tool from its parent and calls it, so a
+cell's motion gets the same schema check, refusals, vetoes, playback and recording.
+
+A request is one row of ``REQUESTS``. A feature adds its handler file, one row there, one method
+on ``robot.Robot``, one field on ``CodeSettings`` and a section file in ``manual/``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_context
+from mcp.types import ImageContent, TextContent
+from PIL import Image
+
+from rua.capabilities import RobotClient
+from rua.code import sandbox, services, wire
+from rua.code.cameras import CameraSource, observed_cameras
+from rua.code.preview import serve_preview
+from rua.code.settings import CodeSettings
+from rua.code.step import Stepper, serve_step
+from rua.direct import control as direct
+from rua.direct.control import DirectControl, _SchemaTool
+from rua.direct.reply import Content, Outcome, render
+from rua.direct.tools import NOTE, bounds, describe, object_schema
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Awaitable, Callable
+
+    from fastmcp.tools import Tool
+    from hud.capabilities import Capability
+
+    from rua.direct.embodiment import Embodiment
+    from rua.sim.endpoint import RobotEndpoint
+
+HERE = Path(__file__).parent
+HEARTBEAT_S = 60.0
+INTERRUPT_GRACE_S = 5.0
+# hud's MCP client drops a stream that sends no byte for 300 s, and one SSE event past 1 MiB. A
+# reply streams, so a long cell can send a heartbeat, and its images are fitted under this size.
+REPLY_IMAGE_BYTES = 700_000
+
+PYTHON_DESCRIPTION = (
+    "Run Python in this episode's kernel and return what it printed, its error if it raised, "
+    "the value of its last expression, and the robot's state afterwards. Names, imports and "
+    "files in the working directory carry over between calls. `robot` controls the robot, `np` "
+    "is numpy, and `show(image)` puts an image in the reply. `MANUAL.md` in the working "
+    "directory documents every call."
+)
+PREVIEW_HINT = (
+    " `robot.preview(keyframes)` checks keyframes the way `robot.move` does and moves nothing: "
+    "it returns `ok`, the reason and `min_duration_s` instead of raising."
+)
+VIEW_IMAGE_DESCRIPTION = "Show an image saved in the working directory, by its path."
+_REJECTED = ("Refused", "Vetoed")
+_UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
+
+
+@dataclass(frozen=True)
+class Request:
+    """One thing the kernel may ask. ``enabled`` says whether the settings serve it."""
+
+    handler: Callable[[CodeControl, dict[str, Any]], Awaitable[Any]]
+    enabled: Callable[[CodeSettings], bool] = lambda _settings: True
+
+
+async def serve_spec(control: CodeControl, args: dict[str, Any]) -> dict[str, Any]:
+    return control.spec_payload()
+
+
+async def serve_observe(control: CodeControl, args: dict[str, Any]) -> dict[str, Any]:
+    obs = await control.snapshot()
+    cameras = await control.calibrated_cameras(obs)
+    await services.add_learned_depth(control, cameras)
+    return {
+        "state": control.state_of(obs),
+        "cameras": cameras,
+        "t": len(control.recording.ticks) / control.rate,
+        "step": len(control.recording.ticks),
+        "ended": bool(obs["terminated"]),
+    }
+
+
+async def serve_move(control: CodeControl, args: dict[str, Any]) -> dict[str, Any]:
+    result = await control.move_tool.run({"keyframes": args["keyframes"]})
+    body = json.loads(next(block.text for block in result.content if block.type == "text"))
+    status, reason = body["status"], body.get("reason")
+    if status == "refused":
+        raise wire.RequestError("Refused", reason)
+    if status == "vetoed":
+        raise wire.RequestError("Vetoed", reason, min_duration_s=_least_seconds(reason))
+    if status == "ended" and not body["steps"]:
+        raise wire.RequestError("EpisodeOver", "the episode has ended")
+    return body
+
+
+# One row per request. A feature replaces its comment with its row; the blank lines keep two
+# features' edits from touching the same hunk.
+REQUESTS: dict[str, Request] = {
+    "spec": Request(serve_spec),
+    "observe": Request(serve_observe),
+    "move": Request(serve_move),
+    "preview": Request(serve_preview, lambda s: s.preview),
+    "step": Request(serve_step, lambda s: s.step),
+    "segment": Request(services.serve_segment, lambda s: "segment" in s.services),
+    "track": Request(services.serve_track, lambda s: "track" in s.services),
+}
+
+# The manual is these files of ``manual/``, joined in order, for the sections that are on.
+MANUAL: list[tuple[str, Callable[[CodeSettings], bool]]] = [
+    ("basics", lambda _settings: True),
+    ("preview", lambda s: s.preview),
+    ("step", lambda s: s.step),
+    ("cameras", lambda _settings: True),
+    ("hybrid", lambda s: s.hybrid),
+    ("segment", lambda s: "segment" in s.services),
+    ("track", lambda s: "track" in s.services),
+    ("depth", lambda s: "depth" in s.services),
+]
+
+
+def manual_text(settings: CodeSettings) -> str:
+    """``MANUAL.md``: one section per feature that is switched on."""
+    sections = [
+        (HERE / "manual" / f"{name}.md").read_text().strip()
+        for name, enabled in MANUAL
+        if enabled(settings)
+    ]
+    return "\n\n".join(sections) + "\n"
+
+
+def _least_seconds(reason: str | None) -> float | None:
+    found = re.search(r"whole call lasts at least ([0-9.]+) s", reason or "") or re.search(
+        r"at least ([0-9.]+) s", reason or ""
+    )
+    return float(found.group(1)) if found else None
+
+
+@dataclass
+class _Cell:
+    """The cell that is running: its number and the requests it has in flight."""
+
+    number: int
+    requests: set[asyncio.Task[Any]] = field(default_factory=set)
+
+
+@dataclass
+class _Kernel:
+    process: subprocess.Popen[bytes]
+    reader: asyncio.StreamReader
+    writer: asyncio.StreamWriter
+    interrupts: socket.socket
+
+    def interrupt(self) -> None:
+        """Raise ``KeyboardInterrupt`` in the cell that is running."""
+        with contextlib.suppress(OSError):
+            self.interrupts.send(b"!")
+
+    def kill(self) -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(self.process.pid, signal.SIGKILL)
+        self.process.wait()
+        self.writer.close()
+        self.interrupts.close()
+
+
+@dataclass
+class _Session:
+    """One episode's workspace, request socket and kernel."""
+
+    workspace: Path
+    private: Path
+    owned: bool
+    cells: asyncio.Lock = field(default_factory=asyncio.Lock)
+    server: asyncio.Server | None = None
+    kernel: _Kernel | None = None
+    active: _Cell | None = None
+    count: int = 0
+    lost: str | None = None  # why the last kernel is gone, told once in the next reply
+
+    @property
+    def sockets(self) -> Path:
+        """The directory of the request socket, the one place besides the workspace that the
+        kernel is given."""
+        return self.private / "sock"
+
+    def close(self) -> None:
+        if self.active is not None:
+            for task in self.active.requests:
+                task.cancel()
+        if self.server is not None:
+            self.server.close()
+        if self.kernel is not None:
+            self.kernel.kill()
+        shutil.rmtree(self.private, ignore_errors=True)
+        if self.owned:
+            shutil.rmtree(self.workspace, ignore_errors=True)
+
+
+class _StreamingServer(FastMCP):
+    """The control's MCP server, answering as an SSE stream, which a heartbeat can keep alive.
+
+    Direct control answers with one JSON body, which cannot carry a byte before the reply and so
+    drops at the client's 300 s read timeout. The server also keeps an idle connection open: the
+    client retires it first, so a call is never sent on a connection the server just closed.
+    """
+
+    async def run_async(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["json_response"] = False
+        kwargs["uvicorn_config"] = {"timeout_keep_alive": 3600}
+        await super().run_async(*args, **kwargs)
+
+
+class CodeControl(DirectControl):
+    """Serve ``python`` and ``view_image`` over MCP on a ``robot`` capability."""
+
+    def __init__(
+        self,
+        embodiment: Embodiment,
+        *,
+        settings: CodeSettings | None = None,
+        cameras: CameraSource | None = None,
+        robot: str = "robot",
+        name: str = "control",
+        workspace_root: Path | None = None,
+    ) -> None:
+        self.code = settings or CodeSettings()
+        self.camera_source = cameras
+        super().__init__(embodiment, settings=self.code.control, robot=robot, name=name)
+        self.sandbox_mode = sandbox.resolve(self.code.sandbox)
+        self.services = services.Services(self.code)
+        self.sandbox_fallback = (
+            sandbox.unavailable()
+            if self.code.sandbox == "auto" and self.sandbox_mode == "none"
+            else None
+        )
+        self.workspace_root = workspace_root
+        self.cells_run = 0
+        self.kernels_started = 0
+        self.stepper = Stepper(self)
+        self._session: _Session | None = None
+        self._episodes = 0
+        self._calls: list[tuple[int, str, str | None]] = []
+        self.move_tool_calls = 0
+
+    @property
+    def rate(self) -> float:
+        return self._rate
+
+    @property
+    def move_tool(self) -> Tool:
+        """Direct control's own ``move`` tool, which ``robot.move`` calls."""
+        return self._move_tool
+
+    @property
+    def workspace(self) -> Path | None:
+        return None if self._session is None else self._session.workspace
+
+    def attach(self, endpoint: RobotEndpoint) -> CodeControl:
+        endpoint.add_direct_control(self)
+        return self
+
+    async def start(self, robot: Capability) -> Capability:
+        # Direct control builds its server inside start, so that is where the server class is
+        # swapped, without editing it. The swap is undone by ``_tools``, which runs right after
+        # the server is built with no await in between, so no other control's start sees it.
+        served = direct.FastMCP
+        direct.FastMCP = _StreamingServer  # type: ignore[misc]
+        try:
+            return await super().start(robot)
+        finally:
+            direct.FastMCP = served  # type: ignore[misc]
+
+    def result_extra(self) -> dict[str, Any]:
+        """What an episode result records: the sandbox mode that ran, why ``auto`` fell back to
+        ``none`` when it did, and the cells played.
+        An env passes it on: ``endpoint.result(**control.result_extra())``."""
+        extra: dict[str, Any] = {
+            "sandbox": self.sandbox_mode,
+            **({"sandbox_fallback": self.sandbox_fallback} if self.sandbox_fallback else {}),
+            "cells": self.cells_run,
+            "kernels_started": self.kernels_started,
+            "robot_calls": self.call_summary(),
+        }
+        if self.code.hybrid:
+            extra["move_tool_calls"] = self.move_tool_calls
+        return extra
+
+    def call_summary(self) -> dict[str, int]:
+        """What this episode's cells asked of the robot: calls, the most in one cell, the moves
+        that were refused or vetoed, and how many of those no later move corrected."""
+        per_cell: dict[int, int] = {}
+        for cell, _, _ in self._calls:
+            per_cell[cell] = per_cell.get(cell, 0) + 1
+        bad = [
+            i
+            for i, (_, name, kind) in enumerate(self._calls)
+            if name == "move" and kind in _REJECTED
+        ]
+        last_good = max(
+            (i for i, (_, name, kind) in enumerate(self._calls) if name == "move" and kind is None),
+            default=-1,
+        )
+        return {
+            "total": len(self._calls),
+            "most_in_one_cell": max(per_cell.values(), default=0),
+            "rejected": len(bad),
+            "uncorrected": sum(i > last_good for i in bad),
+        }
+
+    def begin_episode(self) -> None:
+        super().begin_episode()
+        if self._session is not None:
+            self._session.close()
+        self._session = None
+        self._episodes += 1
+        self.services.reset()
+        self.cells_run = 0
+        self.kernels_started = 0
+        self.move_tool_calls = 0
+        self._calls = []
+
+    async def end_episode(self) -> None:
+        session, self._session = self._session, None
+        if session is not None:
+            session.close()
+            if session.server is not None:
+                await session.server.wait_closed()
+        await super().end_episode()
+
+    def _tools(self) -> list[Tool]:
+        if direct.FastMCP is _StreamingServer:
+            direct.FastMCP = FastMCP  # type: ignore[misc]
+        inherited = super()._tools()
+        self._move_tool = next(tool for tool in inherited if tool.name == "move")
+        properties: dict[str, Any] = {
+            "code": {"type": "string", "description": "The cell: Python source."}
+        }
+        if self.settings.notes:
+            properties["note"] = {"type": ["string", "null"], "description": NOTE}
+        return [
+            _SchemaTool(
+                name="python",
+                description=PYTHON_DESCRIPTION + (PREVIEW_HINT if self.code.preview else ""),
+                parameters=object_schema(properties),
+                fn=self._python,
+            ),
+            _SchemaTool(
+                name="view_image",
+                description=VIEW_IMAGE_DESCRIPTION,
+                parameters=object_schema(
+                    {"path": {"type": "string", "description": "Path of a saved image."}}
+                ),
+                fn=self._view_image,
+            ),
+            *([self._hybrid_move()] if self.code.hybrid else []),
+            *(tool for tool in inherited if tool.name != "move"),
+        ]
+
+    def _hybrid_move(self) -> Tool:
+        """Direct control's ``move`` for the agent to call, which takes its turn between cells.
+
+        ``robot.move`` keeps calling the parent's own tool, inside the cell that holds the turn.
+        """
+        parent = self._move_tool
+        return _SchemaTool(
+            name=parent.name,
+            description=parent.description,
+            parameters=parent.parameters,
+            fn=self._move_call,
+            refuse=self._refuse_call,
+        )
+
+    async def _move_call(self, keyframes: list[dict[str, Any]], note: str | None = None) -> Content:
+        async with self._between_cells():
+            self.move_tool_calls += 1
+            return await self._move(keyframes, note)
+
+    async def _refuse_call(self, reason: str) -> Content:
+        async with self._between_cells():
+            self.move_tool_calls += 1
+            return await self._refuse(reason)
+
+    @contextlib.asynccontextmanager
+    async def _between_cells(self) -> AsyncIterator[None]:
+        """Hold the episode's turn: a ``move`` call starts only when no cell is running, and a
+        cell starts only when no ``move`` call is playing. Turns go in the order they asked."""
+        turn = (await self._open()).cells
+        acquiring = asyncio.ensure_future(turn.acquire())
+        beats = 0
+        try:
+            while not (await asyncio.wait({acquiring}, timeout=HEARTBEAT_S))[0]:
+                beats += 1
+                await _heartbeat(f"a cell is still running ({beats * HEARTBEAT_S:.0f} s)")
+        except BaseException:
+            if not acquiring.cancel() and not acquiring.cancelled():
+                turn.release()
+            raise
+        try:
+            yield
+        finally:
+            turn.release()
+
+    def spec_payload(self) -> dict[str, Any]:
+        """``robot.spec``: the move tool's text for the parts, and the parts as data."""
+        text = "\n".join(
+            describe(self._spec, self.settings, cameras=self.camera_text).splitlines()[2:]
+        )
+        parts = {
+            part.name: {
+                "space": part.space,
+                "frame": part.frame,
+                "dims": {
+                    dim.name: {
+                        "low": bounds(part, dim)[0],
+                        "high": bounds(part, dim)[1],
+                        "unit": _UNITS[dim.unit],
+                    }
+                    for dim in part.dims
+                },
+            }
+            for part in self._spec.parts
+        }
+        return {"text": text, "control_rate": self._rate, "parts": parts}
+
+    async def snapshot(self) -> dict[str, Any]:
+        """The robot's latest observation, without the env's hidden state. Plays no tick."""
+        async with self._lock:
+            client = await RobotClient.connect(self._robot)
+            try:
+                return await client.get_observation()
+            finally:
+                await client.close()
+
+    def state_of(self, obs: dict[str, Any]) -> dict[str, Any]:
+        """Each part's measured state and the embodiment's readouts, as ``move`` replies show."""
+        body = self._body(obs)
+        return {**body["parts"], **body.get("state", {})}
+
+    def cameras_of(self, obs: dict[str, Any]) -> dict[str, np.ndarray]:
+        return {name: np.asarray(rgb) for name, rgb in self._cameras_of(obs).items()}
+
+    async def calibrated_cameras(self, obs: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """Each camera's image with the intrinsics, pose and depth the camera source gives."""
+        images = self.cameras_of(obs)
+        return await asyncio.to_thread(observed_cameras, self.camera_source, images, obs["data"])
+
+    def _body(self, obs: dict[str, Any]) -> dict[str, Any]:
+        measured = self.embodiment.measure(obs["data"])
+        report = self.embodiment.report(obs["data"])
+        reply = render(Outcome("completed", 0, 0.0), measured, report, [], self._spec)
+        return json.loads(reply[0].text)  # type: ignore[union-attr]
+
+    async def _open(self) -> _Session:
+        if self._session is not None:
+            return self._session
+        private = Path(tempfile.mkdtemp(prefix="rua-code-"))
+        if self.workspace_root is None:
+            workspace, owned = private / "workspace", True
+        else:
+            workspace, owned = self.workspace_root / f"episode-{self._episodes:03d}", False
+        workspace.mkdir(parents=True, exist_ok=True)
+        for folder in ("images", "outputs"):
+            (workspace / folder).mkdir(exist_ok=True)
+        (workspace / "MANUAL.md").write_text(manual_text(self.code))
+        session = self._session = _Session(workspace, private, owned)
+        session.sockets.mkdir()
+        session.server = await asyncio.start_unix_server(
+            lambda reader, writer: self._serve(session, reader, writer),
+            path=str(session.sockets / "robot.sock"),
+        )
+        return session
+
+    async def _serve(
+        self, session: _Session, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        task = asyncio.current_task()
+        try:
+            message = await wire.arecv(reader)
+            if message is not None and task is not None:
+                await wire.asend(writer, await self._answer(session, message, task))
+        except (ConnectionError, ValueError):
+            pass
+        finally:
+            writer.close()
+
+    async def _answer(
+        self, session: _Session, message: dict[str, Any], task: asyncio.Task[Any]
+    ) -> dict[str, Any]:
+        active = session.active
+        if active is None or message.get("cell") != active.number:
+            return _error(
+                "CellEnded", "no cell is running, so the robot takes no call from this thread"
+            )
+        request = REQUESTS.get(message.get("name", ""))
+        if request is None or not request.enabled(self.code):
+            return _error("MoveError", f"the robot has no request {message.get('name')!r}")
+        active.requests.add(task)
+        kind: str | None = None
+        try:
+            return {"value": await request.handler(self, message.get("args") or {})}
+        except wire.RequestError as exc:
+            kind = exc.kind
+            return _error(exc.kind, exc.reason, **exc.extra)
+        except asyncio.CancelledError:
+            kind = "Cancelled"
+            raise
+        except Exception as exc:
+            kind = "MoveError"
+            return _error("MoveError", f"{type(exc).__name__}: {exc}")
+        finally:
+            active.requests.discard(task)
+            self._calls.append((active.number, message["name"], kind))
+
+    async def _launch(self, session: _Session) -> _Kernel:
+        parent, child = socket.socketpair()
+        interrupts, interrupted = socket.socketpair()
+        served = ",".join(name for name, request in REQUESTS.items() if request.enabled(self.code))
+        argv = sandbox.command(
+            self.sandbox_mode,
+            [
+                "--workspace",
+                str(session.workspace),
+                "--socket",
+                str(session.sockets / "robot.sock"),
+                "--channel-fd",
+                str(child.fileno()),
+                "--interrupt-fd",
+                str(interrupted.fileno()),
+                "--enabled",
+                served,
+                "--max-images",
+                str(self.code.max_images_per_cell),
+            ],
+            sandbox.Launch(
+                session.workspace,
+                session.sockets,
+                self.code.sandbox_memory_mb,
+                self.code.sandbox_file_mb,
+            ),
+        )
+        try:
+            process = await asyncio.to_thread(_spawn, argv, session, [child, interrupted])
+        except BaseException:
+            parent.close()
+            interrupts.close()
+            raise
+        finally:
+            child.close()
+            interrupted.close()
+        reader, writer = await asyncio.open_unix_connection(sock=parent)
+        self.kernels_started += 1
+        return _Kernel(process, reader, writer, interrupts)
+
+    async def _python(self, code: str, note: str | None = None) -> Content:
+        await self.open_recording()
+        session = await self._open()
+        async with session.cells:
+            return await self._run_cell(session, code)
+
+    async def _run_cell(self, session: _Session, code: str) -> Content:
+        session.count += 1
+        self.cells_run += 1
+        cell = session.active = _Cell(session.count)
+        output = session.workspace / "outputs" / f"{cell.number:03d}.txt"
+        ticks = len(self.recording.ticks)
+        notices: list[str] = []
+        if session.lost is not None:
+            notices.append(session.lost)
+            session.lost = None
+        if session.kernel is None:
+            session.kernel = await self._launch(session)
+        kernel = session.kernel
+        reply: dict[str, Any] | None = None
+        try:
+            await wire.asend(
+                kernel.writer, {"id": cell.number, "code": code, "output": str(output)}
+            )
+            reply, interrupted = await self._await_reply(kernel, cell)
+            if interrupted:
+                notices.append(
+                    f"The cell ran longer than {self.code.cell_timeout_s:g} s and was "
+                    + (
+                        "interrupted. The namespace survived."
+                        if reply is not None
+                        else "stopped by ending the kernel. The namespace is gone and the "
+                        "next cell starts a new kernel. Files in the working directory remain."
+                    )
+                )
+            elif reply is None:
+                notices.append(
+                    "The kernel exited during this cell. The namespace is gone and the next "
+                    "cell starts a new kernel. Files in the working directory remain."
+                )
+        finally:
+            session.active = None
+            await self._cancel(cell)
+            if self.code.step:
+                notices += await self.stepper.brake()
+            if reply is None:
+                kernel.kill()
+                session.kernel = None
+        return await self._reply(session, cell, reply, notices, output, ticks)
+
+    async def _await_reply(
+        self, kernel: _Kernel, cell: _Cell
+    ) -> tuple[dict[str, Any] | None, bool]:
+        """The kernel's answer and whether the cell timed out. ``None`` is a kernel that died or
+        that did not stop when interrupted."""
+        waiting = asyncio.ensure_future(wire.arecv(kernel.reader))
+        deadline = time.monotonic() + self.code.cell_timeout_s
+        beats = 0
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                done, _ = await asyncio.wait({waiting}, timeout=min(HEARTBEAT_S, left))
+                if done:
+                    return waiting.result(), False
+                beats += 1
+                await _heartbeat(f"the cell is still running ({beats * HEARTBEAT_S:.0f} s)")
+            await self._cancel(cell)
+            kernel.interrupt()
+            done, _ = await asyncio.wait({waiting}, timeout=INTERRUPT_GRACE_S)
+            return (waiting.result() if done else None), True
+        finally:
+            if not waiting.done():
+                waiting.cancel()
+
+    async def _cancel(self, cell: _Cell) -> None:
+        tasks = list(cell.requests)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _reply(
+        self,
+        session: _Session,
+        cell: _Cell,
+        reply: dict[str, Any] | None,
+        notices: list[str],
+        output: Path,
+        ticks: int,
+    ) -> Content:
+        reply = reply or {"error": None, "value": None, "images": [], "unshown": []}
+        blocks = []
+        if text := await asyncio.to_thread(_read, output):
+            blocks.append(text)
+        if reply["error"]:
+            blocks.append(reply["error"])
+        if reply["value"] is not None:
+            blocks.append(f"Out: {reply['value']}")
+        if reply["unshown"]:
+            blocks.append(
+                f"{len(reply['unshown'])} more images were saved and not shown, because a cell "
+                f"shows at most {self.code.max_images_per_cell}: " + ", ".join(reply["unshown"])
+            )
+        blocks += notices
+        text = "\n".join(block for block in blocks if block)
+        text = self._cut(text, output)
+        content: Content = []
+        if text:
+            content.append(TextContent(type="text", text=text))
+        content.append(TextContent(type="text", text=json.dumps(await self._after(cell, ticks))))
+        saved = [(session.workspace / image["path"]).read_bytes() for image in reply["images"]]
+        fitted = await asyncio.to_thread(_fit, saved)
+        for image, (data, size) in zip(reply["images"], fitted, strict=True):
+            caption = f"image {image['path']}" + (
+                f": {image['caption']}" if image["caption"] else ""
+            )
+            content.append(TextContent(type="text", text=caption + _smaller(size)))
+            content.append(_image(data))
+        return content
+
+    def _cut(self, text: str, output: Path) -> str:
+        """``text`` as is, or its start and its end with the full text saved in ``output``."""
+        limit = self.code.output_chars
+        if len(text) <= limit:
+            output.unlink(missing_ok=True)
+            return text
+        output.write_text(text)
+        head = limit // 2
+        gone = len(text) - limit
+        return (
+            f"{text[:head]}\n[{gone} characters cut. The full text is in "
+            f"outputs/{output.name}]\n{text[len(text) - (limit - head) :]}"
+        )
+
+    async def _after(self, cell: _Cell, ticks: int) -> dict[str, Any]:
+        """The JSON body that ends a reply: ticks and seconds played, and the robot's state."""
+        played = len(self.recording.ticks) - ticks
+        body: dict[str, Any] = {"elapsed_s": round(played / self._rate, 2), "steps": played}
+        try:
+            obs = await asyncio.wait_for(self.snapshot(), timeout=30)
+        except Exception as exc:
+            body["state_error"] = f"{type(exc).__name__}: {exc}"
+            return body
+        shown = self._body(obs)
+        body["parts"] = shown["parts"]
+        if "state" in shown:
+            body["state"] = shown["state"]
+        if obs["terminated"]:
+            body["episode"] = "ended"
+        return body
+
+    async def _view_image(self, path: str) -> Content:
+        session = self._session
+        if session is None:
+            raise ToolError("no episode is running")
+        root = session.workspace.resolve()
+        target = (root / path).resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            raise ToolError(f"{path}: no such image in the working directory")
+        try:
+            with Image.open(target) as image:
+                image.load()
+                converted = image.convert("RGB")
+        except OSError as exc:
+            raise ToolError(f"{path}: not an image ({exc})") from exc
+        [(data, size)] = await asyncio.to_thread(_fit, [_png_bytes(converted)])
+        return [
+            TextContent(type="text", text=f"image {target.relative_to(root)}{_smaller(size)}"),
+            _image(data),
+        ]
+
+
+def _spawn(
+    argv: list[str], session: _Session, inherited: list[socket.socket]
+) -> subprocess.Popen[bytes]:
+    with (session.private / "kernel.log").open("ab") as log:
+        return subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+            env=_clean_env(session.workspace),
+            cwd=session.workspace,
+            pass_fds=[sock.fileno() for sock in inherited],
+            start_new_session=True,
+        )
+
+
+def _read(path: Path) -> str:
+    """A cell's captured output, or nothing when the cell wrote none."""
+    try:
+        return path.read_text(errors="replace").rstrip()
+    except FileNotFoundError:
+        return ""
+
+
+def _fit(originals: list[bytes]) -> list[tuple[bytes, tuple[int, int] | None]]:
+    """Each PNG, all shrunk by one factor until together they fit a reply. The size is ``None``
+    for an image that is sent as saved."""
+    if sum(len(data) for data in originals) * 4 // 3 <= REPLY_IMAGE_BYTES:
+        return [(data, None) for data in originals]
+    factor = 1.0
+    while True:
+        factor *= 0.8
+        shrunk = []
+        for data in originals:
+            with Image.open(io.BytesIO(data)) as image:
+                size = (max(1, round(image.width * factor)), max(1, round(image.height * factor)))
+                shrunk.append(
+                    (_png_bytes(image.convert("RGB").resize(size, Image.Resampling.LANCZOS)), size)
+                )
+        if sum(len(data) for data, _ in shrunk) * 4 // 3 <= REPLY_IMAGE_BYTES or factor < 0.05:
+            return shrunk
+
+
+def _png_bytes(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _smaller(size: tuple[int, int] | None) -> str:
+    return "" if size is None else f" (shown at {size[0]}x{size[1]}; the saved file is larger)"
+
+
+def _image(data: bytes) -> ImageContent:
+    return ImageContent(type="image", data=base64.b64encode(data).decode(), mime_type="image/png")
+
+
+def _error(kind: str, reason: str, **extra: Any) -> dict[str, Any]:
+    return {"error": {"kind": kind, "reason": reason, "extra": extra}}
+
+
+def _clean_env(workspace: Path) -> dict[str, str]:
+    """What a kernel inherits: no tokens or settings of the env, and the workspace as home."""
+    bin_dir = str(Path(sys.executable).parent)
+    return {
+        "PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin",
+        "HOME": str(workspace),
+        "TMPDIR": str(workspace),
+        "MPLCONFIGDIR": str(workspace / ".matplotlib"),
+        "LANG": "C.UTF-8",
+        "PYTHONUNBUFFERED": "1",
+    }
+
+
+async def _heartbeat(message: str) -> None:
+    """A log line to the client, so a silent cell does not look like a dead connection."""
+    with contextlib.suppress(Exception):
+        await get_context().info(message)

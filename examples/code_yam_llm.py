@@ -48,12 +48,12 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from hud.settings import settings as hud_settings
 
-from rua.agents.code import create_code_agent
+from rua.code import CodeControl, CodeSettings
+from rua.code.agent import create_code_agent
+from rua.direct import grade
 from rua.embodiments.yam import Reference, YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK, YamReach, yam_contract
-from rua.environment import GymBridge, RobotEndpoint
-from rua.environment.code import CodeControl, CodeSettings
-from rua.environment.control import grade
+from rua.sim import GymBridge, RobotEndpoint
 
 
 class Probed(YamReach):

@@ -12,7 +12,7 @@ uv run pytest
 uv run ruff check . && uv run ruff format --check .
 ```
 
-`uv run pytest -m e2e` runs the LeRobot dataset tests, which skip when `lerobot` is not installed, and `-m slow` runs the tests that take minutes. The YAM tests render with MuJoCo; on a machine with no display, set `MUJOCO_GL=egl`.
+`uv run pytest -m slow` runs the tests that take minutes. The YAM tests render with MuJoCo; on a machine with no display, set `MUJOCO_GL=egl`.
 
 The docs in [`docs/`](docs/) are a [Mintlify](https://mintlify.com) site. Preview them with `npx mint dev` from that folder. Change the docs in the same pull request as the code they describe.
 

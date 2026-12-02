@@ -16,11 +16,10 @@ from hud import Task
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
+from rua.direct import Call, Dim, DirectControl, Part, RobotSpec, Settings, Veto, parse, through
 from rua.embodiments.collision import HandClearance
 from rua.embodiments.composite import Composite, contract_arms
 from rua.embodiments.contract import ContractEmbodiment
-from rua.environment import DirectControl
-from rua.environment.control import Call, Dim, Part, RobotSpec, Settings, Veto, parse, through
 
 from . import sims
 from .sims import Arm, ScriptedLLM, arm_env, contract, move

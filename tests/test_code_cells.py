@@ -12,10 +12,10 @@ import pytest
 from fastmcp import FastMCP
 from PIL import Image
 
+from rua.code import CodeSettings, sandbox
+from rua.direct import control as direct
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment.code import CodeSettings, sandbox
-from rua.environment.control import direct
 
 from .code_rig import CodeWorld, cell, code_env, replies
 from .sims import move
@@ -214,32 +214,35 @@ async def test_a_thread_of_an_earlier_cell_cannot_move_the_robot_during_a_later_
 async def test_a_cell_over_the_timeout_is_interrupted_and_the_reply_says_so(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=1.0)) as run:
+    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=3.0)) as run:
         agent, _ = await run(
-            cell("import time\nheight = 3\ntime.sleep(60)"),
+            cell("import time\nheight = 3"),
+            cell("time.sleep(60)"),
             cell("height"),
         )
 
-    first, second = replies(agent)
+    _, first, second = replies(agent)
     assert "KeyboardInterrupt" in first.text
-    assert "ran longer than 1 s and was interrupted. The namespace survived." in first.text
+    assert "ran longer than 3 s and was interrupted. The namespace survived." in first.text
     assert second.text == "Out: 3"
 
 
 async def test_a_cell_that_ignores_the_interrupt_is_stopped_and_says_the_names_are_gone(
     world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("rua.environment.code.control.INTERRUPT_GRACE_S", 0.5)
+    monkeypatch.setattr("rua.code.control.INTERRUPT_GRACE_S", 0.5)
     stubborn = (
         "import time\nheight = 3\nopen('kept.txt', 'w').write('x')\n"
         "while True:\n    try:\n        time.sleep(0.1)\n    except BaseException:\n        pass"
     )
-    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=1.0)) as run:
+    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=3.0)) as run:
         agent, _ = await run(
-            cell(stubborn), cell("print('height' in globals())\nopen('kept.txt').read()")
+            cell("pass"),
+            cell(stubborn),
+            cell("print('height' in globals())\nopen('kept.txt').read()"),
         )
 
-    first, second = replies(agent)
+    _, first, second = replies(agent)
     assert "The namespace is gone" in first.text
     assert second.text == "False\nOut: 'x'"
     assert world.control is not None
@@ -252,13 +255,15 @@ SLOW = [{"t": 10.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}}]
 async def test_a_cell_in_the_middle_of_a_move_that_times_out_stops_the_move(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=1.0)) as run:
-        agent, _ = await run(cell(f"robot.move({SLOW!r})"), cell("import time\ntime.sleep(0.5)"))
+    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=3.0)) as run:
+        agent, _ = await run(
+            cell("import time"), cell(f"robot.move({SLOW!r})"), cell("time.sleep(0.5)")
+        )
 
-    played = replies(agent)[0].body["steps"]
+    played = replies(agent)[1].body["steps"]
     assert 0 < played < 150
     assert played <= len(world.actions) <= played + 1  # a tick sent as the move was cancelled
-    assert replies(agent)[1].body["steps"] == 0
+    assert replies(agent)[2].body["steps"] == 0
 
 
 async def test_long_output_is_cut_and_the_file_holds_the_full_text(
@@ -364,10 +369,15 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
         if failure is None
         else {"sandbox": "none", "sandbox_fallback": failure}
     )
+    [result] = world.results
+    assert result["measure"]["value"] >= result["measure"]["bar"]
     assert world.results == [
         {
             "score": 1.0,
             "success": True,
+            "measure": result["measure"],
+            "done_reason": None,
+            "hindsight": None,
             **ran_under,
             "cells": 3,
             "kernels_started": 1,
@@ -417,9 +427,12 @@ class SpyRecorder:
         self.frames: list[np.ndarray] = []
         self.opened.append(self)
 
-    def record_observation(self, data: dict[str, Any], *, tick: int) -> None:
+    def record_observation(self, data: dict[str, Any], *, tick: int, measured: Any) -> None:
         self.ticks.append(tick)
         self.frames.append(np.array(data["observation/front"]))
+
+    def record_inference(self, chunk: Any, **request: Any) -> None:
+        pass
 
     def close(self) -> None:
         pass
@@ -428,7 +441,7 @@ class SpyRecorder:
 @pytest.fixture
 def traced(monkeypatch: pytest.MonkeyPatch) -> list[SpyRecorder]:
     SpyRecorder.opened = []
-    monkeypatch.setattr("rua.environment.control.direct.TraceRecorder", SpyRecorder)
+    monkeypatch.setattr("rua.direct.control.TraceRecorder", SpyRecorder)
     return SpyRecorder.opened
 
 

@@ -79,9 +79,9 @@ A part's hand position (`x`, `y`, `z`) or base velocity (`vx`, `vy`, `vz`, named
 
 Limits stop only motion that is dangerous or that the controller cannot carry out. Set each to the robot's rated maximum or to what its controller can actually track, whichever is lower, and never to a cautious comfort value. A slow limit makes the agent slow, and a benchmark then measures the limit, not the agent.
 
-Hand joints take Shadow Hand names: a finger, `TH`, `FF`, `MF`, `RF` or `LF`, then `J` and a number counted from the tip, so `FFJ1` is the index fingertip joint. A hand with fewer joints uses the numbers of the joints it has. `rua.environment.control.finger_joint("FF", 1)` returns `FFJ1`.
+Hand joints take Shadow Hand names: a finger, `TH`, `FF`, `MF`, `RF` or `LF`, then `J` and a number counted from the tip, so `FFJ1` is the index fingertip joint. A hand with fewer joints uses the numbers of the joints it has. `rua.direct.finger_joint("FF", 1)` returns `FFJ1`.
 
-A spec has a robot class from `rua.environment.control.CLASSES`: `single_arm`, `bimanual`, `dexterous_arm`, `complex_upper_body`, `simple_mobile_base`, `articulated_mobile_base`, `drone`, `mobile_manipulator` and `humanoid`. A class outside the list raises a `ValueError`. The class and the `reference` string, which says how the robot is commanded (`ee_abs`, or `base_vel + ee_abs`), are labels: neither changes what a call can do, and the agent is not shown either. The [interface page](/interfaces/direct-control#every-robot-one-tool) shows a call for each class.
+A spec has a robot class from `rua.direct.CLASSES`: `single_arm`, `bimanual`, `dexterous_arm`, `complex_upper_body`, `simple_mobile_base`, `articulated_mobile_base`, `drone`, `mobile_manipulator` and `humanoid`. A class outside the list raises a `ValueError`. The class and the `reference` string, which says how the robot is commanded (`ee_abs`, or `base_vel + ee_abs`), are labels: neither changes what a call can do, and the agent is not shown either. The [interface page](/interfaces/direct-control#every-robot-one-tool) shows a call for each class.
 
 ## Embodiments
 
@@ -202,9 +202,27 @@ Any other kind raises a `ValueError` that lists the supported ones. The arm is t
 
 A contract arm serves one end effector, and a contract with two raises a `ValueError`. A contract that states only changes gives no workspace, so absolute calls to it stay within 1 m of the base origin.
 
+## Grading
+
+`DirectControl.recording` holds the episode's played ticks, each with its state and the env's `privileged`
+state, and the `done_reason` and `hindsight` the agent gave. An env template grades it outside the sim:
+
+```python
+from rua.direct import grade
+from rua.embodiments.yam_sim import LIFT_TASK
+
+yield grade(LIFT_TASK, control.recording)
+```
+
+A `Task(instruction, measure)` measures a recording: `measure` returns a `Measure(feature, index, value, bar,
+unit)`, or `None` when there is nothing to measure. `last_above_first(feature, index, rise)` measures how far
+`privileged[feature][index]` ends above where it began. `grade` returns `score` (1.0 or 0.0), `success`, which is
+exactly `value >= bar`, the `measure`, and the agent's `done_reason` and `hindsight`. Those two are the agent's
+claims, kept beside the measure so a review can check one against the other.
+
 ## Settings
 
-`rua.environment.control.Settings` holds the tunable factors. Each has one default, and `Settings.from_env(os.environ)` reads a `RUA_DC_<NAME>` variable for each.
+`rua.direct.Settings` holds the tunable factors. Each has one default, and `Settings.from_env(os.environ)` reads a `RUA_DC_<NAME>` variable for each.
 
 | Setting | Default |
 |---------|---------|
@@ -218,6 +236,25 @@ A contract arm serves one end effector, and a contract with two raises a `ValueE
 | `describe_cameras` | On. The `move` description says, once, which cameras are fixed in the world and where they sit and look relative to the base, and which move with a body part, from each camera's [`camera`](/reference/contract#camera-placement) contract field. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
 
-`image_turns` is not a setting. It is an argument of `rua.agents.create_direct_agent`, which keeps the images of the last 10 turns by default and works with Claude agents only today.
-
 An episode has no limit of rua's own. If a benchmark's standard implementation has a time limit, the environment states it in the task prompt, since rua cannot know it. `max_turns` caps the model's turns, and the agent is not told it.
+
+## `create_direct_agent`
+
+```python
+from rua.direct import create_direct_agent, overview, supports_image_turns
+
+create_direct_agent(
+    model: str, *, spec: RobotSpec, settings: Settings, cameras: int, max_turns: int, image_turns: int | None = 10, **kwargs
+) -> GatewayAgent
+```
+
+Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Direct Control's system prompt. `spec` comes from `embodiment.spec()`. The prompt covers the `move` tool, the parts and their ranges, the frames and what a reply shows. It names no budget, no turn count and no time limit, and `max_turns` caps the model's turns without telling it.
+
+| Parameter | Description |
+|-----------|-------------|
+| `cameras` | The number of cameras a reply shows. With `frame_history`, it sets how many images a turn carries. |
+| `max_turns` | The model's turn cap. |
+| `image_turns` | The images of the most recent turns that stay in the model's context. Older images are replaced by a text stub. Default 10. `None` keeps every image. Must be at least 1. |
+| `kwargs` | Go to `hud.agents.create_agent`. |
+
+`image_turns` works with Claude agents only today. Any other agent type raises a `ValueError` unless `image_turns` is `None`. `supports_image_turns(model)` says which case a model is, and `overview(settings, spec)` returns the prompt alone.

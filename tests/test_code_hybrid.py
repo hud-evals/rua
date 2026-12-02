@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import pytest
 
-from rua.agents.code import overview
+from rua.code import CodeSettings, control, manual_text
+from rua.code.agent import overview
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment.code import CodeSettings, control, manual_text
 
 from .code_rig import CodeAgent, CodeWorld, Reply, cell, code_env, replies
 from .sims import filled, move

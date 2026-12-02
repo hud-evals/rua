@@ -15,9 +15,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from rua.direct.frames import Frame
+from rua.direct.reply import REPLY_IMAGE_BUDGET, SNAPSHOT_SCALES, Outcome, render
 from rua.embodiments.yam import YamEmbodiment
-from rua.environment.control.frames import Frame
-from rua.environment.control.reply import REPLY_IMAGE_BUDGET, SNAPSHOT_SCALES, Outcome, render
 
 OLD_BUDGET = 768 * 1024
 CAMERAS = ("head", "left_wrist", "right_wrist")

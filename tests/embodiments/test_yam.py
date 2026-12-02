@@ -7,6 +7,8 @@ import mujoco
 import numpy as np
 import pytest
 
+from rua.code.yam_cameras import YamCameras
+from rua.direct import Call, Curve, Settings, Veto, parse, through, too_fast
 from rua.embodiments import assets
 from rua.embodiments.yam import (
     ARM_JOINTS,
@@ -16,9 +18,7 @@ from rua.embodiments.yam import (
     YamEmbodiment,
 )
 from rua.embodiments.yam_sim import HOME_Q, PHYSICS_STEPS_PER_TICK, RATE, YamReach, yam_contract
-from rua.environment.code.yam_cameras import YamCameras
-from rua.environment.control import Call, Curve, Settings, Veto, parse, through, too_fast
-from rua.environment.orientation import euler_to_xyzw, xyzw_to_matrix
+from rua.orientation import euler_to_xyzw, xyzw_to_matrix
 
 pytestmark = pytest.mark.yam
 

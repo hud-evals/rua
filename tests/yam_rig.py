@@ -14,9 +14,9 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from PIL import Image
 
+from rua.direct import DirectControl
 from rua.embodiments.yam import STATE_KEY, Reference, YamEmbodiment
 from rua.embodiments.yam_sim import YamReach
-from rua.environment import DirectControl
 
 from .sims import ScriptedLLM, arm_env, yam_sim
 
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
     from hud import Trace
 
-    from rua.environment.control import Settings, Task
+    from rua.direct import Settings, Task
 
 
 class Logged(YamReach):

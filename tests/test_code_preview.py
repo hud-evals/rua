@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
+from rua.code import REQUESTS, CodeSettings, manual_text
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment.code import REQUESTS, CodeSettings, manual_text
 
 from .code_rig import CodeWorld, cell, code_env, replies
 from .sims import move

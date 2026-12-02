@@ -16,7 +16,7 @@ gripper closed. Save it as `sim.py`:
 ```python sim.py
 import numpy as np
 
-from rua.environment import RobotBridge
+from rua.sim import RobotBridge
 
 CONTRACT = {
     "control_rate": 10,
@@ -66,7 +66,7 @@ The hooks always see a batch, even with one env:
 | `step(action)` | A float32 `[num_envs, A]` array: one row per slot, a hold row for any slot not acting. |
 | `get_observation()` | `(data, terminated)`: a dict of `[num_envs, ...]` arrays and a `[num_envs]` bool array. Return `None` when there is nothing to observe yet. |
 
-The bridge slices each slot's row out of `data` before sending it, so the agent sees per-env arrays: an
+The bridge slices each slot's row out of `data` before sending it, so a client sees per-env arrays: an
 `[H, W, 3]` frame and an `[A]` state.
 
 ## Grading
@@ -92,13 +92,13 @@ There are three ways to build one.
 
 ### Spawned from the class
 
-Pass the class (or an instance) and the endpoint runs `python -m rua.environment.bridge sim.py:PointArm` as a
+Pass the class (or an instance) and the endpoint runs `python -m rua.sim.bridge sim.py:PointArm` as a
 child process, which it owns and terminates on `stop()`.
 
 ```python env.py
 from hud import Environment
 
-from rua.environment import RobotEndpoint
+from rua.sim import RobotEndpoint
 from sim import PointArm
 
 env = Environment(name="arm")
@@ -136,13 +136,13 @@ construction travel too.
 `HUD_SIM_PORT=<port>` line on stdout. Everything else the child prints passes through.
 
 ```python
-sim = RobotEndpoint.spawn(["python", "-m", "rua.environment.bridge", "sim.py:PointArm"])
+sim = RobotEndpoint.spawn(["python", "-m", "rua.sim.bridge", "sim.py:PointArm"])
 ```
 
 ### Remote
 
 `RobotEndpoint.remote(host, port)` attaches to a sim process something else runs, such as a GPU machine, and
-leaves it running on `stop()`. Run the sim there with `python -m rua.environment.bridge sim.py:PointArm`, or
+leaves it running on `stop()`. Run the sim there with `python -m rua.sim.bridge sim.py:PointArm`, or
 call `PointArm().serve(host=..., port=...)` yourself.
 
 ```python
@@ -151,8 +151,8 @@ sim = RobotEndpoint.remote("10.0.0.5", 7000)
 
 <Warning>
 The robot capability publishes the bridge's own WebSocket address, `ws://127.0.0.1:<port>` by default, and the
-agent dials exactly that. A remote sim on another machine must bind its WebSocket to an address the agent can
-reach (the `host=` argument of `RobotBridge.__init__`, which your subclass has to accept and forward). rua has
+control dials exactly that. A remote sim on another machine must bind its WebSocket to an address the env's
+process can reach (the `host=` argument of `RobotBridge.__init__`, which your subclass has to accept and forward). rua has
 no option to publish an address other than the one the bridge binds.
 </Warning>
 

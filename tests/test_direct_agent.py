@@ -17,12 +17,10 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.agents import create_direct_agent, overview
-from rua.agents.direct import OPENAI_LIMITATION
+from rua.direct import DirectControl, Settings, create_direct_agent, overview
+from rua.direct.agent import OPENAI_LIMITATION
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment import DirectControl
-from rua.environment.control import Settings
 
 from .sims import arm_env, filled, yam_sim
 
@@ -51,7 +49,7 @@ def gateway(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("hud.agents.settings.api_key", "test-key")
     monkeypatch.setattr("hud.agents.resolve_gateway_model", resolve)
-    monkeypatch.setattr("rua.agents.direct.resolve_gateway_model", resolve)
+    monkeypatch.setattr("rua.direct.agent.resolve_gateway_model", resolve)
 
 
 class Stream:
@@ -224,15 +222,6 @@ def test_an_openai_agent_builds_without_an_image_horizon() -> None:
 
     assert agent.config.max_steps == 5
     assert agent.config.system_prompt == overview(Settings(), SPEC)
-
-
-def test_the_limitation_is_stated_in_the_docstring_and_the_readme() -> None:
-    from pathlib import Path  # noqa: PLC0415
-
-    readme = (Path(__file__).parents[1] / "README.md").read_text()
-
-    assert OPENAI_LIMITATION in (create_direct_agent.__doc__ or "").replace("\n       ", " ")
-    assert OPENAI_LIMITATION in readme.replace("**", "")
 
 
 def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> None:

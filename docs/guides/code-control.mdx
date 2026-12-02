@@ -16,9 +16,9 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
 
   from hud import Environment
 
+  from rua.code import CodeControl
   from rua.embodiments.contract import ContractEmbodiment
-  from rua.environment import RobotEndpoint
-  from rua.environment.code import CodeControl
+  from rua.sim import RobotEndpoint
   from sim import CONTRACT, PointArm
 
   env = Environment(name="arm")
@@ -68,7 +68,7 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
   `create_code_agent` builds a HUD gateway agent with the Code Control prompt. It needs `HUD_API_KEY`:
 
   ```python
-  from rua.agents.code import create_code_agent
+  from rua.code import create_code_agent
 
   agent = create_code_agent(
       "claude-sonnet-4-6", spec=embodiment.spec(), settings=control.code, max_turns=30

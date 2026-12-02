@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from rua.code import CodeControl, CodeSettings
+from rua.direct import Dim, Part, RobotSpec
 from rua.embodiments.yam import STATE_KEY, YamEmbodiment
-from rua.environment.code import CodeControl, CodeSettings
-from rua.environment.control import Dim, Part, RobotSpec
+from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
 from .code_rig import CodeWorld, Runner, cell, code_env, replies
 from .sims import Arm, contract, delayed, lag, sim_env
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from rua.environment.control.curve import Curve
+    from rua.direct.curve import Curve
 
 STEP = CodeSettings(step=True)
 DOWN = {"roll": 180, "pitch": 0, "yaw": 0}
@@ -110,6 +111,30 @@ async def test_one_step_plays_exactly_one_tick_and_records_it(
     assert len(world.actions) == 1
     assert world.control is not None
     assert len(world.control.recording.ticks) == 1
+
+
+async def test_each_step_and_move_of_a_cell_is_recorded_as_a_request_on_the_trace(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    code = (
+        "z = robot.observe().state['arm']['pose']['z']\n"
+        "robot.step({'arm': {'z': z + 0.002}})\n"
+        "try:\n"
+        "    robot.step({'arm': {'z': z + 0.1}})\n"
+        "except robot.Vetoed:\n"
+        "    pass\n"
+        "robot.move([{'t': 1.0, 'arm': {'z': z + 0.02}}]).steps"
+    )
+    async with code_env(world, tmp_path, settings=STEP) as run:
+        agent, trace = await run(cell(code))
+
+    assert replies(agent)[0].text.endswith("Out: 15")
+    requests = [
+        (p["tick"], p["status"], p["played"])
+        for p in steps(trace.trace_id, schema=ROBOT_STEP_SCHEMA)
+        if p.get("source") == "inference"
+    ]
+    assert requests == [(0, "completed", 1), (1, "vetoed", 0), (1, "completed", 15)]
 
 
 async def test_a_step_over_the_speed_limit_raises_plays_nothing_and_names_the_largest_change(

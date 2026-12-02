@@ -8,11 +8,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
+from rua.direct import DirectControl, Settings
+from rua.direct.reply import REPLY_IMAGE_BUDGET
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import yam_contract
-from rua.environment import DirectControl
-from rua.environment.control import Settings
-from rua.environment.control.reply import REPLY_IMAGE_BUDGET
 
 from .sims import move
 from .yam_rig import World, drive, pictures
@@ -295,7 +294,7 @@ async def test_snapshots_are_jpeg_and_the_reply_stays_inside_the_image_budget(
 async def test_snapshots_that_cannot_fit_fail_the_call_loudly_and_none_are_shown(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("rua.environment.control.reply.REPLY_IMAGE_BUDGET", 1024)
+    monkeypatch.setattr("rua.direct.reply.REPLY_IMAGE_BUDGET", 1024)
 
     agent, _ = await drive(world, tmp_path, WATCHED, settings=OBSERVE, noise=True, **JOINTS)
 

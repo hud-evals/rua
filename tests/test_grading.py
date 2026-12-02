@@ -16,10 +16,9 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
+from rua.direct import DirectControl, Measure, Recording, Settings, Task, Tick, grade
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
-from rua.environment import DirectControl
-from rua.environment.control import Recording, Settings, Task, Tick, grade
 
 from .sims import ScriptedLLM, arm_env, move, yam_sim
 from .yam_rig import World, drive
@@ -62,7 +61,15 @@ async def test_a_lifted_cube_is_a_success(world: World, tmp_path: Path) -> None:
     assert world.control is not None
     ticks = ticks_of(world)
     assert cube_height(ticks[-1]) - cube_height(ticks[0]) >= 0.05
-    assert grade(LIFT_TASK, world.control.recording) == {"score": 1.0, "success": True}
+    graded = grade(LIFT_TASK, world.control.recording)
+    assert (graded["score"], graded["success"]) == (1.0, True)
+    assert graded["measure"] == {
+        "feature": CUBE,
+        "index": 2,
+        "value": pytest.approx(cube_height(ticks[-1]) - cube_height(ticks[0])),
+        "bar": 0.05,
+        "unit": "m",
+    }
     assert trace.reward == 1.0
     assert played(agent) == len(ticks)
 
@@ -81,7 +88,9 @@ async def test_a_cube_left_on_the_table_is_a_failure(world: World, tmp_path: Pat
     _, trace = await drive(world, tmp_path, move({"t": 1.0, "arm": {"z": 0.15}}), task=LIFT_TASK)
 
     assert world.control is not None
-    assert grade(LIFT_TASK, world.control.recording) == {"score": 0.0, "success": False}
+    graded = grade(LIFT_TASK, world.control.recording)
+    assert (graded["score"], graded["success"]) == (0.0, False)
+    assert graded["measure"]["value"] < 0.05
     assert trace.reward == 0.0
 
 
@@ -147,6 +156,10 @@ async def test_done_and_hindsight_land_in_the_recording(world: World, tmp_path: 
     assert recording.hindsight is not None
     assert "the grasp" in recording.hindsight
     assert "a fast descent" in recording.hindsight
+    graded = grade(LIFT_TASK, recording)
+    assert graded["done_reason"] == "the cube is lifted"
+    assert graded["hindsight"] == recording.hindsight
+    assert graded["success"] is False
 
 
 async def test_a_new_episode_starts_with_an_empty_recording(tmp_path: Path) -> None:
@@ -176,14 +189,32 @@ async def test_the_first_tick_shows_where_reset_put_the_cube(world: World, tmp_p
 
 
 def test_grading_reads_the_recording_and_nothing_else() -> None:
-    task = Task("be done", lambda recording: recording.done_reason == "finished")
+    task = Task(
+        "be done",
+        lambda recording: Measure("done", 0, float(recording.done_reason == "finished"), 1.0, "1"),
+    )
 
-    assert grade(task, Recording()) == {"score": 0.0, "success": False}
-    assert grade(task, Recording(done_reason="finished")) == {"score": 1.0, "success": True}
+    assert grade(task, Recording())["score"] == 0.0
+    assert grade(task, Recording(done_reason="finished"))["score"] == 1.0
+
+
+def test_a_success_is_exactly_the_measure_reaching_its_bar() -> None:
+    def recording(height: float) -> Recording:
+        cube = [np.zeros(3), np.array([0.0, 0.0, height])]
+        return Recording([Tick(i / 15, {}, {CUBE: position}) for i, position in enumerate(cube)])
+
+    assert grade(LIFT_TASK, recording(0.05))["success"] is True
+    assert grade(LIFT_TASK, recording(0.0499))["success"] is False
 
 
 def test_an_empty_recording_does_not_lift_the_cube() -> None:
-    assert grade(LIFT_TASK, Recording()) == {"score": 0.0, "success": False}
+    assert grade(LIFT_TASK, Recording()) == {
+        "score": 0.0,
+        "success": False,
+        "measure": None,
+        "done_reason": None,
+        "hindsight": None,
+    }
 
 
 def test_grading_ten_thousand_ticks_takes_milliseconds() -> None:

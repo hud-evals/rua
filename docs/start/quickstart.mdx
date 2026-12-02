@@ -1,12 +1,12 @@
 ---
 title: "Quickstart"
-description: "Install rua, serve a tiny gym-style simulator as a HUD environment, and drive it with a scripted policy to a graded reward."
+description: "Install rua, serve a tiny arm as a HUD environment with direct control, and play two moves on it to a graded reward."
 icon: "bolt"
 ---
 
-This page builds the smallest complete robot rollout: a one-dimensional simulator, a HUD environment that
-serves it, and a scripted policy that drives it to a reward. Everything runs locally, with no API key and no
-GPU.
+This page builds the smallest complete robot rollout: a simulated gripper, a HUD environment that serves it
+with [direct control](/interfaces/direct-control), and a scripted agent that moves it to a reward. Everything
+runs locally, with no API key and no GPU.
 
 ## 1. Install
 
@@ -22,122 +22,139 @@ pip install rua
 </CodeGroup>
 
 <Note>
-These pages describe rua 0.2.0 and later. The `rua` 0.0.1 release on PyPI holds only the
+These pages describe rua 0.2.1 and later. The `rua` 0.0.1 release on PyPI holds only the
 [eval interface](/guides/eval-interface). To try an unreleased commit, install
 `"rua @ git+https://github.com/hud-evals/rua.git@<sha>"`.
 </Note>
 
 ## 2. Write a simulator
 
-Any object with gym's `reset` / `step` / `close` methods works. This one is a point on a line that must
-reach a goal. Save it as `sim.py`:
+A simulator is a `RobotBridge`: three hooks and a contract that describes the robot's action and observations.
+This one is a gripper that tracks its commanded `(x, y)` exactly. It succeeds once `x` reaches 0.5 with the
+gripper closed. Save it as `sim.py`:
 
 ```python sim.py
 import numpy as np
-from gymnasium import spaces
+
+from rua.sim import RobotBridge
+
+CONTRACT = {
+    "control_rate": 10,
+    "features": {
+        "observation/image": {"role": "observation", "type": "rgb"},
+        "observation/state": {"role": "observation", "names": ["x", "y", "grip"]},
+        "action": {
+            "role": "action",
+            "type": "ee_abs",
+            "names": ["x", "y", "grip"],
+            "stats": {"min": [-1.0, -1.0, 0.0], "max": [1.0, 1.0, 1.0]},
+        },
+    },
+}
 
 
-class Reach1D:
-    """A point on a line that must reach a goal position."""
+class PointArm(RobotBridge):
+    """A gripper that tracks its commanded (x, y) exactly; success is x >= 0.5 with grip closed."""
 
-    metadata = {"render_fps": 10}
-    action_space = spaces.Box(-0.1, 0.1, shape=(1,), dtype=np.float32)
-    task_description = "move the point to the goal"
+    def __init__(self) -> None:
+        super().__init__()
+        self.contract = CONTRACT
+        self.state = np.zeros(3)
 
-    def __init__(self, goal: float = 0.5) -> None:
-        self.goal = goal
+    def reset(self, **task_args) -> str:
+        self.state = np.zeros(3)
+        self.success = False
+        return "move x to 0.5, then close the gripper"
 
-    def reset(self, seed=None, options=None):
-        self.x = 0.0
-        return self._obs(), {}
+    def step(self, action) -> None:
+        self.state = np.asarray(action[0], dtype=np.float64)  # [N, A] -> this env's row
+        self.success = bool(self.state[0] >= 0.5 and self.state[2] >= 0.9)
 
-    def step(self, action):
-        self.x += float(np.clip(action[0], -0.1, 0.1))
-        reached = abs(self.x - self.goal) < 0.01
-        return self._obs(), -abs(self.x - self.goal), reached, False, {"success": reached}
-
-    def close(self) -> None:
-        pass
-
-    def _obs(self):
-        return {"state": np.array([self.x, self.goal], dtype=np.float32)}
-
-
-def make_env(goal: float = 0.5) -> Reach1D:
-    return Reach1D(goal)
+    def get_observation(self):
+        data = {
+            "observation/image": np.zeros((1, 64, 64, 3), dtype=np.uint8),
+            "observation/state": self.state[None].astype(np.float32),
+        }
+        return data, np.array([self.success])
 ```
 
-`make_env` is the factory rua calls to build the env. It must be defined at module level, because rua
-re-imports it by path in a separate sim process.
+Any gym-style env works too, through [`attach_gym`](/guides/serving-a-gym-env). A bridge gives you control over
+grading and the contract, and the [bridge guide](/guides/writing-a-bridge) covers it.
 
 ## 3. Declare the environment
 
-`attach_gym` serves the factory as a HUD environment's `robot` capability. The task template resets the sim,
+`RobotEndpoint` runs the bridge in its own process. `DirectControl` serves the robot as one MCP `move` tool,
+and `ContractEmbodiment` builds the robot's parts from the contract alone. The task template resets the sim,
 hands the agent the sim's instruction as its prompt, and returns the sim's grade. Save it as `env.py`:
 
 ```python env.py
+import math
+
 from hud import Environment
 
-from rua.environment import attach_gym
-from sim import make_env
+from rua.direct import DirectControl
+from rua.embodiments.contract import ContractEmbodiment
+from rua.sim import RobotEndpoint
+from sim import CONTRACT, PointArm
 
-env = Environment(name="reach")
-sim = attach_gym(env, make_env)
+env = Environment(name="arm")
+sim = RobotEndpoint(PointArm).attach(env)
+speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
+embodiment = ContractEmbodiment(CONTRACT, gripper=(0.0, 1.0), max_speed=speeds)
+DirectControl(embodiment).attach(sim)
+
+
+@env.initialize
+async def up() -> None:
+    await sim.start()
+    for capability in await sim.capabilities():
+        env.add_capability(capability)
+
+
+@env.shutdown
+async def down() -> None:
+    await sim.stop()
 
 
 @env.template()
-async def reach(goal: float = 0.5, seed: int = 0):
-    """One episode: the sim's instruction is the prompt, the sim's grade is the reward."""
-    ep = await sim.reset(goal=goal, seed=seed)
+async def reach(max_ticks: int | None = 200):
+    ep = await sim.reset(max_ticks=max_ticks)
     yield {"prompt": ep["prompt"]}
     yield await sim.result()
 ```
 
-## 4. Write a policy
+## 4. Move the robot
 
-A `RobotAgent` runs the control loop. You give it a `Model`, which turns a batch of observations into a chunk
-of actions, and an `Adapter`, which shapes the env's observation for the model. Save it as `run.py`:
+An agent is anything that opens the `control` capability and calls its tools. This one plays two fixed `move`
+calls, each a list of timed keyframes. In practice the agent is a tool-calling LLM, as in
+[the last section](#let-an-llm-drive-it). Save it as `run.py`:
 
 ```python run.py
 import asyncio
 
-import numpy as np
 from hud import Task
+from hud.agents.base import Agent
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.agents import Adapter, Model, RobotAgent
+MOVES = [
+    {"keyframes": [{"t": 2.0, "arm": {"x": 0.5}}], "note": "reach x = 0.5"},
+    {"keyframes": [{"t": 1.0, "gripper": 1.0}], "note": "close the gripper"},
+]
 
 
-class StateAdapter(Adapter):
-    """Hands the policy the state vector and nothing else."""
-
-    def adapt_observation(self, obs, prompt):
-        return np.asarray(obs["data"][self.state_key])[None]  # [1, 2]: a batch of one
-
-
-class GoToGoal(Model):
-    """A scripted policy: a 5-step chunk that closes the gap to the goal."""
-
-    def infer(self, batch):
-        x, goal = batch[0]
-        step = np.clip((goal - x) / 5, -0.1, 0.1)
-        return np.full((1, 5, 1), step, dtype=np.float32)  # [N, T, A]
+class Scripted(Agent):
+    async def __call__(self, run):
+        control = await run.client.open("control")
+        for move in MOVES:
+            result = await control.call_tool("move", move)
+            print(result.content[0].text)
+        run.trace.content = "done"
 
 
-class ReachAgent(RobotAgent):
-    max_steps = 100
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.model = GoToGoal()
-        self.adapter = StateAdapter()
-
-
-async def main() -> None:
-    task = Task(env="reach", id="reach", args={"goal": 0.5})
-    trace = await rollout(task, ReachAgent(), runtime=LocalRuntime("env.py"))
-    print(f"prompt={trace.prompt_text!r} reward={trace.reward}")
+async def main():
+    trace = await rollout(Task(env="arm", id="reach"), Scripted(), runtime=LocalRuntime("env.py"))
+    print("reward:", trace.reward)
 
 
 asyncio.run(main())
@@ -150,36 +167,55 @@ python run.py
 ```
 
 ```text
-[env] no contract found; building env to probe observation/action structure
-[env] wrote contract.json (edit names to relabel plots)
-[env] robot listening on ws://127.0.0.1:34473
-[agent] episode started: 'move the point to the goal'
-[agent] step 0/100
-[agent] stopped at step 5
-[env] result: success=True total_reward=-1.000
-prompt='move the point to the goal' reward=1.0
+[env] robot listening on ws://127.0.0.1:43991
+{"status": "completed", "elapsed_s": 2.0, "steps": 20, "parts": {"arm": {"frame": "base", "pose": {"x": 0.5, "y": 0.0}, "gap": {"pos_mm": 0.0}}, "gripper": {"grip": 0.0}}}
+{"status": "ended", "elapsed_s": 0.9, "steps": 9, "parts": {"arm": {"frame": "base", "pose": {"x": 0.5, "y": 0.0}}, "gripper": {"grip": 0.97, "gap": 0.03}}}
+[env] result: success=True total_reward=0.000
+reward: 1.0
 ```
 
-The reward is `1.0` because the sim reported `success` in its `info`. When a sim never reports success, the
-grade falls back to the accumulated reward. Each spawn also prints a harmless `RuntimeWarning` from `runpy`
-about `rua.environment.gym`, left out of the output above.
+The second reply says `ended`, because the task succeeded while the second move played. Each spawn also prints a
+harmless `RuntimeWarning` from `runpy` about `rua.sim.bridge`, left out of the output above, and warnings from
+HUD, which you can silence with `python -W ignore run.py`.
+
+Try a move that is too fast, such as `"t": 0.5` for the arm. The reply is `vetoed` and says how long the move
+needs. Nothing moves.
 
 ## What just happened
 
-1. `LocalRuntime` loaded `env.py`. `attach_gym` started the sim in its own process, which built the env once
-   to probe its observation and action shapes, and wrote what it found to `contract.json`.
-2. The `reach` template called `sim.reset(...)`. The sim reset itself and returned its `task_description` as
-   the prompt.
-3. `ReachAgent` connected to the `robot` capability over the `openpi/0` WebSocket wire. It asked the model for
-   a 5-action chunk, played it one action per tick, then asked again.
-4. When the sim reported the episode terminated, the agent stopped and the template returned
-   `sim.result()`: `{"score": 1.0, "success": True, "total_reward": -1.0}`. `score` became the reward.
+1. `LocalRuntime` loaded `env.py`. `RobotEndpoint` started the bridge in its own process, and `DirectControl`
+   served a `control` capability next to the `robot` wire.
+2. The `reach` template called `sim.reset(...)`. The sim reset itself and returned its instruction as the prompt.
+3. The agent opened `control` and called `move`. Each call was checked against the contract's limits and the
+   speeds you gave `ContractEmbodiment`, then played tick by tick on the sim.
+4. When the task succeeded, the template returned `sim.result()`: a score of `1.0`. The score became the reward.
 
-With a `HUD_API_KEY` set, the same run also streams its state, action chunks and camera video to a trace on
-[hud.ai](https://hud.ai).
+With a `HUD_API_KEY` set, the same run also streams every tick's state, every `move` request and the camera
+video to a trace on [hud.ai](https://hud.ai).
 
-`contract.json` is yours to edit. Rename `state_0` to `x` and `act_0` to `dx`, and those labels appear on the
-trace's plots. An existing contract file always wins over the probe. See [Contract](/reference/contract).
+## Let an LLM drive it
+
+Swap the scripted agent for a model from the HUD gateway. `create_direct_agent` builds one with the system
+prompt for `move`, and needs `HUD_API_KEY`. In `run.py`, replace `Scripted()` with:
+
+```python
+import os
+
+from env import embodiment
+
+from rua.direct import Settings, create_direct_agent
+
+agent = create_direct_agent(
+    "claude-sonnet-4-6",
+    spec=embodiment.spec(),
+    settings=Settings.from_env(os.environ),
+    cameras=1,
+    max_turns=12,
+)
+```
+
+`examples/yam_llm.py` runs a full episode this way on a MuJoCo model of the YAM arm. See the
+[direct control guide](/guides/direct-control).
 
 ## Next steps
 
@@ -190,10 +226,10 @@ trace's plots. An existing contract file always wins over the probe. See [Contra
 <Card title="Serving a gym env" icon="cube" href="/guides/serving-a-gym-env">
   Build args, vectorized envs, and contract files.
 </Card>
-<Card title="Running a policy" icon="robot" href="/guides/running-a-policy">
-  OpenPI and LeRobot policies, batching, and datasets.
-</Card>
 <Card title="Direct control" icon="hand-pointer" href="/guides/direct-control">
-  Let an LLM drive the robot with one `move` tool.
+  Spaces, units, settings and two arms.
+</Card>
+<Card title="Code control" icon="code" href="/guides/code-control">
+  Let an LLM write Python against the same checked moves.
 </Card>
 </CardGroup>

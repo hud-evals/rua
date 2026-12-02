@@ -21,8 +21,8 @@ from hud import Environment
 from hud.agents.base import Agent
 from hud.runtime import LocalRuntime
 
-from rua.environment import DirectControl, GymBridge, RobotBridge, RobotEndpoint
-from rua.environment.control import grade
+from rua.direct import DirectControl, grade
+from rua.sim import GymBridge, RobotBridge, RobotEndpoint
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from hud.types import ToolResult
     from numpy.typing import NDArray
 
-    from rua.environment.control import Task
+    from rua.direct import Task
 
 
 @asynccontextmanager

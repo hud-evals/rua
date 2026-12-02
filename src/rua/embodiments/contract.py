@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from rua.environment.control import Dim, Part, RobotSpec, Veto
-from rua.environment.orientation import (
+from rua.direct import Dim, Part, RobotSpec, Veto
+from rua.orientation import (
     euler_to_xyzw,
     find_orientations,
     matrix_to_xyzw,
@@ -30,8 +30,8 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from rua.environment.control import SpaceKind
-    from rua.environment.control.curve import Curve
+    from rua.direct import SpaceKind
+    from rua.direct.curve import Curve
 
 # Action kind -> (the arm's default space, whether controller rows are per-tick differences).
 KINDS: dict[str, tuple[SpaceKind, bool]] = {

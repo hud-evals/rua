@@ -25,28 +25,55 @@ jobs:
       - run: uv run ruff format --check .
 
   test:
+    name: test (${{ matrix.python-version }}, ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+        with:
+          fetch-depth: 2
+      # Docs-only pull requests skip the steps, not the job, so the matrix checks still report
+      # under their own names. The Markdown under src/ is served to agents, so it counts as code.
+      - id: changes
+        run: |
+          code=true
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            code=false
+            while IFS= read -r path; do
+              case "$path" in
+                src/*) code=true ;;
+                docs/* | *.md | LICENSE | .github/assets/*) ;;
+                *) code=true ;;
+              esac
+            done < <(git diff --name-only HEAD^1 HEAD)
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - if: steps.changes.outputs.code == 'true'
+        uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: actions/cache@v4
+      - if: steps.changes.outputs.code == 'true'
+        uses: actions/cache@v4
         with:
           path: ~/.cache/rua/menagerie
           key: menagerie-79a68d43c43bf2a2b281495be4c0fe7759506db2
-      - run: sudo apt-get update && sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
-      - run: uv sync --locked
-      - run: uv run python -c "from rua.embodiments.yam_sim import YamReach; YamReach().reset()"
+      - if: steps.changes.outputs.code == 'true'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
+      - if: steps.changes.outputs.code == 'true'
+        run: uv sync --locked
+      - if: steps.changes.outputs.code == 'true'
+        run: uv run python -c "from rua.embodiments.yam_sim import YamReach; YamReach().reset()"
         env:
           MUJOCO_GL: egl
-      - run: uv run pytest
+      - if: steps.changes.outputs.code == 'true'
+        run: uv run pytest -n auto --durations=15
         env:
           MUJOCO_GL: egl
+          RUA_TEST_SHARD: ${{ matrix.shard }}/2
 
   build:
     runs-on: ubuntu-latest
@@ -61,4 +88,4 @@ jobs:
         run: |
           uv venv --seed /tmp/wheel-check
           /tmp/wheel-check/bin/pip install dist/*.whl
-          /tmp/wheel-check/bin/python -c "import rua, rua.agents, rua.environment, rua.telemetry.video; from importlib.metadata import version; assert rua.__version__ == version('rua'); print(rua.__version__)"
+          /tmp/wheel-check/bin/python -c "import rua, rua.direct, rua.code, rua.sim, rua.telemetry.video; from importlib.metadata import version; assert rua.__version__ == version('rua'); print(rua.__version__)"

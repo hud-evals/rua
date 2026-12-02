@@ -1,8 +1,9 @@
 """Robotics on HUD, and the rua-bench eval interface.
 
-``agents`` drive a ``robot`` env, ``environment`` serves one, ``telemetry`` records it, and
-``capabilities`` holds the ``openpi/0`` wire both sides share. The eval interface
-(``Robot``, ``Agent``, ``run`` and the types they exchange) is re-exported from ``interface``.
+``sim`` serves a sim as a ``robot`` env. ``direct`` and ``code`` let a language model control
+it, each with its agent. ``embodiments`` describe the robots, ``telemetry`` records a run, and
+``capabilities`` holds the ``rua/0`` wire. The eval interface (``Robot``, ``Agent``, ``run`` and
+the types they exchange) is re-exported from ``interface``.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from .interface import (
     run,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 __all__ = [
     "Action",
     "Agent",

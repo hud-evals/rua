@@ -13,10 +13,10 @@ import mujoco
 import numpy as np
 from gymnasium import spaces
 
+from rua.direct import Task, look_at_pose
+from rua.direct.recording import last_above_first
 from rua.embodiments.assets import menagerie
 from rua.embodiments.yam import ARM_JOINTS, GRIPPER_CTRL_OPEN, GRIPPER_OPEN_M
-from rua.environment.control import Task, look_at_pose
-from rua.environment.control.recording import last_above_first
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

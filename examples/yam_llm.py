@@ -23,11 +23,10 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.agents import create_direct_agent, supports_image_turns
+from rua.direct import DirectControl, Settings, create_direct_agent, grade, supports_image_turns
 from rua.embodiments.yam import Reference, YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK, YamReach, yam_contract
-from rua.environment import DirectControl, GymBridge, RobotEndpoint
-from rua.environment.control import Settings, grade
+from rua.sim import GymBridge, RobotEndpoint
 
 CAMERAS = 2
 
