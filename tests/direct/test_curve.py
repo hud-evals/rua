@@ -6,7 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from rua.direct import FLAGS, Call, Veto, parse, read_flags, through, too_fast
+from rua.direct import SETTINGS, Call, Veto, parse, read_settings, through, too_fast
 from tests.direct.conftest import RATE, arm_spec, base_spec, pose_dims
 
 SPEC_PATH = [
@@ -17,15 +17,15 @@ SPEC_PATH = [
 ]
 
 
-def planned(spec, start, keyframes=SPEC_PATH, flags=FLAGS) -> Call:
-    call = parse(keyframes, None, spec=spec, start=start, flags=flags, rate=RATE)
+def planned(spec, start, keyframes=SPEC_PATH, settings=SETTINGS) -> Call:
+    call = parse(keyframes, None, spec=spec, start=start, settings=settings, rate=RATE)
     assert isinstance(call, Call)
     return call
 
 
-def curve_of(spec, start, keyframes=SPEC_PATH, flags=FLAGS, rate=RATE):
-    call = planned(spec, start, keyframes, flags)
-    return call, through(call, start, spec, rate, flags["path_density"])
+def curve_of(spec, start, keyframes=SPEC_PATH, settings=SETTINGS, rate=RATE):
+    call = planned(spec, start, keyframes, settings)
+    return call, through(call, start, spec, rate, settings["path_density"])
 
 
 def test_curve_passes_every_keyframe_and_rests_at_the_end(spec, start):
@@ -108,9 +108,9 @@ def test_a_slow_path_is_not_vetoed(spec, start):
 
 
 def test_per_tick_poses_equal_the_targets(spec, start):
-    flags = read_flags(dict(path_density="per_tick"))
+    settings = read_settings(dict(path_density="per_tick"))
     points = [{"arm": {"x": 0.30 + 0.01 * i, "z": 0.12 + 0.005 * i}} for i in range(8)]
-    call, curve = curve_of(spec, start, points, flags)
+    call, curve = curve_of(spec, start, points, settings)
     assert curve.poses.tolist() == call.targets.tolist()
     assert curve.times == pytest.approx(np.arange(1, 9) / RATE)
 

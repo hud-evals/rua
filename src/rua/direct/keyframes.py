@@ -8,14 +8,14 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from rua.direct.flags import MAX_OBSERVED
+from rua.direct.settings import MAX_OBSERVED
 from rua.direct.spaces import SPACES
 from rua.orientation import euler_to_xyzw, matrix_to_xyzw, xyzw_to_euler, xyzw_to_matrix
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-    from rua.direct.flags import Flags
+    from rua.direct.settings import Settings
     from rua.direct.spaces import Part, RobotSpec
 
 _RANGE_SLACK = 1e-9
@@ -50,7 +50,7 @@ def parse(
     *,
     spec: RobotSpec,
     start: NDArray[np.float64],
-    flags: Flags,
+    settings: Settings,
     rate: float,
     held: NDArray[np.float64] | None = None,
 ) -> Call | Refusal:
@@ -62,15 +62,15 @@ def parse(
     at its held value for the whole call. Angles arrive in degrees and leave in radians. An
     offset part (``ee_delta``) is added to ``start``, not to the previous keyframe, so an offset
     left out stays at the measured pose. ``observe`` is a keyframe key only when
-    ``flags['observe']`` is on, and at most ``MAX_OBSERVED`` keyframes may set it.
+    ``settings['observe']`` is on, and at most ``MAX_OBSERVED`` keyframes may set it.
     """
     held = np.array(start if held is None else held, dtype=np.float64)
-    per_tick = flags["path_density"] == "per_tick"
+    per_tick = settings["path_density"] == "per_tick"
     if not keyframes:
         return Refusal("keyframes is empty. Give at least one keyframe.")
-    if not per_tick and len(keyframes) > flags["max_keyframes"]:
+    if not per_tick and len(keyframes) > settings["max_keyframes"]:
         return Refusal(
-            f"{len(keyframes)} keyframes is too many. At most {flags['max_keyframes']} per call."
+            f"{len(keyframes)} keyframes is too many. At most {settings['max_keyframes']} per call."
         )
     parts = {part.name: part for part in spec.parts}
     offsets = np.zeros(len(spec.columns), dtype=bool)
@@ -82,7 +82,7 @@ def parse(
     times: list[float] = []
     targets: list[NDArray[np.float64]] = []
     observe: list[bool] = []
-    keys = {"t", "observe"} if flags["observe"] else {"t"}
+    keys = {"t", "observe"} if settings["observe"] else {"t"}
 
     for number, keyframe in enumerate(keyframes, start=1):
         label = f"keyframe {number}"

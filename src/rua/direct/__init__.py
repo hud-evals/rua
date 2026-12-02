@@ -7,11 +7,11 @@ from .cameras import describe_cameras, look_at_pose
 from .control import DirectControl
 from .curve import Curve, Veto, through, too_fast
 from .embodiment import Embodiment
-from .flags import FLAGS, Flags, read_flags
 from .frames import Frame
 from .keyframes import Call, Refusal, parse
 from .recording import Measure, Recording, Task, Tick, grade
 from .reply import Content, Outcome, render
+from .settings import SETTINGS, Settings, read_settings
 from .spaces import (
     CLASSES,
     FINGERS,
@@ -28,7 +28,7 @@ from .spaces import (
 __all__ = [
     "CLASSES",
     "FINGERS",
-    "FLAGS",
+    "SETTINGS",
     "SPACES",
     "Call",
     "Column",
@@ -37,7 +37,6 @@ __all__ = [
     "Dim",
     "DirectControl",
     "Embodiment",
-    "Flags",
     "Frame",
     "Measure",
     "Outcome",
@@ -45,6 +44,7 @@ __all__ = [
     "Recording",
     "Refusal",
     "RobotSpec",
+    "Settings",
     "SpaceKind",
     "SpaceRule",
     "Task",
@@ -57,7 +57,7 @@ __all__ = [
     "look_at_pose",
     "overview",
     "parse",
-    "read_flags",
+    "read_settings",
     "render",
     "supports_image_turns",
     "through",

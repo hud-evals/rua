@@ -52,11 +52,11 @@ import numpy as np
 from PIL import Image
 
 from rua.code import wire
-from rua.code.flags import served_services
+from rua.code.settings import served_services
 
 if TYPE_CHECKING:
     from rua.code.control import CodeControl
-    from rua.direct.flags import Flags
+    from rua.direct.settings import Settings
 
 MAX_ANSWER_BYTES = 512 << 20
 RETRIED_STATUS = frozenset({429, 500, 502, 503, 504})
@@ -129,9 +129,9 @@ def _detail(error: urllib.error.HTTPError) -> str:
 class Services:
     """The configured model services of one control, and learned depth's cache."""
 
-    def __init__(self, flags: Flags) -> None:
-        self.flags = flags
-        self.urls = served_services(flags)
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.urls = served_services(settings)
         self._depth: dict[str, tuple[bytes, np.ndarray]] = {}
 
     def reset(self) -> None:
@@ -140,7 +140,7 @@ class Services:
 
     async def call(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
         """The answer of the service ``name`` to ``payload``, as a dict."""
-        timeout_s = self.flags["service_timeout_s"]
+        timeout_s = self.settings["service_timeout_s"]
         try:
             answer = await asyncio.wait_for(
                 asyncio.to_thread(
@@ -148,7 +148,7 @@ class Services:
                     self.urls[name],
                     payload,
                     timeout_s=timeout_s,
-                    retries=self.flags["service_retries"],
+                    retries=self.settings["service_retries"],
                 ),
                 timeout=timeout_s + 1.0,
             )

@@ -129,7 +129,7 @@ def hud_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> HudEnv:
 
 
 @pytest.fixture(autouse=True)
-def no_interface_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_interface_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """A developer's ``RUA_DC_<NAME>`` variables do not reach a test."""
     for name in [name for name in os.environ if name.startswith("RUA_DC_")]:
         monkeypatch.delenv(name)

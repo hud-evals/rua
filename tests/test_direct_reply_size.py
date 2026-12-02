@@ -31,7 +31,7 @@ async def test_a_long_call_returns_over_a_mebibyte_of_full_size_frames(
         world,
         tmp_path,
         move({"t": 2.0, "arm": {"j1": 20}}),
-        flags={"frame_history": (-14.0, -7.0, 0.0)},
+        settings={"frame_history": (-14.0, -7.0, 0.0)},
         noise=True,
         reference="joint_abs",
     )

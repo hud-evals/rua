@@ -16,7 +16,7 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.direct import DirectControl, Measure, Recording, Task, Tick, grade, read_flags
+from rua.direct import DirectControl, Measure, Recording, Task, Tick, grade, read_settings
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
 
@@ -114,7 +114,7 @@ async def test_the_hidden_state_stays_out_of_what_the_agent_reads(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(
-        world, tmp_path, *lift(), flags=read_flags(dict(hindsight=True)), task=LIFT_TASK
+        world, tmp_path, *lift(), settings=read_settings(dict(hindsight=True)), task=LIFT_TASK
     )
 
     seen = "\n".join([*agent.replies(), *agent.descriptions.values()])
@@ -146,7 +146,7 @@ async def test_done_and_hindsight_land_in_the_recording(world: World, tmp_path: 
         move({"t": 1.0, "arm": {"z": 0.15}}),
         ("hindsight", {"difficult": "the grasp", "did_not_work": "a fast descent"}),
         ("done", {"reason": "the cube is lifted"}),
-        flags=read_flags(dict(hindsight=True)),
+        settings=read_settings(dict(hindsight=True)),
         task=LIFT_TASK,
     )
 

@@ -214,7 +214,7 @@ async def test_a_thread_of_an_earlier_cell_cannot_move_the_robot_during_a_later_
 async def test_a_cell_over_the_timeout_is_interrupted_and_the_reply_says_so(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, flags={"cell_timeout_s": 3.0}) as run:
+    async with code_env(world, tmp_path, settings={"cell_timeout_s": 3.0}) as run:
         agent, _ = await run(
             cell("import time\nheight = 3"),
             cell("time.sleep(60)"),
@@ -235,7 +235,7 @@ async def test_a_cell_that_ignores_the_interrupt_is_stopped_and_says_the_names_a
         "import time\nheight = 3\nopen('kept.txt', 'w').write('x')\n"
         "while True:\n    try:\n        time.sleep(0.1)\n    except BaseException:\n        pass"
     )
-    async with code_env(world, tmp_path, flags={"cell_timeout_s": 3.0}) as run:
+    async with code_env(world, tmp_path, settings={"cell_timeout_s": 3.0}) as run:
         agent, _ = await run(
             cell("pass"),
             cell(stubborn),
@@ -255,7 +255,7 @@ SLOW = [{"t": 10.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}}]
 async def test_a_cell_in_the_middle_of_a_move_that_times_out_stops_the_move(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, flags={"cell_timeout_s": 3.0}) as run:
+    async with code_env(world, tmp_path, settings={"cell_timeout_s": 3.0}) as run:
         agent, _ = await run(
             cell("import time"), cell(f"robot.move({SLOW!r})"), cell("time.sleep(0.5)")
         )
@@ -269,7 +269,7 @@ async def test_a_cell_in_the_middle_of_a_move_that_times_out_stops_the_move(
 async def test_long_output_is_cut_and_the_file_holds_the_full_text(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, flags={"output_chars": 200}) as run:
+    async with code_env(world, tmp_path, settings={"output_chars": 200}) as run:
         agent, _ = await run(cell("print('a' * 500 + 'END')"))
 
     text = replies(agent)[0].text
@@ -303,7 +303,7 @@ async def test_an_error_shows_only_the_cells_own_frames(world: CodeWorld, tmp_pa
 async def test_show_saves_an_image_and_the_reply_carries_it_after_a_caption(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, flags={"max_images_per_cell": 2}) as run:
+    async with code_env(world, tmp_path, settings={"max_images_per_cell": 2}) as run:
         agent, _ = await run(
             cell(
                 "front = robot.observe().cameras['front']\n"
@@ -333,7 +333,7 @@ async def test_show_saves_an_image_and_the_reply_carries_it_after_a_caption(
 async def test_a_silent_310_s_cell_does_not_drop_the_mcp_session(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, flags={"cell_timeout_s": 400.0}) as run:
+    async with code_env(world, tmp_path, settings={"cell_timeout_s": 400.0}) as run:
         agent, _ = await run(
             cell("import time\ntime.sleep(310)\n'woke'"),
             cell("'still here'"),

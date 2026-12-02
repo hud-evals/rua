@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from .agent import create_code_agent
 from .control import REQUESTS, CodeControl, Request, manual_text
-from .flags import CODE_FLAGS, read_code_flags
+from .settings import CODE_SETTINGS, read_code_settings
 
 __all__ = [
-    "CODE_FLAGS",
+    "CODE_SETTINGS",
     "REQUESTS",
     "CodeControl",
     "Request",
     "create_code_agent",
     "manual_text",
-    "read_code_flags",
+    "read_code_settings",
 ]
