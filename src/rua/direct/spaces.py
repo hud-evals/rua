@@ -84,10 +84,11 @@ class Dim:
     needs ``max_accel``, the limit on how fast its value changes; its range caps the speed.
     Infinity leaves a limit unchecked.
 
-    Limits stop only motion that is dangerous or that the controller cannot carry out: set each
-    to the robot's rated maximum or what its controller can actually track, whichever is lower,
-    never a cautious comfort value. A part's position dimensions share one pair of limits, a cap
-    on the norm of their rates, and so do its roll, pitch and yaw.
+    Each limit is the fastest speed the sim's controller can actually follow. If nobody has
+    measured that, use the robot's rated joint speed. Never a cautious comfort value: a slow
+    limit makes the agent slow, and a benchmark then measures the limit, not the agent. A part's
+    position dimensions share one pair of limits, a cap on the norm of their rates, and so do
+    its roll, pitch and yaw.
     """
 
     name: str

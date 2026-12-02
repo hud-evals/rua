@@ -27,7 +27,7 @@ from .sims import Arm, ScriptedLLM, arm_env, contract, move
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
+SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
 RATE = 10.0
 # Each arm's x, y, z and gripper interleaved, the left arm on the contract's B columns.
 INTERLEAVED = ["A.ee.x", "B.ee.x", "A.ee.y", "B.ee.y", "A.ee.z", "B.ee.z", "A.gripper", "B.gripper"]

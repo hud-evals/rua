@@ -77,7 +77,7 @@ A `RobotSpec` lists each part's dimensions with a range and limits. A position d
 
 A part's hand position (`x`, `y`, `z`) or base velocity (`vx`, `vy`, `vz`, named `linear`) is one group, and its `roll`, `pitch`, `yaw` are another. A group's members share one `max_speed` and one `max_accel`, and the limit caps the norm: the hand's speed in m/s, and its turn rate along the shortest arc. Joints and grip are limited one by one.
 
-Limits stop only motion that is dangerous or that the controller cannot carry out. Set each to the robot's rated maximum or to what its controller can actually track, whichever is lower, and never to a cautious comfort value. A slow limit makes the agent slow, and a benchmark then measures the limit, not the agent.
+Each limit is the fastest speed the sim's controller can actually follow. If nobody has measured that, use the robot's rated joint speed. Never use a cautious comfort value: a slow limit makes the agent slow, and a benchmark then measures the limit, not the agent.
 
 Hand joints take Shadow Hand names: a finger, `TH`, `FF`, `MF`, `RF` or `LF`, then `J` and a number counted from the tip, so `FFJ1` is the index fingertip joint. A hand with fewer joints uses the numbers of the joints it has. `rua.direct.finger_joint("FF", 1)` returns `FFJ1`.
 
@@ -161,7 +161,7 @@ Each arm fills seven action columns, in the order given: six joint targets in ra
 ```python
 from rua.embodiments.composite import contract_arms
 
-robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5})
+robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5, "grip": 2.0})
 ```
 
 | Parameter | Type | Description |
@@ -171,7 +171,7 @@ robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5})
 | `state` | `Callable \| None` | Maps the observation's state to the whole robot's pose in the action's layout. Each arm reads its own columns of it. Default: the one state vector as wide as the action. |
 | `base_from_native` | `NDArray \| None` | One 4 by 4 transform to the base frame that every arm shares. |
 | `gripper` | `tuple[float, float] \| Mapping \| None` | Required. The controller's `(open, closed)` values of the grip column, for every arm or per part prefix, or `None` when no arm has one. |
-| `max_speed` | `Mapping` | Required. Starting speed limits, for every arm or per part prefix: `position` (m/s), `rotation` and `joint` (rad/s), and optionally `grip` (per second). |
+| `max_speed` | `Mapping` | Required. Speed limits, for every arm or per part prefix: `position` (m/s), `rotation` and `joint` (rad/s), and `grip` (per second) when an arm has a grip column. |
 | `space` | `SpaceKind \| Mapping \| None` | The arms' space, for every arm or per part prefix. See `ContractEmbodiment`. |
 | `robot_class` | `str` | Default `bimanual`. |
 | `hand_clearance` | `float \| None` | The least distance in metres every two hands keep on the planned path, as a `HandClearance` check. Default `None`, no check between the arms. |
@@ -196,7 +196,7 @@ Any other kind raises a `ValueError` that lists the supported ones. The arm is t
 | `state` | `Callable \| None` | Maps the observation's state to the robot's pose in the action's own layout. Default: the one state vector as wide as the action. A delta contract needs it when none is. |
 | `base_from_native` | `NDArray \| None` | A 4 by 4 transform from the controller's world frame to the ROS base frame. Default: the same frame. |
 | `gripper` | `tuple[float, float] \| None` | The controller's `(open, closed)` values of the grip column. Required when the action has one. |
-| `max_speed` | `Mapping[str, float]` | Required. Starting speed limits by quantity: `position` (m/s), `rotation` and `joint` (rad/s), and optionally `grip` (per second). A quantity the action needs must be present. |
+| `max_speed` | `Mapping[str, float]` | Required. Speed limits by quantity: `position` (m/s), `rotation` and `joint` (rad/s), and `grip` (per second) when the action has a grip column. A quantity the action needs must be present. |
 | `space` | `SpaceKind \| None` | The arm's space, from the table above. |
 | `dims` | `list[str] \| None` | The dimensions a call may name, by interface or contract name. The columns it leaves out hold. Needed when the action has a column with no standard name. |
 

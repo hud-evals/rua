@@ -23,7 +23,7 @@ from .sims import Arm, ScriptedLLM, arm_env, contract, displace, move
 if TYPE_CHECKING:
     from rua.direct import Settings
 
-SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
+SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
 XYZ = ["x", "y", "z"]
 
 
@@ -338,6 +338,14 @@ def test_a_missing_speed_limit_is_named() -> None:
 
     with pytest.raises(ValueError, match="joint"):
         ContractEmbodiment(sim.contract, max_speed={"position": 1.0})
+
+
+def test_a_missing_grip_speed_is_named() -> None:
+    sim = Arm(contract("ee_abs", [-1.0] * 4, [1.0] * 4, [*XYZ, "gripper"]))
+    speeds = {k: v for k, v in SPEED.items() if k != "grip"}
+
+    with pytest.raises(ValueError, match="grip"):
+        ContractEmbodiment(sim.contract, gripper=(0.0, 1.0), max_speed=speeds)
 
 
 async def test_dims_leave_the_rest_of_the_action_holding() -> None:
