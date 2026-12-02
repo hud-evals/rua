@@ -1527,7 +1527,7 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-yam = [
+sim = [
     { name = "mujoco" },
 ]
 
@@ -1550,13 +1550,13 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4,<5" },
     { name = "mcp", specifier = ">=2.2.0,<3" },
     { name = "msgpack", specifier = ">=1.0.5,<2" },
-    { name = "mujoco", marker = "extra == 'yam'", specifier = ">=3.2,<5" },
+    { name = "mujoco", marker = "extra == 'sim'", specifier = ">=3.2,<5" },
     { name = "numpy", specifier = ">=1.24,<3" },
     { name = "pillow", specifier = ">=11.0.0,<14" },
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "websockets", specifier = ">=15.0.1,<18" },
 ]
-provides-extras = ["perception", "yam"]
+provides-extras = ["perception", "sim"]
 
 [package.metadata.requires-dev]
 dev = [
