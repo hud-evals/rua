@@ -191,7 +191,7 @@ The second reply is `ended` because the task succeeded while that move played.
 | `done` | `reason` | Ends the agent's moves: a later `move` is refused. |
 
 - **A reply** opens with JSON: the call's `status`, and each part's measured state and its gap to the target. A camera frame follows for each camera.
-- **A veto** comes back as the reply, with the reason, and nothing moves. A call is vetoed before it plays when its embodiment finds it breaks a speed limit. `YamEmbodiment` also checks reach, joint limits and self-collision.
+- **A veto** comes back as the reply, with the reason, and nothing moves. Every call is checked against the robot's speed limits before it plays. `YamEmbodiment` also checks reach, joint limits and self-collision.
 - **Settings** are the tunable factors of the interface, such as `max_call_s`, `notes` and `frame_history`. `rua.direct.SETTINGS` holds the defaults, and each is set by the `settings=` argument of `DirectControl` or by a `RUA_DC_<NAME>` variable. `read_settings` resolves them and raises on a name or value it does not know.
 - **A real LLM** drives the same tools through `create_direct_agent`, which takes a model from the HUD gateway and needs `HUD_API_KEY`. `examples/yam_llm.py` runs one episode on the YAM arm.
 
