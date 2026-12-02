@@ -88,7 +88,7 @@ def test_the_keyframe_cap_and_t_follow_the_settings(spec):
 
 def test_observe_is_in_the_schema_and_description_only_when_observe_is_on(spec):
     assert "observe" not in keyframe_of(move_schema(spec, Settings()))["properties"]
-    assert "observe" not in describe(spec, Settings())
+    assert "observe" not in describe(spec, Settings(), cameras="")
 
     settings = Settings(observe=True)
     schema = move_schema(spec, settings)
@@ -102,12 +102,12 @@ def test_observe_is_in_the_schema_and_description_only_when_observe_is_on(spec):
         {"keyframes": [{"t": 1.0, "arm": None, "gripper": None, "observe": None}], "note": None},
         strict,
     )
-    text = describe(spec, settings)
+    text = describe(spec, settings, cameras="")
     assert "every camera at its t, captioned with that t" in text
     assert "At most 5 keyframes of a call may observe" in text
     assert "give keyframes with only t and observe" in text
     assert "give rows with only observe" in describe(
-        spec, Settings(path_density="per_tick", observe=True)
+        spec, Settings(path_density="per_tick", observe=True), cameras=""
     )
 
 
