@@ -33,6 +33,6 @@ The measured velocity (or steering angle), the base pose in the odom frame (`x`,
 
 ## Limits
 
-- Velocities ramp linearly between keyframes, then down to zero after the last one, so every call ends with the base at rest. A call that leaves `base` out brakes it.
+- Velocities ramp linearly between keyframes and hold the last keyframe's value after the call, so a base keeps moving between calls until a later call changes it. To stop, command zero. A call that leaves `base` out keeps its last velocity.
 - Vetoes only acceleration: 2.5 m/s² and 680 deg/s² (differential drive), 3.0 m/s² (car). The reply gives the minimum feasible time.
 - No collision check. The sim decides what a box does to the robot.
