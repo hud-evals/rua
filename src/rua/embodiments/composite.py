@@ -5,19 +5,22 @@ robot's action. Its parts are named ``<member>_<part>``, and a single arm's ``gr
 its ``hand``, so two contract arms give ``left_arm``, ``left_hand``, ``right_arm`` and
 ``right_hand``. One call moves every part on the same keyframe times.
 
-Each arm is checked on its own, so nothing vetoes one arm hitting the other: arms known only by
-their contracts have no model to check an arm-arm collision with.
+Each member checks itself. An opt-in ``clash`` check sees every member's planned path at once and
+vetoes one arm hitting the other. By default nothing does, and arms that touch play as the sim
+decides. The check fails open: if it raises, a warning is logged and the call plays.
 """
 
 from __future__ import annotations
 
 import copy
+import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from rua.embodiments.collision import HandClearance, Planned
 from rua.embodiments.contract import ContractEmbodiment
 from rua.environment.control import RobotSpec, Veto
 
@@ -26,8 +29,11 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+    from rua.embodiments.collision import ClashCheck
     from rua.environment.control import Embodiment, SpaceKind
     from rua.environment.control.curve import Curve
+
+logger = logging.getLogger(__name__)
 
 # A member's part name -> its name on a robot with several limbs.
 NAMES = {"gripper": "hand"}
@@ -41,6 +47,9 @@ class Composite:
     - ``columns`` - the robot's action columns each member's controller rows fill, by prefix.
       Together they cover every column exactly once.
     - ``robot_class`` - the class the robot's spec shows.
+    - ``clash`` - checks the members against each other on the planned path, such as
+      ``ModelClash`` or ``HandClearance``. A clash vetoes the whole call. ``None``, the default,
+      checks nothing between members. A check that raises is logged and the call plays.
     """
 
     def __init__(
@@ -49,6 +58,7 @@ class Composite:
         *,
         columns: Mapping[str, Sequence[int]],
         robot_class: str = "bimanual",
+        clash: ClashCheck | None = None,
     ) -> None:
         if len(members) < 2:
             raise ValueError(f"a composite needs at least two members, got {list(members)}")
@@ -57,12 +67,14 @@ class Composite:
         if set(columns) != set(members):
             raise ValueError(f"columns names {sorted(columns)}, the members are {sorted(members)}")
         self._members = dict(members)
+        self._clash = clash
         self._columns = {name: list(columns[name]) for name in members}
         taken = sorted(c for cols in self._columns.values() for c in cols)
         if taken != list(range(len(taken))):
             raise ValueError(f"the members' columns {taken} must cover 0 to {len(taken) - 1} once")
         self._width = len(taken)
         specs = {name: member.spec() for name, member in members.items()}
+        self._specs = specs
         self._names = {
             name: {part.name: f"{name}_{NAMES.get(part.name, part.name)}" for part in spec.parts}
             for name, spec in specs.items()
@@ -98,6 +110,7 @@ class Composite:
         self, curve: Curve, measured: Mapping[str, NDArray[np.float64]]
     ) -> NDArray[np.float64] | Veto:
         rows = np.zeros((len(curve.times), self._width))
+        planned: dict[str, Planned] = {}
         for name, member in self._members.items():
             names = self._names[name]
             flat = np.r_[tuple(self._spec.slices[part] for part in names.values())]
@@ -127,6 +140,19 @@ class Composite:
                     f"its columns need {(len(curve.times), len(self._columns[name]))}"
                 )
             rows[:, self._columns[name]] = result
+            planned[name] = Planned(self._specs[name], self._specs[name].split(own.poses), result)
+        if self._clash is not None:
+            try:
+                clash = self._clash(planned)
+            except Exception:
+                logger.warning("arm-arm check failed, playing the call unchecked", exc_info=True)
+                clash = None
+            if clash is not None:
+                time = float(curve.times[clash.tick])
+                where = " and ".join(self._names[m].get("arm", m) for m in clash.members)
+                if curve.knots is not None:
+                    where += f", keyframe {int(curve.keyframes_at(np.array(time)))}"
+                return Veto(f"{where}: collision, {clash.what} at t={time:.2f} s.")
         return rows
 
 
@@ -140,6 +166,7 @@ def contract_arms(
     max_speed: Mapping[str, float] | Mapping[str, Mapping[str, float]],
     space: SpaceKind | Mapping[str, SpaceKind] | None = None,
     robot_class: str = "bimanual",
+    hand_clearance: float | None = None,
 ) -> Composite:
     """A robot whose action joins several arms, served one ``ContractEmbodiment`` per arm.
 
@@ -154,6 +181,8 @@ def contract_arms(
     - ``base_from_native`` - one transform to the base frame that every arm shares.
     - ``gripper``, ``max_speed`` and ``space`` - as for ``ContractEmbodiment``, either one value
       for every arm or a mapping from part prefix to value.
+    - ``hand_clearance`` - the least distance in metres every two hands keep on the planned
+      path (``HandClearance``). ``None`` checks nothing between the arms.
     """
     action = next(f for f in contract["features"].values() if f["role"] == "action")
     names: list[str] = list(action["names"])
@@ -183,7 +212,8 @@ def contract_arms(
         )
         for arm in order
     }
-    return Composite(members, columns=columns, robot_class=robot_class)
+    clash = HandClearance(hand_clearance) if hand_clearance is not None else None
+    return Composite(members, columns=columns, robot_class=robot_class, clash=clash)
 
 
 def _part(

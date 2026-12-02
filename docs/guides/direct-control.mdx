@@ -148,6 +148,6 @@ result = await control.call_tool(
 
 The reply lists all four parts. Its status is `ended`, because the task succeeds while the second keyframe plays.
 
-`contract_arms` checks each arm on its own, so nothing vetoes one arm hitting the other. Say in the task prompt that the arms can collide. Arms in different spaces, and the other options, are in the [reference](/reference/direct-control#composite).
+`contract_arms` checks each arm on its own, so nothing vetoes one arm hitting the other. Say in the task prompt that the arms can collide. An env can opt in to `hand_clearance=` to keep the hands apart. Arms in different spaces, and the other options, are in the [reference](/reference/direct-control#composite).
 
 The agent now has `move` and replies as described in the [reference](/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.

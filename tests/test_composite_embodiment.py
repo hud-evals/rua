@@ -16,6 +16,7 @@ from hud import Task
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
+from rua.embodiments.collision import HandClearance
 from rua.embodiments.composite import Composite, contract_arms
 from rua.embodiments.contract import ContractEmbodiment
 from rua.environment import DirectControl
@@ -171,14 +172,14 @@ def test_a_column_with_no_arm_prefix_is_refused_naming_it() -> None:
         contract_arms(sim.contract, gripper=(0.0, 1.0), max_speed=SPEED)
 
 
-async def drive(*calls: Any) -> tuple[Arm, ScriptedLLM]:
+async def drive(*calls: Any, **options: Any) -> tuple[Arm, ScriptedLLM]:
     """Two position arms with grippers, named ``left`` and ``right`` in the contract."""
     names = [
         f"{arm}.{name}" for arm in ("left", "right") for name in ("ee.x", "ee.y", "ee.z", "gripper")
     ]
     low, high = [-1.0, -1.0, 0.0, -1.0] * 2, [1.0] * 8
     sim = Arm(contract("ee_abs", low, high, names), [0.3, 0.2, 0.2, -1.0, 0.3, -0.2, 0.2, -1.0])
-    robot = contract_arms(sim.contract, gripper=(-1.0, 1.0), max_speed=SPEED)
+    robot = contract_arms(sim.contract, gripper=(-1.0, 1.0), max_speed=SPEED, **options)
     agent = ScriptedLLM(*calls)
     async with arm_env(sim, DirectControl(robot)) as env:
         await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
@@ -230,4 +231,54 @@ async def test_a_keyframe_too_fast_for_one_arm_is_vetoed_naming_it_and_the_least
     assert body["reason"].startswith("right_arm, keyframe 1: position moves too fast")
     # A move from rest to rest peaks at 1.5 times its average: 2.25 m/s against 0.5 m/s.
     assert "the whole call lasts at least 0.91 s" in body["reason"]
+    assert sim.actions == []
+
+
+# Both hands to within 2 cm of each other at the end of a 2 s call, from 40 cm apart.
+CLOSE = {"t": 2.0, "left_arm": {"x": 0.3, "y": 0.01}, "right_arm": {"x": 0.3, "y": -0.01}}
+
+
+def test_without_a_hand_clearance_two_contract_arms_may_meet() -> None:
+    rows = plan(interleaved(), STATE, CLOSE)
+
+    assert not isinstance(rows, Veto)
+
+
+def test_hands_closer_than_the_clearance_veto_the_call_naming_both_arms_and_the_first_tick() -> (
+    None
+):
+    veto = plan(interleaved(hand_clearance=0.08), STATE, CLOSE)
+
+    assert isinstance(veto, Veto)
+    assert veto.min_duration_s is None
+    assert veto.reason.startswith("left_arm and right_arm, keyframe 1: collision, the left and ")
+    assert "closer than the 8.0 cm they must keep at t=" in veto.reason
+    # The hands start 40 cm apart (left at y=0.2, right at y=-0.2, z 5 cm apart) and close in
+    # on a rest-to-rest curve, so they cross 8 cm well before the call ends.
+    time = float(veto.reason.rsplit("t=", 1)[1].removesuffix(" s."))
+    assert 1.0 < time < 2.0
+
+
+def test_hands_that_keep_the_clearance_play() -> None:
+    far = {"t": 2.0, "left_arm": {"y": 0.1}, "right_arm": {"y": -0.1}}
+
+    rows = plan(interleaved(hand_clearance=0.08), STATE, far)
+
+    assert not isinstance(rows, Veto)
+
+
+def test_a_clearance_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="above 0"):
+        HandClearance(0.0)
+
+
+async def test_a_call_that_brings_the_hands_together_is_vetoed_and_nothing_plays() -> None:
+    sim, agent = await drive(
+        move({"t": 2.0, "left_arm": {"y": 0.01}, "right_arm": {"y": -0.01}}),
+        hand_clearance=0.08,
+    )
+
+    (body,) = agent.bodies()
+    assert (body["status"], body["steps"]) == ("vetoed", 0)
+    assert body["reason"].startswith("left_arm and right_arm, keyframe 1: collision")
     assert sim.actions == []

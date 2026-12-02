@@ -7,6 +7,7 @@ is commanded in the space ``reference`` names and the gripper part in ``grip``.
 
 from __future__ import annotations
 
+import logging
 import math
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -14,6 +15,8 @@ import mujoco
 import numpy as np
 
 from rua.embodiments.assets import menagerie
+from rua.embodiments.composite import Composite
+from rua.embodiments.mujoco_clash import ModelClash
 from rua.environment.control import Dim, Part, RobotSpec, Veto
 from rua.environment.control.curve import Curve, too_fast
 from rua.environment.orientation import (
@@ -28,6 +31,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+logger = logging.getLogger(__name__)
 
 # Designer constants. The speed limits are starting values chosen for this interface, not
 # datasheet numbers. The hand point and the workspace box are measured from the pinned MJCF.
@@ -73,12 +77,25 @@ class YamEmbodiment:
 
     ``measure`` keeps the joint angles it read, which ``realize`` seeds its inverse kinematics from
     and checks speed against, so ``realize`` needs the ``measure`` of the same observation.
+
+    - ``base_from_arm`` - a 4 by 4 rigid transform from the arm's own base to the robot's base
+      frame, for an arm mounted beside another. Hand poses and the workspace box are in the
+      robot's frame. ``None`` means they are the same.
+    - ``state_key`` - the observation that holds this arm's six joints and gripper opening.
     """
 
-    def __init__(self, reference: Reference = "ee_abs") -> None:
+    def __init__(
+        self,
+        reference: Reference = "ee_abs",
+        *,
+        base_from_arm: NDArray[Any] | None = None,
+        state_key: str = STATE_KEY,
+    ) -> None:
         if reference not in ("ee_abs", "ee_delta", "joint_abs"):
             raise ValueError(f"reference must be ee_abs, ee_delta or joint_abs, not {reference!r}")
         self.reference: Reference = reference
+        self.base_from_arm = _rigid(base_from_arm)
+        self._state_key = state_key
         self._model = mujoco.MjModel.from_xml_path(str(menagerie("i2rt_yam") / "yam.xml"))
         self._data = mujoco.MjData(self._model)
         self._site = self._model.site("tcp_site").id
@@ -94,7 +111,11 @@ class YamEmbodiment:
         )
         self._joint_spec = RobotSpec("single_arm", "joint_abs", (Part("arm", "joint_abs", joints),))
         grip = Part("gripper", "grip", (Dim("grip", "1", 0.0, 1.0, GRIP_SPEED_PER_S),))
-        arm = Part("arm", "joint_abs", joints) if reference == "joint_abs" else _hand(reference)
+        arm = (
+            Part("arm", "joint_abs", joints)
+            if reference == "joint_abs"
+            else _hand(reference, self.base_from_arm)
+        )
         self._spec = RobotSpec("single_arm", reference, (arm, grip))
         self._q = np.zeros(ARM_JOINTS)
 
@@ -106,7 +127,7 @@ class YamEmbodiment:
         return self._spec
 
     def measure(self, state: Mapping[str, NDArray[Any]]) -> Mapping[str, NDArray[np.float64]]:
-        vector = np.asarray(state[STATE_KEY], dtype=np.float64).reshape(-1)
+        vector = np.asarray(state[self._state_key], dtype=np.float64).reshape(-1)
         self._q = vector[:ARM_JOINTS]
         grip = 1.0 - float(np.clip(vector[ARM_JOINTS] / GRIPPER_OPEN_M, 0.0, 1.0))
         arm = self._q if self.reference == "joint_abs" else self._pose(self._q)
@@ -115,7 +136,7 @@ class YamEmbodiment:
     def report(
         self, state: Mapping[str, NDArray[Any]]
     ) -> Mapping[str, Mapping[str, Mapping[str, float]]]:
-        q = np.asarray(state[STATE_KEY], dtype=np.float64).reshape(-1)[:ARM_JOINTS]
+        q = np.asarray(state[self._state_key], dtype=np.float64).reshape(-1)[:ARM_JOINTS]
         if self.reference == "joint_abs":
             pose = self._pose(q)
             shown = {name: round(float(v), 4) for name, v in zip("xyz", pose[:3], strict=True)}
@@ -133,7 +154,11 @@ class YamEmbodiment:
         self._kinematics(q)
         tcp_rotation = self._data.site_xmat[self._site].reshape(3, 3).copy()
         position = self._data.site_xpos[self._site] + tcp_rotation @ HAND_POINT_IN_TCP
-        return np.array(position), tcp_rotation @ HAND_FROM_TCP
+        rotation = tcp_rotation @ HAND_FROM_TCP
+        if self.base_from_arm is None:
+            return np.array(position), rotation
+        mount = self.base_from_arm
+        return mount[:3, :3] @ position + mount[:3, 3], mount[:3, :3] @ rotation
 
     def realize(
         self, curve: Curve, measured: Mapping[str, NDArray[np.float64]]
@@ -235,22 +260,27 @@ class YamEmbodiment:
         rows = np.empty((len(curve.times), ARM_JOINTS))
         q = np.array(seed)
         for i, (pose, time) in enumerate(zip(poses, curve.times, strict=True)):
-            rotation = xyzw_to_matrix(euler_to_xyzw(*pose[3:6]))
-            solution = self._solve(pose[:3], rotation, q, clip=True)
+            position, rotation = pose[:3], xyzw_to_matrix(euler_to_xyzw(*pose[3:6]))
+            if self.base_from_arm is not None:
+                inverse = self.base_from_arm[:3, :3].T
+                position = inverse @ (position - self.base_from_arm[:3, 3])
+                rotation = inverse @ rotation
+            solution = self._solve(position, rotation, q, clip=True)
             if solution is None:
-                return self._unreachable(pose, rotation, q, curve, float(time))
+                return self._unreachable(pose, position, rotation, q, curve, float(time))
             rows[i] = q = solution
         return rows
 
     def _unreachable(
         self,
         pose: NDArray[np.float64],
+        position: NDArray[np.float64],
         rotation: NDArray[np.float64],
         seed: NDArray[np.float64],
         curve: Curve,
         time: float,
     ) -> Veto:
-        free = self._solve(pose[:3], rotation, seed, clip=False)
+        free = self._solve(position, rotation, seed, clip=False)
         if free is not None:
             joint = int(np.argmax(np.maximum(self._low - free, free - self._high)))
             return self._limit_veto(joint, float(free[joint]), curve, time)
@@ -269,7 +299,8 @@ class YamEmbodiment:
         *,
         clip: bool,
     ) -> NDArray[np.float64] | None:
-        """Damped least squares on the hand point and the hand-frame rotation."""
+        """Damped least squares on the hand point and the hand-frame rotation, in the arm's
+        own base frame."""
         target = rotation @ HAND_FROM_TCP.T
         q = np.array(seed)
         for _ in range(_IK_ITERATIONS):
@@ -295,14 +326,89 @@ class YamEmbodiment:
         return None
 
 
-def _hand(space: Reference) -> Part:
+def yam_arms(
+    mounts: Mapping[str, NDArray[Any] | None],
+    *,
+    state_keys: Mapping[str, str],
+    reference: Reference = "ee_abs",
+    robot_class: str = "bimanual",
+    clash: bool = False,
+) -> Composite:
+    """Several YAM arms as one robot in one shared base frame.
+
+    - ``mounts`` - each arm's ``base_from_arm`` by part prefix, in the order the parts are
+      listed, for example ``{"left": left_mount, "right": right_mount}``.
+    - ``state_keys`` - the observation that holds each arm's joints and gripper opening.
+    - ``clash`` - veto a call on which one arm would hit another. Off by default: arms that
+      touch play, as the sim decides. If the model for the check cannot be built, a warning is
+      logged and the robot is served without it.
+
+    Each arm fills seven action columns in the order given: six joint targets in radians and
+    its gripper command in metres. The arm-arm check poses every arm's collision geometry at
+    each tick of the planned path in one MuJoCo model, so it costs one collision pass per tick.
+    """
+    members = {
+        name: YamEmbodiment(reference, base_from_arm=mount, state_key=state_keys[name])
+        for name, mount in mounts.items()
+    }
+    columns = {
+        name: range(i * (ARM_JOINTS + 1), (i + 1) * (ARM_JOINTS + 1))
+        for i, name in enumerate(mounts)
+    }
+    check = None
+    if clash:
+        try:
+            check = ModelClash(_arms_model(mounts), dict.fromkeys(mounts, _arm_qpos))
+        except Exception:
+            logger.warning("no arm-arm check: its model could not be built", exc_info=True)
+    return Composite(members, columns=columns, robot_class=robot_class, clash=check)
+
+
+def _arms_model(mounts: Mapping[str, NDArray[Any] | None]) -> mujoco.MjModel:
+    """One model with a YAM arm at each mount, its joints and bodies named ``<prefix>_...``."""
+    spec = mujoco.MjSpec()
+    for name, mount in mounts.items():
+        arm = mujoco.MjSpec.from_file(str(menagerie("i2rt_yam") / "yam.xml"))
+        spec.option.integrator = arm.option.integrator
+        transform = np.eye(4) if mount is None else np.asarray(mount, dtype=np.float64)
+        quat = np.zeros(4)
+        mujoco.mju_mat2Quat(quat, transform[:3, :3].reshape(-1))
+        frame = spec.worldbody.add_frame(pos=transform[:3, 3], quat=quat)
+        spec.attach(arm, prefix=f"{name}_", frame=frame)
+    return spec.compile()
+
+
+def _arm_qpos(rows: NDArray[np.float64]) -> NDArray[np.float64]:
+    """An arm's joints and both finger slides from its controller rows."""
+    opening = np.clip(rows[:, ARM_JOINTS], 0.0, GRIPPER_OPEN_M)
+    return np.column_stack([rows[:, :ARM_JOINTS], opening, -opening])
+
+
+def _rigid(matrix: NDArray[Any] | None) -> NDArray[np.float64] | None:
+    if matrix is None:
+        return None
+    transform = np.asarray(matrix, dtype=np.float64)
+    if transform.shape != (4, 4):
+        raise ValueError(f"base_from_arm must be 4 by 4, got {transform.shape}")
+    rotation = transform[:3, :3]
+    if not np.allclose(rotation @ rotation.T, np.eye(3), atol=1e-6) or np.linalg.det(rotation) < 0:
+        raise ValueError("base_from_arm must be a rigid transform")
+    return None if np.allclose(transform, np.eye(4)) else transform
+
+
+def _hand(space: Reference, mount: NDArray[np.float64] | None) -> Part:
+    box = [WORKSPACE_X, WORKSPACE_Y, WORKSPACE_Z]
+    if mount is not None:
+        corners = np.array(np.meshgrid(*box)).reshape(3, -1)
+        moved = mount[:3, :3] @ corners + mount[:3, 3:]
+        box = [(float(lo), float(hi)) for lo, hi in zip(moved.min(1), moved.max(1), strict=True)]
     return Part(
         "arm",
         space,
         (
-            Dim("x", "m", *WORKSPACE_X, HAND_SPEED_M_S),
-            Dim("y", "m", *WORKSPACE_Y, HAND_SPEED_M_S),
-            Dim("z", "m", *WORKSPACE_Z, HAND_SPEED_M_S),
+            Dim("x", "m", *box[0], HAND_SPEED_M_S),
+            Dim("y", "m", *box[1], HAND_SPEED_M_S),
+            Dim("z", "m", *box[2], HAND_SPEED_M_S),
             Dim("roll", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
             Dim("pitch", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
             Dim("yaw", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
