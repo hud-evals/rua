@@ -70,8 +70,10 @@ def move_schema(spec: RobotSpec, settings: Settings) -> dict[str, Any]:
     }
 
 
-def describe(spec: RobotSpec, settings: Settings) -> str:
-    """One line per part, the keyframe rules, and an example that names every part type."""
+def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
+    """One line per part, the frames, the keyframe rules, and an example that names every part
+    type. ``cameras``, the words for where each camera is, follow the frames when the settings'
+    ``describe_cameras`` is on."""
     lines = [
         "Move the robot through timed keyframes, then return each part's measured state and "
         "the camera frames.",
@@ -81,6 +83,7 @@ def describe(spec: RobotSpec, settings: Settings) -> str:
         "",
         "Values: " + "; ".join(f"{space} is {MEANING[space]}" for space in _spaces(spec)) + ".",
         frames_text(spec),
+        *([cameras] if cameras and settings.describe_cameras else []),
         _rules(spec, settings),
         "Example: " + json.dumps(_example(spec, settings)),
     ]

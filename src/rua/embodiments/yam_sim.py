@@ -15,7 +15,7 @@ from gymnasium import spaces
 
 from rua.embodiments.assets import menagerie
 from rua.embodiments.yam import ARM_JOINTS, GRIPPER_CTRL_OPEN, GRIPPER_OPEN_M
-from rua.environment.control import Task
+from rua.environment.control import Task, look_at_pose
 from rua.environment.control.recording import last_above_first
 
 if TYPE_CHECKING:
@@ -42,8 +42,19 @@ def yam_contract() -> dict[str, Any]:
     return {
         "control_rate": RATE,
         "features": {
-            "observation/front": {"role": "observation", "type": "rgb"},
-            "observation/wrist": {"role": "observation", "type": "rgb"},
+            "observation/front": {
+                "role": "observation",
+                "type": "rgb",
+                "camera": {
+                    "mount": "world",
+                    "pose": look_at_pose(FRONT_EYE, FRONT_TARGET).tolist(),
+                },
+            },
+            "observation/wrist": {
+                "role": "observation",
+                "type": "rgb",
+                "camera": {"mount": "wrist"},
+            },
             "observation/state": {"role": "observation", "names": STATE_NAMES},
             "privileged/cube_pos": {"role": "privileged", "names": ["x", "y", "z"]},
             "action": {"role": "action", "names": ACTION_NAMES},
@@ -169,9 +180,8 @@ def _build_model() -> mujoco.MjModel:
         rgba=[0.9, 0.2, 0.15, 1.0],
         friction=[1.5, 0.01, 0.001],
     )
-    spec.worldbody.add_camera(
-        name="front", pos=FRONT_EYE, xyaxes=_look_at(np.array(FRONT_EYE), np.array(FRONT_TARGET))
-    )
+    front = look_at_pose(FRONT_EYE, FRONT_TARGET)
+    spec.worldbody.add_camera(name="front", pos=FRONT_EYE, xyaxes=[*front[:3, 0], *-front[:3, 1]])
     site_rotation = np.zeros(9)
     mujoco.mju_quat2Mat(site_rotation, np.asarray(spec.site("tcp_site").quat, dtype=np.float64))
     to_link = site_rotation.reshape(3, 3)
@@ -189,9 +199,3 @@ def _build_model() -> mujoco.MjModel:
 
 def _unit(vector: NDArray[np.float64]) -> NDArray[np.float64]:
     return vector / np.linalg.norm(vector)
-
-
-def _look_at(eye: NDArray[np.float64], target: NDArray[np.float64]) -> list[float]:
-    forward = _unit(target - eye)
-    right = _unit(np.cross(forward, [0.0, 0.0, 1.0]))
-    return [*right, *np.cross(right, forward)]

@@ -135,7 +135,7 @@ def test_strict_mode_still_lets_a_keyframe_omit_dimensions_with_null(spec):
 
 def test_the_description_has_a_line_per_part_and_an_example_naming_every_part_type():
     spec = whole_robot()
-    text = describe(spec, Settings())
+    text = describe(spec, Settings(), cameras="")
     lines = [line for line in text.splitlines() if line.startswith("- ")]
 
     assert len(lines) == len(spec.parts)
@@ -155,5 +155,5 @@ def test_the_description_has_a_line_per_part_and_an_example_naming_every_part_ty
 
 
 def test_the_description_states_no_budget():
-    text = describe(whole_robot(), Settings())
+    text = describe(whole_robot(), Settings(), cameras="")
     assert not re.search(r"budget|\bturns?\b|remaining|time limit|simulated|wait", text, re.I)

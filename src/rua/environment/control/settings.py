@@ -28,6 +28,7 @@ class Settings:
     notes: bool = True
     hindsight: bool = False
     settle: bool = False
+    describe_cameras: bool = True
 
     def __post_init__(self) -> None:
         if self.path_density not in get_args(PathDensity):
@@ -82,4 +83,5 @@ _PARSERS = {
     "notes": _flag,
     "hindsight": _flag,
     "settle": _flag,
+    "describe_cameras": _flag,
 }
