@@ -25,11 +25,13 @@ jobs:
       - run: uv run ruff format --check .
 
   test:
+    name: test (${{ matrix.python-version }}, ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,6 +73,7 @@ jobs:
         run: uv run pytest -n auto --durations=15
         env:
           MUJOCO_GL: egl
+          RUA_TEST_SHARD: ${{ matrix.shard }}/2
 
   build:
     runs-on: ubuntu-latest
