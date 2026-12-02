@@ -15,7 +15,8 @@ from rua.embodiments.yam import (
     HAND_POINT_IN_TCP,
     YamEmbodiment,
 )
-from rua.embodiments.yam_sim import HOME_Q, PHYSICS_STEPS_PER_TICK, RATE, YamReach
+from rua.embodiments.yam_sim import HOME_Q, PHYSICS_STEPS_PER_TICK, RATE, YamReach, yam_contract
+from rua.environment.code.yam_cameras import YamCameras
 from rua.environment.control import Call, Curve, Settings, Veto, parse, through, too_fast
 from rua.environment.orientation import euler_to_xyzw, xyzw_to_matrix
 
@@ -303,3 +304,15 @@ def test_a_download_with_the_wrong_hash_is_refused(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="sha256"):
         assets.menagerie("i2rt_yam")
     assert not list(tmp_path.rglob("*.xml"))
+
+
+def test_the_contract_states_the_front_camera_pose_the_sim_renders(reach):
+    obs, _ = reach.reset(seed=0)
+    rendered = YamCameras(reach)(obs)
+
+    features = yam_contract()["features"]
+    assert features["observation/front"]["camera"]["mount"] == "world"
+    np.testing.assert_allclose(
+        features["observation/front"]["camera"]["pose"], rendered["front"]["pose"], atol=1e-6
+    )
+    assert features["observation/wrist"]["camera"] == {"mount": "wrist"}

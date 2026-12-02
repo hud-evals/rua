@@ -78,6 +78,26 @@ async def test_the_description_names_each_part_with_its_units_and_ranges_and_no_
         )
 
 
+async def test_the_description_says_once_which_camera_is_fixed_and_where(
+    world: World, tmp_path: Path
+) -> None:
+    agent, _ = await drive(world, tmp_path)
+
+    text = agent.descriptions["move"]
+    assert text.count("Cameras: ") == 1
+    assert (
+        "`front` is fixed in the world, about 0.95 m in front of the base, 0.55 m to its right "
+        "and 0.45 m above it, looking back and to the left toward the base, 20 degrees down."
+    ) in text
+    assert "`wrist` moves with the wrist." in text
+
+
+async def test_describe_cameras_off_leaves_the_cameras_out(world: World, tmp_path: Path) -> None:
+    agent, _ = await drive(world, tmp_path, settings=Settings(describe_cameras=False))
+
+    assert "Cameras: " not in agent.descriptions["move"]
+
+
 async def test_the_joint_reference_lists_the_joints_by_name(world: World, tmp_path: Path) -> None:
     agent, _ = await drive(world, tmp_path, reference="joint_abs")
 

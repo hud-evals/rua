@@ -29,6 +29,7 @@ from jsonschema import ValidationError, validate
 from mcp.types import TextContent
 
 from rua.capabilities import RobotClient
+from rua.environment.control.cameras import describe_cameras
 from rua.environment.control.curve import Veto, through, too_fast
 from rua.environment.control.frames import FrameHistory
 from rua.environment.control.keyframes import Refusal, parse
@@ -141,6 +142,7 @@ class DirectControl:
         self._state_names = [n for n, f in self._obs_space.items() if f.get("type") != "rgb"]
         self._hidden = [n for n, f in features.items() if f["role"] == "privileged"]
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
+        self.camera_text = describe_cameras(self._obs_space)
         self._spec = self.embodiment.spec()
         self._max_ticks = max(1, math.ceil(self.settings.max_call_s * self._rate))
         self._offsets = self._frame_offsets()
@@ -212,7 +214,7 @@ class DirectControl:
         tools: list[Tool] = [
             _SchemaTool(
                 name="move",
-                description=describe(self._spec, self.settings),
+                description=describe(self._spec, self.settings, cameras=self.camera_text),
                 parameters=move_schema(self._spec, self.settings),
                 fn=self._move,
                 refuse=self._refuse,

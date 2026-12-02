@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .cameras import describe_cameras, look_at_pose
 from .curve import Curve, Veto, through, too_fast
 from .direct import DirectControl
 from .embodiment import Embodiment
@@ -46,8 +47,10 @@ __all__ = [
     "Task",
     "Tick",
     "Veto",
+    "describe_cameras",
     "finger_joint",
     "grade",
+    "look_at_pose",
     "parse",
     "render",
     "through",

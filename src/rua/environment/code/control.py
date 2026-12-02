@@ -427,7 +427,9 @@ class CodeControl(DirectControl):
 
     def spec_payload(self) -> dict[str, Any]:
         """``robot.spec``: the move tool's text for the parts, and the parts as data."""
-        text = "\n".join(describe(self._spec, self.settings).splitlines()[2:])
+        text = "\n".join(
+            describe(self._spec, self.settings, cameras=self.camera_text).splitlines()[2:]
+        )
         parts = {
             part.name: {
                 "space": part.space,

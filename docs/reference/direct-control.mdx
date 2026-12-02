@@ -214,6 +214,7 @@ A contract arm serves one end effector, and a contract with two raises a `ValueE
 | `max_keyframes` | 10 |
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |
 | `hindsight` | Off. When on, a `hindsight` tool is served that asks what was hard and what did not work. |
+| `describe_cameras` | On. The `move` description says, once, which cameras are fixed in the world and where they sit and look relative to the base, and which move with a body part, from each camera's [`camera`](/reference/contract#camera-placement) contract field. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
 
 `image_turns` is not a setting. It is an argument of `rua.agents.create_direct_agent`, which keeps the images of the last 10 turns by default and works with Claude agents only today.

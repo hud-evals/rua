@@ -48,6 +48,7 @@ A feature's name is the key its arrays travel under on the wire, such as `observ
 | `limits` | object | `min` / `max` action bounds for direct control; wins over `stats`. |
 | `state_type` | string | The action's exact control kind for direct control (`EE_ABS_POSE`, `EE_ABS_POS`, `JOINT_ABS_POS`, `EE_DEL_POSE`, `EE_DEL_POS`); wins over `type`. |
 | `order` | string | `"start-end"` element range of a wire key that this feature labels; see below. |
+| `camera` | object | For an `rgb` camera, where it is; see [Camera placement](#camera-placement). |
 
 ## How each component reads it
 
@@ -55,7 +56,7 @@ A feature's name is the key its arrays travel under on the wire, such as `observ
 |-----------|-------|
 | `RobotClient.spaces()` | Splits `features` by `role` into `(action_feature, {name: observation_feature})`. |
 | `Adapter.bind` | Cameras: observation features whose `type` is an image type, in order. State: the first other observation feature. |
-| `DirectControl` | The action's `state_type` / `type`, `names`, `limits` / `stats`; `control_rate`; `rgb` cameras; state `names`. |
+| `DirectControl` | The action's `state_type` / `type`, `names`, `limits` / `stats`; `control_rate`; `rgb` cameras and their `camera`; state `names`. |
 | `DatasetWriter` | Every feature's `role`, `type`, `dtype`, `shape`, `names`; `robot_type`. |
 | `TraceRecorder` | Observation features' `names` and `order`, and the action's `names`, to label plots. |
 | `RobotBridge.hold_action` | The action's `shape`, else the length of its `names`. |
@@ -66,6 +67,32 @@ A feature's name is the key its arrays travel under on the wire, such as `observ
 per camera, one feature per state vector with `names` of the form `<leaf>_<i>`, and an `action` feature with
 `names` `act_0` to `act_<A-1>`. They carry no `dtype`, `shape` or `stats`. Edit the file to relabel; an existing
 file always wins.
+
+## Camera placement
+
+An `rgb` camera's `camera` object says where the camera is, and the `move` tool's description puts it in words, once, after the frames. Fill it from the sim's own camera data, so the agent is told what the sim renders.
+
+| Field | Meaning |
+|-------|---------|
+| `mount` | `"world"` for a camera fixed in the world. Otherwise the body part it moves with, in plain words: `"wrist"`, `"head"`, `"left wrist"`. |
+| `pose` | For a `"world"` camera, the 4 by 4 transform from its optical frame (x right, y down, z forward) to the robot's base frame, in metres. `rua.environment.control.look_at_pose(eye, target)` builds it from a position and a point the camera looks at. |
+| `description` | For a camera whose sim cannot say where it is: the words that follow the camera's name, in place of derived ones. |
+
+```json
+{
+  "observation/front": {"role": "observation", "type": "rgb", "camera": {"mount": "world", "pose": [[0, 0, -1, 1.0], [1, 0, 0, 0], [0, -1, 0, 0.5], [0, 0, 0, 1]]}},
+  "observation/wrist": {"role": "observation", "type": "rgb", "camera": {"mount": "wrist"}},
+  "observation/head": {"role": "observation", "type": "rgb", "camera": {"description": "is fixed above and behind the arms, looking forward at the table."}}
+}
+```
+
+becomes:
+
+```
+Cameras: `front` is fixed in the world, about 1.00 m in front of the base and 0.50 m above it, looking back toward the base, level. `wrist` moves with the wrist. `head` is fixed above and behind the arms, looking forward at the table.
+```
+
+A camera without `camera` is left out of the sentence. A `camera` object with an unknown field, a `pose` that is not rigid, a `pose` on a camera that moves, or neither `mount` nor `description` makes `DirectControl` raise a `ValueError` naming the feature when it starts. The sentence is `DirectControl.camera_text`; a subclass that rebuilds the `move` description passes it as `describe(spec, settings, cameras=control.camera_text)`, and `Settings.describe_cameras` decides whether it is shown.
 
 ## Labels with `order`
 
