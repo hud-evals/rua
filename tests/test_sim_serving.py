@@ -3,7 +3,7 @@
 ``RobotEndpoint(bridge)`` and ``attach_gym(env, factory)`` both run the sim in a child
 process; a ``GymBridge`` can also be served in this one. These scenarios drive
 the sims in ``sims`` through the public surface: the endpoint's control calls,
-the served env's ``robot`` binding, and ``RobotClient`` on the ``openpi/0``
+the served env's ``robot`` binding, and ``RobotClient`` on the ``rua/0``
 wire. A gym env reports in its observation the shape of the action it was
 stepped with.
 """

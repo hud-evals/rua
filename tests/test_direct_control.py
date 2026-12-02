@@ -1,6 +1,6 @@
 """Direct control on the YAM reference sim: each case is a whole rollout.
 
-An in-process bridge serves ``YamReach`` over the ``openpi/0`` wire, an env publishes it plus
+An in-process bridge serves ``YamReach`` over the ``rua/0`` wire, an env publishes it plus
 ``DirectControl``'s ``mcp`` capability, and a scripted agent calls the tools through the
 tunneled manifest binding. Every case asserts what the sim was commanded, what the agent was
 told, and what it saw.

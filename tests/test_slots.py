@@ -1,6 +1,6 @@
 """Sim slots: how sessions claim, step and free the lockstep slots of a robot sim.
 
-A bridge in this process serves its control channel and its ``openpi/0``
+A bridge in this process serves its control channel and its ``rua/0``
 WebSocket. Sessions claim and free slots the way a served env does: a client on
 the env's control channel starts, grades, cancels or drops a task whose template
 drives a ``RobotEndpoint``. Agents step slots the way a policy does
