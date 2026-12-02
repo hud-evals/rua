@@ -167,7 +167,6 @@ def reporting(services: FakeServices, hud_env: HudEnv) -> Iterator[FakeServices]
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Skip selected ``e2e`` tests whose daemon, sandbox, or credentials are missing. Runs
     after ``-m`` deselects, so only what a run selected is probed."""
-    del config
     checks = {
         "lerobot": (
             lambda: importlib.util.find_spec("lerobot") is not None,
@@ -183,6 +182,21 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
                 available[mark] = check()
             if not available[mark]:
                 item.add_marker(pytest.mark.skip(reason=reason))
+    shard(config, items)
+
+
+def shard(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Keep every n-th test when ``RUA_TEST_SHARD`` is ``i/n``, so CI can split the suite over n
+    runners. Round-robin over collection order spreads each file's sim tests across shards."""
+    spec = os.environ.get("RUA_TEST_SHARD")
+    if not spec:
+        return
+    index, count = (int(part) for part in spec.split("/"))
+    kept = items[index - 1 :: count]
+    config.hook.pytest_deselected(
+        items=[item for i, item in enumerate(items) if i % count != index - 1]
+    )
+    items[:] = kept
 
 
 # The suite points HOME at a temp dir. The asset cache and the X authority file must keep

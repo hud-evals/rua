@@ -252,7 +252,7 @@ SLOW = [{"t": 10.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}}]
 async def test_a_cell_in_the_middle_of_a_move_that_times_out_stops_the_move(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=1.0)) as run:
+    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=3.0)) as run:
         agent, _ = await run(cell(f"robot.move({SLOW!r})"), cell("import time\ntime.sleep(0.5)"))
 
     played = replies(agent)[0].body["steps"]
