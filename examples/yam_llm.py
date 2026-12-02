@@ -5,7 +5,7 @@
 
 The model comes from the HUD gateway. The agent gets ``overview`` as its prompt. A Claude agent
 keeps the images of its 10 most recent turns by default; other agents keep every image. Set
-``MUJOCO_GL=egl`` on a machine with no display. Flags come from ``RUA_DC_*`` variables.
+``MUJOCO_GL=egl`` on a machine with no display. Settings come from ``RUA_DC_*`` variables.
 """
 
 from __future__ import annotations

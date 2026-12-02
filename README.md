@@ -216,7 +216,7 @@ python examples/yam_scripted.py calls.json out/   # writes replies.txt and camer
 python examples/yam_llm.py claude-sonnet-4-6      # one LLM episode on HUD, needs HUD_API_KEY
 ```
 
-A call that would break a joint limit or move too fast is vetoed with the reason, and nothing moves. On a machine with no display, set `MUJOCO_GL=egl`. See the [direct control guide](https://docs.rua.hud.ai/guides/direct-control) for spaces, units and flags.
+A call that would break a joint limit or move too fast is vetoed with the reason, and nothing moves. On a machine with no display, set `MUJOCO_GL=egl`. See the [direct control guide](https://docs.rua.hud.ai/guides/direct-control) for spaces, units and settings.
 
 > **Known limitation: the image horizon is Claude only.**
 > `create_direct_agent` keeps only the camera images of the most recent turns (`image_turns`, 10 by default).

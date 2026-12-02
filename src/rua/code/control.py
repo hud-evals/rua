@@ -7,7 +7,7 @@ control's ``done`` and ``hindsight``. A cell runs in the episode's kernel, a chi
 cell's motion gets the same schema check, refusals, vetoes, playback and recording.
 
 A request is one row of ``REQUESTS``. A feature adds its handler file, one row there, one method
-on ``robot.Robot``, one flag in ``CODE_FLAGS`` and a section file in ``manual/``.
+on ``robot.Robot``, one setting in ``CODE_SETTINGS`` and a section file in ``manual/``.
 """
 
 from __future__ import annotations
@@ -40,13 +40,13 @@ from PIL import Image
 from rua.capabilities import RobotClient
 from rua.code import sandbox, services, wire
 from rua.code.cameras import CameraSource, observed_cameras
-from rua.code.flags import read_code_flags, served_services
 from rua.code.preview import serve_preview
+from rua.code.settings import read_code_settings, served_services
 from rua.code.step import Stepper, serve_step
 from rua.direct import control as direct
 from rua.direct.control import DirectControl, _SchemaTool
-from rua.direct.flags import FLAGS
 from rua.direct.reply import Content, Outcome, render
+from rua.direct.settings import SETTINGS
 from rua.direct.tools import NOTE, bounds, describe, object_schema
 
 if TYPE_CHECKING:
@@ -56,7 +56,7 @@ if TYPE_CHECKING:
     from hud.capabilities import Capability
 
     from rua.direct.embodiment import Embodiment
-    from rua.direct.flags import Flags
+    from rua.direct.settings import Settings
     from rua.sim.endpoint import RobotEndpoint
 
 HERE = Path(__file__).parent
@@ -84,10 +84,10 @@ _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
 
 @dataclass(frozen=True)
 class Request:
-    """One thing the kernel may ask. ``enabled`` says whether the flags serve it."""
+    """One thing the kernel may ask. ``enabled`` says whether the settings serve it."""
 
     handler: Callable[[CodeControl, dict[str, Any]], Awaitable[Any]]
-    enabled: Callable[[Flags], bool] = lambda _flags: True
+    enabled: Callable[[Settings], bool] = lambda _settings: True
 
 
 async def serve_spec(control: CodeControl, args: dict[str, Any]) -> dict[str, Any]:
@@ -133,11 +133,11 @@ REQUESTS: dict[str, Request] = {
 }
 
 # The manual is these files of ``manual/``, joined in order, for the sections that are on.
-MANUAL: list[tuple[str, Callable[[Flags], bool]]] = [
-    ("basics", lambda _flags: True),
+MANUAL: list[tuple[str, Callable[[Settings], bool]]] = [
+    ("basics", lambda _settings: True),
     ("preview", lambda f: f["preview"]),
     ("step", lambda f: f["step"]),
-    ("cameras", lambda _flags: True),
+    ("cameras", lambda _settings: True),
     ("hybrid", lambda f: f["hybrid"]),
     ("segment", lambda f: "segment" in served_services(f)),
     ("track", lambda f: "track" in served_services(f)),
@@ -145,12 +145,12 @@ MANUAL: list[tuple[str, Callable[[Flags], bool]]] = [
 ]
 
 
-def manual_text(flags: Flags) -> str:
+def manual_text(settings: Settings) -> str:
     """``MANUAL.md``: one section per feature that is switched on."""
     sections = [
         (HERE / "manual" / f"{name}.md").read_text().strip()
         for name, enabled in MANUAL
-        if enabled(flags)
+        if enabled(settings)
     ]
     return "\n\n".join(sections) + "\n"
 
@@ -244,16 +244,19 @@ class CodeControl(DirectControl):
         self,
         embodiment: Embodiment,
         *,
-        flags: Mapping[str, Any] | None = None,
+        settings: Mapping[str, Any] | None = None,
         cameras: CameraSource | None = None,
         robot: str = "robot",
         name: str = "control",
         workspace_root: Path | None = None,
     ) -> None:
-        self.code = read_code_flags(flags)
+        self.code = read_code_settings(settings)
         self.camera_source = cameras
         super().__init__(
-            embodiment, flags={flag: self.code[flag] for flag in FLAGS}, robot=robot, name=name
+            embodiment,
+            settings={setting: self.code[setting] for setting in SETTINGS},
+            robot=robot,
+            name=name,
         )
         self.sandbox_mode = sandbox.resolve(self.code["sandbox"])
         self.services = services.Services(self.code)
@@ -364,7 +367,7 @@ class CodeControl(DirectControl):
         properties: dict[str, Any] = {
             "code": {"type": "string", "description": "The cell: Python source."}
         }
-        if self.flags["notes"]:
+        if self.settings["notes"]:
             properties["note"] = {"type": ["string", "null"], "description": NOTE}
         return [
             _SchemaTool(
@@ -432,7 +435,7 @@ class CodeControl(DirectControl):
     def spec_payload(self) -> dict[str, Any]:
         """``robot.spec``: the move tool's text for the parts, and the parts as data."""
         text = "\n".join(
-            describe(self._spec, self.flags, cameras=self.camera_text).splitlines()[2:]
+            describe(self._spec, self.settings, cameras=self.camera_text).splitlines()[2:]
         )
         parts = {
             part.name: {

@@ -9,7 +9,7 @@ import pytest
 from hud.agents.openai.tools.strict_schema import ensure_strict_json_schema
 from jsonschema import ValidationError, validate
 
-from rua.direct import FLAGS, Dim, Part, RobotSpec, read_flags
+from rua.direct import SETTINGS, Dim, Part, RobotSpec, read_settings
 from rua.direct.tools import describe, move_schema
 from tests.direct.conftest import arm_spec, base_spec
 
@@ -35,7 +35,7 @@ def keyframe_of(schema):
 
 
 def test_the_schema_has_optional_nested_parts_with_degree_ranges_and_null(spec):
-    schema = move_schema(spec, FLAGS)
+    schema = move_schema(spec, SETTINGS)
     keyframes = schema["properties"]["keyframes"]
     keyframe = keyframe_of(schema)
 
@@ -62,7 +62,7 @@ def test_the_schema_has_optional_nested_parts_with_degree_ranges_and_null(spec):
 
 
 def test_an_ee_delta_part_takes_offsets_up_to_its_range_and_half_turns():
-    arm = keyframe_of(move_schema(arm_spec("ee_delta"), FLAGS))["properties"]["arm"]
+    arm = keyframe_of(move_schema(arm_spec("ee_delta"), SETTINGS))["properties"]["arm"]
 
     assert (arm["properties"]["x"]["minimum"], arm["properties"]["x"]["maximum"]) == (-0.7, 0.7)
     assert (arm["properties"]["roll"]["minimum"], arm["properties"]["roll"]["maximum"]) == (
@@ -72,26 +72,26 @@ def test_an_ee_delta_part_takes_offsets_up_to_its_range_and_half_turns():
 
 
 def test_a_joint_part_takes_degrees_and_a_prismatic_one_metres():
-    head = keyframe_of(move_schema(whole_robot(), FLAGS))["properties"]
+    head = keyframe_of(move_schema(whole_robot(), SETTINGS))["properties"]
     assert head["head"]["properties"]["neck_yaw"]["maximum"] == pytest.approx(70)
     assert head["torso"]["properties"]["lift"]["maximum"] == 0.35
 
 
 def test_the_keyframe_cap_and_t_follow_the_settings(spec):
-    capped = move_schema(spec, read_flags(dict(max_keyframes=4)))
+    capped = move_schema(spec, read_settings(dict(max_keyframes=4)))
     assert capped["properties"]["keyframes"]["maxItems"] == 4
-    per_tick = move_schema(spec, read_flags(dict(path_density="per_tick")))
+    per_tick = move_schema(spec, read_settings(dict(path_density="per_tick")))
     assert "t" not in keyframe_of(per_tick)["properties"]
     assert "required" not in keyframe_of(per_tick)
-    assert "note" not in move_schema(spec, read_flags(dict(notes=False)))["properties"]
+    assert "note" not in move_schema(spec, read_settings(dict(notes=False)))["properties"]
 
 
 def test_observe_is_in_the_schema_and_description_only_when_observe_is_on(spec):
-    assert "observe" not in keyframe_of(move_schema(spec, FLAGS))["properties"]
-    assert "observe" not in describe(spec, FLAGS, cameras="")
+    assert "observe" not in keyframe_of(move_schema(spec, SETTINGS))["properties"]
+    assert "observe" not in describe(spec, SETTINGS, cameras="")
 
-    flags = read_flags(dict(observe=True))
-    schema = move_schema(spec, flags)
+    settings = read_settings(dict(observe=True))
+    schema = move_schema(spec, settings)
     assert keyframe_of(schema)["properties"]["observe"]["type"] == ["boolean", "null"]
     assert keyframe_of(schema)["required"] == ["t"]
     validate({"keyframes": [{"t": 1.0, "observe": True}]}, schema)
@@ -102,19 +102,19 @@ def test_observe_is_in_the_schema_and_description_only_when_observe_is_on(spec):
         {"keyframes": [{"t": 1.0, "arm": None, "gripper": None, "observe": None}], "note": None},
         strict,
     )
-    text = describe(spec, flags, cameras="")
+    text = describe(spec, settings, cameras="")
     assert "every camera at its t, captioned with that t" in text
     assert "At most 5 keyframes of a call may observe" in text
     assert "give keyframes with only t and observe" in text
     assert "give rows with only observe" in describe(
-        spec, read_flags(dict(path_density="per_tick", observe=True)), cameras=""
+        spec, read_settings(dict(path_density="per_tick", observe=True)), cameras=""
     )
 
 
 def test_an_out_of_range_value_names_its_path(spec):
     call = {"keyframes": [{"t": 1}, {"t": 2, "arm": {"x": 0.95}}]}
     with pytest.raises(ValidationError) as caught:
-        validate(call, move_schema(spec, FLAGS))
+        validate(call, move_schema(spec, SETTINGS))
 
     assert "/".join(str(step) for step in caught.value.absolute_path) == "keyframes/1/arm/x"
     assert "0.95 is greater than the maximum of 0.7" in caught.value.message
@@ -134,11 +134,11 @@ def test_an_out_of_range_value_names_its_path(spec):
 )
 def test_the_schema_rejects_a_malformed_call(spec, call):
     with pytest.raises(ValidationError):
-        validate(call, move_schema(spec, FLAGS))
+        validate(call, move_schema(spec, SETTINGS))
 
 
 def test_strict_mode_still_lets_a_keyframe_omit_dimensions_with_null(spec):
-    original = move_schema(spec, FLAGS)
+    original = move_schema(spec, SETTINGS)
     strict = ensure_strict_json_schema(copy.deepcopy(original))
     keyframe = keyframe_of(strict)
     assert set(keyframe["required"]) == set(keyframe["properties"])
@@ -160,7 +160,7 @@ def test_strict_mode_still_lets_a_keyframe_omit_dimensions_with_null(spec):
 
 def test_the_description_has_a_line_per_part_and_an_example_naming_every_part_type():
     spec = whole_robot()
-    text = describe(spec, FLAGS, cameras="")
+    text = describe(spec, SETTINGS, cameras="")
     lines = [line for line in text.splitlines() if line.startswith("- ")]
 
     assert len(lines) == len(spec.parts)
@@ -176,9 +176,9 @@ def test_the_description_has_a_line_per_part_and_an_example_naming_every_part_ty
     example = json.loads(text.split("Example: ")[1])
     named = {name for keyframe in example for name in keyframe} - {"t"}
     assert named == {"base", "torso", "arm", "gripper"}
-    validate({"keyframes": example}, move_schema(spec, FLAGS))
+    validate({"keyframes": example}, move_schema(spec, SETTINGS))
 
 
 def test_the_description_states_no_budget():
-    text = describe(whole_robot(), FLAGS, cameras="")
+    text = describe(whole_robot(), SETTINGS, cameras="")
     assert not re.search(r"budget|\bturns?\b|remaining|time limit|simulated|wait", text, re.I)

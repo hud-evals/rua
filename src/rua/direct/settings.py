@@ -1,4 +1,4 @@
-"""Interface flags for direct control: one default each, set in code or by ``RUA_DC_<NAME>``."""
+"""Interface settings for direct control: one default each, set in code or by ``RUA_DC_<NAME>``."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-Flags = dict[str, Any]
+Settings = dict[str, Any]
 
 MAX_OBSERVED = 5
 
-FLAGS: Flags = {
+SETTINGS: Settings = {
     "path_density": "keyframes",
     "frame_history": (0.0,),
     "frame_unit": "steps",
@@ -35,47 +35,47 @@ _WORDS = {"1": True, "true": True, "yes": True, "on": True}
 _WORDS |= {"0": False, "false": False, "no": False, "off": False}
 
 
-def read_flags(
+def read_settings(
     overrides: Mapping[str, Any] | None = None, environ: Mapping[str, str] | None = None
-) -> Flags:
-    """Every flag: its ``overrides`` value, else ``RUA_DC_<NAME>`` in ``environ``, else its default.
+) -> Settings:
+    """Every setting: its ``overrides`` value, else ``RUA_DC_<NAME>`` in ``environ``, else default.
 
     ``environ`` is the process environment unless given. An unknown name or a value that does not
     parse raises a ``ValueError`` that names it.
     """
-    flags = resolve(FLAGS, "RUA_DC_", overrides, environ)
-    _check(flags)
-    return flags
+    settings = resolve(SETTINGS, "RUA_DC_", overrides, environ)
+    _check(settings)
+    return settings
 
 
 def resolve(
-    defaults: Flags,
+    defaults: Settings,
     prefix: str,
     overrides: Mapping[str, Any] | None = None,
     environ: Mapping[str, str] | None = None,
-) -> Flags:
-    """Each flag of ``defaults``: its ``overrides`` value, else ``<prefix><NAME>`` in ``environ``,
-    else its default, parsed as the type of its default."""
+) -> Settings:
+    """Each setting of ``defaults``: its ``overrides`` value, else ``<prefix><NAME>`` in
+    ``environ``, else its default, parsed as the type of its default."""
     overrides = dict(overrides or {})
     environ = os.environ if environ is None else environ
     for name in overrides:
         if name not in defaults:
-            raise ValueError(f"unknown flag {name!r}. The flags are {', '.join(defaults)}")
+            raise ValueError(f"unknown setting {name!r}. The settings are {', '.join(defaults)}")
     for variable in environ:
         if variable.startswith(prefix) and variable[len(prefix) :].lower() not in defaults:
-            raise ValueError(f"{variable} is not a flag. The flags are {', '.join(defaults)}")
-    flags: Flags = {}
+            raise ValueError(f"{variable} is not a setting. The settings are {', '.join(defaults)}")
+    settings: Settings = {}
     for name, default in defaults.items():
         variable = f"{prefix}{name.upper()}"
-        source = f"flag {name!r}"
+        source = f"setting {name!r}"
         value = overrides.get(name, default)
         if name not in overrides and variable in environ:
             source, value = f"{variable}={environ[variable]!r}", environ[variable]
         try:
-            flags[name] = _coerce(name, default, value)
+            settings[name] = _coerce(name, default, value)
         except ValueError as error:
             raise ValueError(f"{source}: {error}") from error
-    return flags
+    return settings
 
 
 def _coerce(name: str, default: object, value: Any) -> object:
@@ -101,9 +101,9 @@ def _coerce(name: str, default: object, value: Any) -> object:
     return type(default)(value)
 
 
-def _check(flags: Flags) -> None:
-    history = flags["frame_history"]
+def _check(settings: Settings) -> None:
+    history = settings["frame_history"]
     if not history or history[-1] != 0 or any(a >= b for a, b in pairwise(history)):
-        raise ValueError("flag 'frame_history': must increase and end at 0 (now)")
-    if flags["max_call_s"] <= 0 or flags["max_keyframes"] < 1:
-        raise ValueError("flags 'max_call_s' and 'max_keyframes' must be positive")
+        raise ValueError("setting 'frame_history': must increase and end at 0 (now)")
+    if settings["max_call_s"] <= 0 or settings["max_keyframes"] < 1:
+        raise ValueError("settings 'max_call_s' and 'max_keyframes' must be positive")

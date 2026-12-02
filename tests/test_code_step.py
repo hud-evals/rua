@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
-from rua.code import CodeControl, read_code_flags
+from rua.code import CodeControl, read_code_settings
 from rua.direct import Dim, Part, RobotSpec
 from rua.embodiments.yam import STATE_KEY, YamEmbodiment
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
@@ -62,10 +62,10 @@ class Slider:
 
 @asynccontextmanager
 async def fake_env(
-    sim: Arm, embodiment: Any, tmp_path: Path, flags: Mapping[str, Any]
+    sim: Arm, embodiment: Any, tmp_path: Path, settings: Mapping[str, Any]
 ) -> AsyncGenerator[tuple[Runner, CodeControl]]:
     """A fake robot with Code Control, one episode per ``run`` call."""
-    control = CodeControl(embodiment, flags=flags, workspace_root=tmp_path / "workspaces")
+    control = CodeControl(embodiment, settings=settings, workspace_root=tmp_path / "workspaces")
     async with sim_env(sim, "arm", control=control) as (env, endpoint):
 
         @env.template()
@@ -96,7 +96,7 @@ def wheels_sim() -> Arm:
 async def test_one_step_plays_exactly_one_tick_and_records_it(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, flags=STEP) as run:
+    async with code_env(world, tmp_path, settings=STEP) as run:
         agent, _ = await run(
             cell(
                 "z = robot.observe().state['arm']['pose']['z']\n"
@@ -125,7 +125,7 @@ async def test_each_step_and_move_of_a_cell_is_recorded_as_a_request_on_the_trac
         "    pass\n"
         "robot.move([{'t': 1.0, 'arm': {'z': z + 0.02}}]).steps"
     )
-    async with code_env(world, tmp_path, flags=STEP) as run:
+    async with code_env(world, tmp_path, settings=STEP) as run:
         agent, trace = await run(cell(code))
 
     assert replies(agent)[0].text.endswith("Out: 15")
@@ -148,7 +148,7 @@ async def test_a_step_over_the_speed_limit_raises_plays_nothing_and_names_the_la
         "    print(error.reason)\n"
         "robot.step({'arm': {'z': z + 0.03}}).step"
     )
-    async with code_env(world, tmp_path, flags=STEP) as run:
+    async with code_env(world, tmp_path, settings=STEP) as run:
         agent, _ = await run(cell(code))
 
     out = replies(agent)[0]
@@ -181,7 +181,7 @@ async def test_a_bad_step_raises_with_a_reason_and_plays_nothing(
         "except robot.MoveError as error:\n"
         "    print(type(error).__name__, error.reason)\n"
     )
-    async with code_env(world, tmp_path, flags=STEP) as run:
+    async with code_env(world, tmp_path, settings=STEP) as run:
         agent, _ = await run(cell(code))
 
     out = replies(agent)[0]
@@ -248,7 +248,7 @@ async def test_a_part_a_step_leaves_out_keeps_its_last_command(
         "robot.step({'arm': {'z': z + 0.002}})\n"
         "robot.step({})"
     )
-    async with code_env(world, tmp_path, flags=STEP) as run:
+    async with code_env(world, tmp_path, settings=STEP) as run:
         await run(cell(code))
 
     grips = [row[6] for row in world.actions]
@@ -276,8 +276,8 @@ async def test_a_velocity_part_keeps_its_velocity_after_the_cell_ends(
         "    robot.step({})\n"
         f"{ending}\n"
     )
-    flags = {"step": True, "cell_timeout_s": 2.0}
-    async with fake_env(sim, Wheels(), tmp_path, flags) as (run, control):
+    settings = {"step": True, "cell_timeout_s": 2.0}
+    async with fake_env(sim, Wheels(), tmp_path, settings) as (run, control):
         agent, _ = await run(cell(code), cell("robot.step({})\nrobot.observe().state"))
 
     vx = [row[0] for row in sim.actions]
@@ -303,8 +303,8 @@ async def test_a_cell_that_only_moves_and_times_out_leaves_a_velocity_part_at_it
     tmp_path: Path,
 ) -> None:
     sim = SlowWheels(contract("joint_pos", [-0.5, -2.0], [0.5, 2.0], ["vx", "wz"]))
-    flags = {"step": True, "cell_timeout_s": 1.0}
-    async with fake_env(sim, Wheels(), tmp_path, flags) as (run, _):
+    settings = {"step": True, "cell_timeout_s": 1.0}
+    async with fake_env(sim, Wheels(), tmp_path, settings) as (run, _):
         await run(cell("robot.move([{'t': 5.0, 'base': {'vx': 0.5}}])"))
 
     vx = [row[0] for row in sim.actions]
@@ -312,7 +312,7 @@ async def test_a_cell_that_only_moves_and_times_out_leaves_a_velocity_part_at_it
     assert vx[-1] == pytest.approx(vx[-2], abs=0.05)
 
 
-async def test_with_the_flag_off_there_is_no_step_and_the_manual_does_not_mention_it(
+async def test_with_the_setting_off_there_is_no_step_and_the_manual_does_not_mention_it(
     world: CodeWorld, tmp_path: Path
 ) -> None:
     async with code_env(world, tmp_path) as run:
@@ -329,17 +329,19 @@ async def test_with_the_flag_off_there_is_no_step_and_the_manual_does_not_mentio
     assert "robot.step" not in manual.text
 
 
-async def test_with_the_flag_on_the_manual_documents_step(world: CodeWorld, tmp_path: Path) -> None:
-    async with code_env(world, tmp_path, flags=STEP) as run:
+async def test_with_the_setting_on_the_manual_documents_step(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path, settings=STEP) as run:
         agent, _ = await run(cell("print(open('MANUAL.md').read())\n'step' in dir(robot)"))
 
     assert "## `robot.step`" in replies(agent)[0].text
     assert replies(agent)[0].text.endswith("Out: True")
 
 
-def test_the_flag_reads_rua_cc_step() -> None:
-    assert read_code_flags({}, {"RUA_CC_STEP": "1"})["step"] is True
-    assert read_code_flags({}, {})["step"] is False
+def test_the_setting_reads_rua_cc_step() -> None:
+    assert read_code_settings({}, {"RUA_CC_STEP": "1"})["step"] is True
+    assert read_code_settings({}, {})["step"] is False
 
 
 class Drive(Arm):
@@ -421,7 +423,7 @@ async def test_a_cell_lowers_the_hand_two_mm_a_tick_and_stops_within_three_ticks
     world: CodeWorld, tmp_path: Path
 ) -> None:
     pose = {"x": 0.2, "y": 0.2, "z": 0.1, **DOWN}
-    async with code_env(world, tmp_path, flags=STEP) as run:
+    async with code_env(world, tmp_path, settings=STEP) as run:
         agent, _ = await run(
             cell(f"robot.move([{{'t': 2.0, 'arm': {pose!r}, 'gripper': 0.0}}])"), cell(LOWER)
         )

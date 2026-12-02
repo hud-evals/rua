@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from hud.agents import create_agent
 from hud.types import AgentType
 
-from rua.code.flags import read_code_flags
+from rua.code.settings import read_code_settings
 from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported
 from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
 
@@ -21,10 +21,10 @@ if TYPE_CHECKING:
 
     from hud.agents import GatewayAgent
 
-    from rua.direct import Flags, RobotSpec
+    from rua.direct import RobotSpec, Settings
 
 
-def overview(flags: Flags, spec: RobotSpec) -> str:
+def overview(settings: Settings, spec: RobotSpec) -> str:
     """The system prompt: the tools, the robot spec, what a reply shows."""
     spaces = list(dict.fromkeys(part.space for part in spec.parts))
     paragraphs = [
@@ -45,7 +45,7 @@ def overview(flags: Flags, spec: RobotSpec) -> str:
         "at the cameras with `show` before you decide where to move. The tool `view_image` shows "
         "a saved image again.",
     ]
-    if flags["hybrid"]:
+    if settings["hybrid"]:
         paragraphs.append(
             "The tool `move` is also yours. It takes the keyframes `robot.move` takes and moves "
             "the robot the same way, and its reply has the robot's state and what the cameras "
@@ -53,12 +53,12 @@ def overview(flags: Flags, spec: RobotSpec) -> str:
             "starts where the other stopped. A `move` that is refused or vetoed comes back as a "
             "reply with its reason, and the robot does not move."
         )
-    if flags["notes"]:
+    if settings["notes"]:
         paragraphs.append(
             "Give each cell a short note saying what you see and why you chose it. When the "
             "task is finished, call `done` with a short reason. Moves are refused after that."
         )
-    if flags["hindsight"]:
+    if settings["hindsight"]:
         paragraphs.append(
             "After the task, call `hindsight` once to report what was difficult and what did "
             "not work."
@@ -70,7 +70,7 @@ def create_code_agent(
     model: str,
     *,
     spec: RobotSpec,
-    flags: Mapping[str, Any] | None = None,
+    settings: Mapping[str, Any] | None = None,
     max_turns: int,
     images_kept: int | None = 10,
     **kwargs: Any,
@@ -95,7 +95,7 @@ def create_code_agent(
         raise ValueError("images_kept must be at least 1, or None to keep every image")
     agent_type = _agent_type(model)
     options: dict[str, Any] = {
-        "system_prompt": overview(read_code_flags(flags), spec),
+        "system_prompt": overview(read_code_settings(settings), spec),
         "max_steps": max_turns,
     }
     if images_kept is not None:

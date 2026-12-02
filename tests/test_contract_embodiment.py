@@ -15,7 +15,7 @@ from hud import Task
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.direct import DirectControl, Flags
+from rua.direct import DirectControl, Settings
 from rua.embodiments.contract import ContractEmbodiment
 
 from .sims import Arm, ScriptedLLM, arm_env, contract, displace, move
@@ -25,10 +25,10 @@ XYZ = ["x", "y", "z"]
 
 
 async def drive(
-    sim: Arm, embodiment: ContractEmbodiment, *calls: Any, flags: Flags | None = None
+    sim: Arm, embodiment: ContractEmbodiment, *calls: Any, settings: Settings | None = None
 ) -> ScriptedLLM:
     agent = ScriptedLLM(*calls)
-    control = DirectControl(embodiment, flags=flags)
+    control = DirectControl(embodiment, settings=settings)
     async with arm_env(sim, control) as env:
         await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
     return agent

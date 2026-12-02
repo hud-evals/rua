@@ -14,7 +14,7 @@ CONSUMED = {
         "Content",
         "DirectControl",
         "Recording",
-        "FLAGS",
+        "SETTINGS",
         "Task",
         "Tick",
         "create_direct_agent",
@@ -22,7 +22,7 @@ CONSUMED = {
         "overview",
         "supports_image_turns",
     ],
-    "rua.code": ["CODE_FLAGS", "CodeControl", "create_code_agent", "read_code_flags"],
+    "rua.code": ["CODE_SETTINGS", "CodeControl", "create_code_agent", "read_code_settings"],
     "rua.sim": ["GymBridge", "RobotBridge", "RobotEndpoint", "attach_gym"],
     "rua.orientation": [
         "angular_distance",

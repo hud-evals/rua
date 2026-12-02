@@ -71,7 +71,7 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
   from rua.code import create_code_agent
 
   agent = create_code_agent(
-      "claude-sonnet-4-6", spec=embodiment.spec(), flags=control.code, max_turns=30
+      "claude-sonnet-4-6", spec=embodiment.spec(), settings=control.code, max_turns=30
   )
   ```
 
@@ -79,6 +79,6 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
 </Step>
 </Steps>
 
-Flags come from `RUA_CC_<NAME>` variables, or from the `flags` argument of `CodeControl(embodiment, flags=...)`, which wins. They are in the [reference](/reference/code-control#flags).
+Settings come from `RUA_CC_<NAME>` variables, or from the `settings` argument of `CodeControl(embodiment, settings=...)`, which wins. They are in the [reference](/reference/code-control#settings).
 
 The agent now has `python` and `view_image`, and replies as described in the [reference](/reference/code-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.

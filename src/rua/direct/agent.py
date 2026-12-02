@@ -13,7 +13,7 @@ from hud.agents import create_agent
 from hud.types import AgentType
 from hud.utils.gateway import resolve_gateway_model
 
-from rua.direct.flags import MAX_OBSERVED, read_flags
+from rua.direct.settings import MAX_OBSERVED, read_settings
 from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
 
 if TYPE_CHECKING:
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from hud.agents import GatewayAgent
 
-    from rua.direct import Flags, RobotSpec
+    from rua.direct import RobotSpec, Settings
 
 CLAUDE_MAX_IMAGES = 100
 
@@ -31,27 +31,27 @@ OPENAI_LIMITATION = (
 )
 
 
-def overview(flags: Flags, spec: RobotSpec) -> str:
+def overview(settings: Settings, spec: RobotSpec) -> str:
     """The system prompt: the one tool, the parts and spaces, the robot spec, what a reply shows."""
     spaces = list(dict.fromkeys(part.space for part in spec.parts))
     paragraphs = [
         "You control a robot through one tool, `move`. Each call moves the robot, then shows you "
         "the result. A call names body parts and gives numbers for each. The numbers of a part "
         "are always in the one space its line below states, so a call never names a space.",
-        _path(flags, spec),
+        _path(settings, spec),
         "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
         "This robot's parts, with each dimension's range and unit:\n" + "\n".join(part_lines(spec)),
         frames_text(spec),
-        _reply(flags),
+        _reply(settings),
         "A call that is refused or vetoed does not move the robot, and its reply says why. Read "
         "the reason and plan again.",
     ]
-    if flags["notes"]:
+    if settings["notes"]:
         paragraphs.append(
             "Give each call a short note saying what you see and why you chose it. When the "
             "task is finished, call `done` with a short reason. Moves are refused after that."
         )
-    if flags["hindsight"]:
+    if settings["hindsight"]:
         paragraphs.append(
             "After the task, call `hindsight` once to report what was difficult and what did "
             "not work."
@@ -66,7 +66,7 @@ def create_direct_agent(
     cameras: int,
     max_turns: int,
     image_turns: int | None = 10,
-    flags: Mapping[str, Any] | None = None,
+    settings: Mapping[str, Any] | None = None,
     **kwargs: Any,
 ) -> GatewayAgent:
     """A HUD gateway agent with the direct-control prompt, a turn cap and an image horizon.
@@ -80,7 +80,7 @@ def create_direct_agent(
     images Anthropic accepts in one request, so a longer horizon keeps the newest images only.
     Pass ``None`` to keep every image.
 
-    ``flags`` are the interface flags, resolved by ``read_flags``: pass the ones the env's
+    ``settings`` are the interface settings, resolved by ``read_settings``: pass the ones the env's
     ``DirectControl`` gets, so the prompt matches the tool.
 
     .. warning::
@@ -95,13 +95,13 @@ def create_direct_agent(
     if image_turns is not None and image_turns < 1:
         raise ValueError("image_turns must be at least 1, or None to keep every image")
     agent_type = _agent_type(model)
-    flags = read_flags(flags)
-    options: dict[str, Any] = {"system_prompt": overview(flags, spec), "max_steps": max_turns}
+    settings = read_settings(settings)
+    options: dict[str, Any] = {"system_prompt": overview(settings, spec), "max_steps": max_turns}
     if image_turns is not None:
         if agent_type is not AgentType.CLAUDE:
             raise ValueError(_unsupported(model, agent_type))
         per_reply = cameras * (
-            len(flags["frame_history"]) + (MAX_OBSERVED if flags["observe"] else 0)
+            len(settings["frame_history"]) + (MAX_OBSERVED if settings["observe"] else 0)
         )
         options["max_tool_result_images"] = min(image_turns * per_reply, CLAUDE_MAX_IMAGES)
         options["thinking"] = {"type": "adaptive"}
@@ -131,8 +131,8 @@ def _unsupported(model: str, agent_type: AgentType) -> str:
     )
 
 
-def _path(flags: Flags, spec: RobotSpec) -> str:
-    if flags["path_density"] == "per_tick":
+def _path(settings: Settings, spec: RobotSpec) -> str:
+    if settings["path_density"] == "per_tick":
         return (
             "A call carries a list of rows. Each row is one control step, played in order. "
             f"{motion_text(spec, 'row')} The robot may end a call short of its target."
@@ -147,10 +147,10 @@ def _path(flags: Flags, spec: RobotSpec) -> str:
     )
 
 
-def _reply(flags: Flags) -> str:
+def _reply(settings: Settings) -> str:
     cameras = (
         "every camera now"
-        if len(flags["frame_history"]) == 1
+        if len(settings["frame_history"]) == 1
         else "every camera at several recent moments, oldest first and ending with now"
     )
     return (
@@ -160,7 +160,7 @@ def _reply(flags: Flags) -> str:
         + (
             " A keyframe with observe set to true adds a snapshot of every camera at its t, "
             "captioned with that t."
-            if flags["observe"]
+            if settings["observe"]
             else ""
         )
     )

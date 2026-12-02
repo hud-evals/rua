@@ -17,7 +17,14 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.direct import FLAGS, DirectControl, Flags, create_direct_agent, overview, read_flags
+from rua.direct import (
+    SETTINGS,
+    DirectControl,
+    Settings,
+    create_direct_agent,
+    overview,
+    read_settings,
+)
 from rua.direct.agent import OPENAI_LIMITATION
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
@@ -34,7 +41,7 @@ CAMERAS = 2
 PLAYED = '{"status"'
 TURNS = 15
 SCRIPTED_MAX_TURNS = 37
-MOTION = read_flags({"frame_history": (-14.0, -7.0, 0.0)})
+MOTION = read_settings({"frame_history": (-14.0, -7.0, 0.0)})
 
 
 CATALOG = {"claude-test": "claude", "gpt-test": "openai"}
@@ -129,21 +136,21 @@ class FakeAnthropic:
 
 
 async def play(
-    tmp_path: Path, *, image_turns: int | None = 10, flags: Flags | None = None
+    tmp_path: Path, *, image_turns: int | None = 10, settings: Settings | None = None
 ) -> FakeAnthropic:
-    flags = flags or FLAGS
+    settings = settings or SETTINGS
     fake = FakeAnthropic()
     embodiment = YamEmbodiment("joint_abs")
     agent = create_direct_agent(
         "claude-test",
         spec=embodiment.spec(),
-        flags=flags,
+        settings=settings,
         cameras=CAMERAS,
         max_turns=TURNS + 5,
         image_turns=image_turns,
         model_client=fake,
     )
-    control = DirectControl(embodiment, flags=flags)
+    control = DirectControl(embodiment, settings=settings)
     async with arm_env(yam_sim(tmp_path), control, LIFT_TASK) as env:
         await rollout(HudTask(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
     return fake
@@ -151,27 +158,27 @@ async def play(
 
 def test_a_claude_agent_keeps_the_images_of_ten_turns() -> None:
     agent = create_direct_agent(
-        "claude-test", spec=SPEC, flags=FLAGS, cameras=CAMERAS, max_turns=SCRIPTED_MAX_TURNS
+        "claude-test", spec=SPEC, settings=SETTINGS, cameras=CAMERAS, max_turns=SCRIPTED_MAX_TURNS
     )
 
     assert agent.config.max_tool_result_images == 20
     assert agent.config.max_steps == SCRIPTED_MAX_TURNS
-    assert agent.config.system_prompt == overview(FLAGS, SPEC)
+    assert agent.config.system_prompt == overview(SETTINGS, SPEC)
     assert agent.config.thinking == {"type": "adaptive"}
 
 
 def test_motion_frames_triple_the_image_limit() -> None:
     agent = create_direct_agent(
-        "claude-test", spec=SPEC, flags=MOTION, cameras=CAMERAS, max_turns=5
+        "claude-test", spec=SPEC, settings=MOTION, cameras=CAMERAS, max_turns=5
     )
 
     assert agent.config.max_tool_result_images == 60
 
 
 def test_observed_keyframes_raise_the_image_limit_to_the_most_a_reply_carries() -> None:
-    flags = read_flags(dict(frame_history=(-14.0, 0.0), observe=True))
+    settings = read_settings(dict(frame_history=(-14.0, 0.0), observe=True))
     agent = create_direct_agent(
-        "claude-test", spec=SPEC, flags=flags, cameras=CAMERAS, max_turns=5, image_turns=5
+        "claude-test", spec=SPEC, settings=settings, cameras=CAMERAS, max_turns=5, image_turns=5
     )
 
     assert agent.config.max_tool_result_images == 5 * CAMERAS * (2 + 5)
@@ -181,7 +188,7 @@ def test_a_three_camera_observe_config_is_capped_at_the_claude_image_limit() -> 
     agent = create_direct_agent(
         "claude-test",
         spec=SPEC,
-        flags=read_flags(dict(observe=True)),
+        settings=read_settings(dict(observe=True)),
         cameras=3,
         max_turns=5,
         image_turns=10,
@@ -191,22 +198,22 @@ def test_a_three_camera_observe_config_is_capped_at_the_claude_image_limit() -> 
 
 
 @pytest.mark.parametrize(
-    ("flags", "cameras", "image_turns", "limit"),
+    ("settings", "cameras", "image_turns", "limit"),
     [
-        (FLAGS, 3, 10, 30),
+        (SETTINGS, 3, 10, 30),
         (MOTION, 3, 10, 90),
         (MOTION, 2, 10, 60),
-        (read_flags(dict(frame_history=(0.0,), observe=True)), 2, 8, 96),
-        (read_flags(dict(frame_history=(-30.0, -20.0, -10.0, -5.0, 0.0))), 2, 10, 100),
+        (read_settings(dict(frame_history=(0.0,), observe=True)), 2, 8, 96),
+        (read_settings(dict(frame_history=(-30.0, -20.0, -10.0, -5.0, 0.0))), 2, 10, 100),
     ],
 )
 def test_configs_within_the_claude_image_limit_are_unchanged(
-    flags: Flags, cameras: int, image_turns: int, limit: int
+    settings: Settings, cameras: int, image_turns: int, limit: int
 ) -> None:
     agent = create_direct_agent(
         "claude-test",
         spec=SPEC,
-        flags=flags,
+        settings=settings,
         cameras=cameras,
         max_turns=5,
         image_turns=image_turns,
@@ -227,15 +234,15 @@ def test_the_variables_reach_the_agent_and_the_control_alike(
     assert agent.config.max_tool_result_images == 60
     assert "recent moments" in agent.config.system_prompt
     assert "`hindsight`" in agent.config.system_prompt
-    assert control.flags["frame_history"] == (-14, -7, 0)
-    assert control.flags["hindsight"] is True
-    assert agent.config.system_prompt == overview(control.flags, SPEC)
+    assert control.settings["frame_history"] == (-14, -7, 0)
+    assert control.settings["hindsight"] is True
+    assert agent.config.system_prompt == overview(control.settings, SPEC)
 
 
 def test_the_image_limit_follows_the_cameras_and_the_frame_history() -> None:
-    flags = FLAGS
+    settings = SETTINGS
     agent = create_direct_agent(
-        "claude-test", spec=SPEC, flags=flags, cameras=3, max_turns=5, image_turns=4
+        "claude-test", spec=SPEC, settings=settings, cameras=3, max_turns=5, image_turns=4
     )
 
     assert agent.config.max_tool_result_images == 12
@@ -245,7 +252,7 @@ def test_no_image_horizon_leaves_the_limit_unset() -> None:
     agent = create_direct_agent(
         "claude-test",
         spec=SPEC,
-        flags=FLAGS,
+        settings=SETTINGS,
         cameras=CAMERAS,
         max_turns=5,
         image_turns=None,
@@ -257,7 +264,7 @@ def test_no_image_horizon_leaves_the_limit_unset() -> None:
 
 def test_an_openai_agent_is_refused_an_image_horizon_and_told_why() -> None:
     with pytest.raises(ValueError, match="server-side") as refused:
-        create_direct_agent("gpt-test", spec=SPEC, flags=FLAGS, cameras=CAMERAS, max_turns=5)
+        create_direct_agent("gpt-test", spec=SPEC, settings=SETTINGS, cameras=CAMERAS, max_turns=5)
 
     assert OPENAI_LIMITATION in str(refused.value)
     assert "image_turns=None" in str(refused.value)
@@ -267,24 +274,24 @@ def test_an_openai_agent_builds_without_an_image_horizon() -> None:
     agent = create_direct_agent(
         "gpt-test",
         spec=SPEC,
-        flags=FLAGS,
+        settings=SETTINGS,
         cameras=CAMERAS,
         max_turns=5,
         image_turns=None,
     )
 
     assert agent.config.max_steps == 5
-    assert agent.config.system_prompt == overview(FLAGS, SPEC)
+    assert agent.config.system_prompt == overview(SETTINGS, SPEC)
 
 
 def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> None:
-    for flags in (
-        FLAGS,
-        read_flags(dict(hindsight=True, settle=True)),
-        read_flags(dict(notes=False)),
-        read_flags(dict(observe=True)),
+    for settings in (
+        SETTINGS,
+        read_settings(dict(hindsight=True, settle=True)),
+        read_settings(dict(notes=False)),
+        read_settings(dict(observe=True)),
     ):
-        prompt = overview(flags, SPEC)
+        prompt = overview(settings, SPEC)
 
         assert str(SCRIPTED_MAX_TURNS) not in prompt
         assert not re.search(r"budget|\bturns?\b|limit|remaining|at most", prompt, re.I)
@@ -293,35 +300,35 @@ def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> 
 
 
 def test_done_is_in_the_prompt_only_when_notes_are_on() -> None:
-    assert "`done`" in overview(read_flags(dict(notes=True)), SPEC)
-    assert "`done`" not in overview(read_flags(dict(notes=False)), SPEC)
-    assert "`hindsight`" not in overview(FLAGS, SPEC)
-    assert "`hindsight`" in overview(read_flags(dict(hindsight=True)), SPEC)
+    assert "`done`" in overview(read_settings(dict(notes=True)), SPEC)
+    assert "`done`" not in overview(read_settings(dict(notes=False)), SPEC)
+    assert "`hindsight`" not in overview(SETTINGS, SPEC)
+    assert "`hindsight`" in overview(read_settings(dict(hindsight=True)), SPEC)
 
 
 def test_the_prompt_says_which_moments_the_cameras_show() -> None:
-    assert "every camera now." in overview(FLAGS, SPEC)
-    assert "recent moments" not in overview(FLAGS, SPEC)
+    assert "every camera now." in overview(SETTINGS, SPEC)
+    assert "recent moments" not in overview(SETTINGS, SPEC)
     assert "several recent moments, oldest first and ending with now" in overview(MOTION, SPEC)
 
 
 def test_the_prompt_mentions_observe_only_when_observe_is_on() -> None:
-    assert "observe" not in overview(FLAGS, SPEC)
+    assert "observe" not in overview(SETTINGS, SPEC)
     assert "observe set to true adds a snapshot of every camera at its t" in overview(
-        read_flags(dict(observe=True)), SPEC
+        read_settings(dict(observe=True)), SPEC
     )
 
 
 def test_the_prompt_follows_the_path_density() -> None:
-    assert "keyframe" in overview(FLAGS, SPEC)
-    assert "keyframe" not in overview(read_flags(dict(path_density="per_tick")), SPEC)
+    assert "keyframe" in overview(SETTINGS, SPEC)
+    assert "keyframe" not in overview(read_settings(dict(path_density="per_tick")), SPEC)
 
 
-@pytest.mark.parametrize(("flags", "per_turn"), [(FLAGS, 2), (MOTION, 6)])
+@pytest.mark.parametrize(("settings", "per_turn"), [(SETTINGS, 2), (MOTION, 6)])
 async def test_after_ten_turns_older_images_become_stubs_and_all_text_stays(
-    tmp_path: Path, flags: Flags, per_turn: int
+    tmp_path: Path, settings: Settings, per_turn: int
 ) -> None:
-    fake = await play(tmp_path, flags=flags)
+    fake = await play(tmp_path, settings=settings)
 
     last = fake.requests[TURNS]
     assert len(fake.requests) == TURNS + 1

@@ -45,9 +45,9 @@ def exists(path: str) -> bool:
     return Path(path).exists()
 
 
-async def read(flags: Mapping[str, Any], tmp_path: Path, *code: str) -> list[str]:
-    """What each cell printed, on a fresh episode under ``flags``."""
-    async with code_env(CodeWorld(), tmp_path, flags=flags) as run:
+async def read(settings: Mapping[str, Any], tmp_path: Path, *code: str) -> list[str]:
+    """What each cell printed, on a fresh episode under ``settings``."""
+    async with code_env(CodeWorld(), tmp_path, settings=settings) as run:
         agent, _ = await run(*(cell(source) for source in code))
     return [reply.text for reply in replies(agent)]
 
@@ -150,7 +150,7 @@ async def test_a_cell_can_write_and_reread_a_workspace_file_and_nothing_else(
         "print(failed)\n"
         "_ = open('/tmp/scratch', 'w').write('x')"
     )
-    async with code_env(world, tmp_path, flags=ON) as run:
+    async with code_env(world, tmp_path, settings=ON) as run:
         agent, _ = await run(cell(write), cell("print(open('data.txt').read())"))
 
     first, second = replies(agent)
@@ -164,8 +164,8 @@ async def test_a_cell_can_write_and_reread_a_workspace_file_and_nothing_else(
 async def test_a_cell_that_allocates_past_the_memory_cap_fails_and_the_next_cell_runs(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    flags = {"sandbox": "bwrap", "sandbox_memory_mb": 512}
-    async with code_env(world, tmp_path, flags=flags) as run:
+    settings = {"sandbox": "bwrap", "sandbox_memory_mb": 512}
+    async with code_env(world, tmp_path, settings=settings) as run:
         agent, _ = await run(
             cell("kept = 3\nblock = bytearray(2 * 1024**3)\nprint('allocated')"),
             cell("import numpy as np\nnp.ones(300 * 2**20)"),
@@ -185,7 +185,7 @@ async def test_a_cell_that_allocates_past_the_memory_cap_fails_and_the_next_cell
 async def test_a_cell_cannot_write_a_file_past_the_size_cap_or_lift_it(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    flags = {"sandbox": "bwrap", "sandbox_file_mb": 1}
+    settings = {"sandbox": "bwrap", "sandbox_file_mb": 1}
     lift = (
         "import resource\n"
         "try:\n"
@@ -194,7 +194,7 @@ async def test_a_cell_cannot_write_a_file_past_the_size_cap_or_lift_it(
         "except (ValueError, OSError) as exc:\n"
         "    print('held:', type(exc).__name__)"
     )
-    async with code_env(world, tmp_path, flags=flags) as run:
+    async with code_env(world, tmp_path, settings=settings) as run:
         agent, _ = await run(
             cell("open('big.bin', 'wb').write(bytes(3 * 2**20))"),
             cell("open('small.bin', 'wb').write(bytes(2**19))"),
@@ -211,7 +211,7 @@ async def test_a_cell_cannot_write_a_file_past_the_size_cap_or_lift_it(
 async def test_robot_move_works_inside_the_sandbox_and_the_result_records_bwrap(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, flags=ON, task=LIFT_TASK) as run:
+    async with code_env(world, tmp_path, settings=ON, task=LIFT_TASK) as run:
         agent, trace = await run(
             cell("import os\nos.getpid() < 100"),
             cell(
@@ -237,8 +237,8 @@ async def test_robot_move_works_inside_the_sandbox_and_the_result_records_bwrap(
 async def test_a_cell_over_the_timeout_is_interrupted_under_the_sandbox(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    flags = {"sandbox": "bwrap", "cell_timeout_s": 1.0}
-    async with code_env(world, tmp_path, flags=flags) as run:
+    settings = {"sandbox": "bwrap", "cell_timeout_s": 1.0}
+    async with code_env(world, tmp_path, settings=settings) as run:
         agent, _ = await run(cell("import time\nheight = 3\ntime.sleep(60)"), cell("height"))
 
     first, second = replies(agent)
@@ -249,7 +249,7 @@ async def test_a_cell_over_the_timeout_is_interrupted_under_the_sandbox(
 async def test_the_result_records_none_when_the_sandbox_is_off(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, flags=OFF) as run:
+    async with code_env(world, tmp_path, settings=OFF) as run:
         agent, _ = await run(cell("import os\nos.getpid() < 100"))
 
     assert replies(agent)[0].text == "Out: False"
@@ -279,7 +279,7 @@ def test_auto_falls_back_to_none_and_says_why_and_bwrap_refuses(no_bwrap: None) 
     assert control.sandbox_mode == "none"
     assert control.result_extra()["sandbox"] == "none"
     assert control.result_extra()["sandbox_fallback"] == "bubblewrap (bwrap) is not installed"
-    assert "sandbox_fallback" not in CodeControl(YamEmbodiment(), flags=OFF).result_extra()
+    assert "sandbox_fallback" not in CodeControl(YamEmbodiment(), settings=OFF).result_extra()
 
 
 def test_a_probe_that_fails_to_launch_is_reported_with_bubblewraps_own_words(

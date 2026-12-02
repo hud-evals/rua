@@ -32,11 +32,11 @@ from mcp.types import TextContent
 from rua.capabilities import RobotClient
 from rua.direct.cameras import describe_cameras
 from rua.direct.curve import Veto, through, too_fast
-from rua.direct.flags import read_flags
 from rua.direct.frames import Frame, FrameHistory
 from rua.direct.keyframes import Refusal, parse
 from rua.direct.recording import Recording, Tick
 from rua.direct.reply import Content, Outcome, render
+from rua.direct.settings import read_settings
 from rua.direct.settle import Settle, Verdict, at_rest
 from rua.direct.tools import (
     DONE_DESCRIPTION,
@@ -110,12 +110,12 @@ class DirectControl:
         self,
         embodiment: Embodiment,
         *,
-        flags: Mapping[str, Any] | None = None,
+        settings: Mapping[str, Any] | None = None,
         robot: str = "robot",
         name: str = "control",
     ) -> None:
         self.embodiment = embodiment
-        self.flags = read_flags(flags)
+        self.settings = read_settings(settings)
         self.robot = robot
         self.name = name
         self.timing = CallTiming()
@@ -150,7 +150,7 @@ class DirectControl:
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
         self.camera_text = describe_cameras(self._obs_space)
         self._spec = self.embodiment.spec()
-        self._max_ticks = max(1, math.ceil(self.flags["max_call_s"] * self._rate))
+        self._max_ticks = max(1, math.ceil(self.settings["max_call_s"] * self._rate))
         self._offsets = self._frame_offsets()
 
         server = FastMCP(name=self.name)
@@ -195,16 +195,16 @@ class DirectControl:
         self._history = None
 
     def _frame_offsets(self) -> list[int]:
-        """The flags' frame offsets as tick counts. Two offsets must not share a tick."""
-        history = self.flags["frame_history"]
-        if self.flags["frame_unit"] == "steps":
+        """The settings' frame offsets as tick counts. Two offsets must not share a tick."""
+        history = self.settings["frame_history"]
+        if self.settings["frame_unit"] == "steps":
             offsets = [round(offset) for offset in history]
         else:
             offsets = [round(offset * self._rate) for offset in history]
         if len(set(offsets)) < len(offsets):
             raise ValueError(
-                f"frame_history {history} in {self.flags['frame_unit']} gives the ticks {offsets} "
-                f"at {self._rate:g} Hz. Each offset needs its own tick."
+                f"frame_history {history} in {self.settings['frame_unit']} gives the ticks "
+                f"{offsets} at {self._rate:g} Hz. Each offset needs its own tick."
             )
         return offsets
 
@@ -220,13 +220,13 @@ class DirectControl:
         tools: list[Tool] = [
             _SchemaTool(
                 name="move",
-                description=describe(self._spec, self.flags, cameras=self.camera_text),
-                parameters=move_schema(self._spec, self.flags),
+                description=describe(self._spec, self.settings, cameras=self.camera_text),
+                parameters=move_schema(self._spec, self.settings),
                 fn=self._move,
                 refuse=self._refuse,
             )
         ]
-        if self.flags["notes"]:
+        if self.settings["notes"]:
             tools.append(
                 _SchemaTool(
                     name="done",
@@ -235,7 +235,7 @@ class DirectControl:
                     fn=self._done,
                 )
             )
-        if self.flags["hindsight"]:
+        if self.settings["hindsight"]:
             tools.append(
                 _SchemaTool(
                     name="hindsight",
@@ -307,7 +307,7 @@ class DirectControl:
                 outcome, rows, poses, wanted = self._plan(keyframes, note, obs, measured, invalid)
                 observed: dict[int, dict[str, NDArray[np.uint8]]] = {}
                 watch = None
-                if self.flags["settle"] and outcome.target is not None:
+                if self.settings["settle"] and outcome.target is not None:
                     watch = Settle(self._spec, outcome.target, self._rate)
                     watch.observe(self._spec.flatten(measured))
 
@@ -460,12 +460,12 @@ class DirectControl:
             spec=spec,
             start=start,
             held=held,
-            flags=self.flags,
+            settings=self.settings,
             rate=self._rate,
         )
         if isinstance(call, Refusal):
             return Outcome("refused", 0, 0.0, call.reason), nothing, None, frozenset()
-        curve = through(call, call.start, spec, self._rate, self.flags["path_density"])
+        curve = through(call, call.start, spec, self._rate, self.settings["path_density"])
         veto = too_fast(curve, spec)
         rows: Any = veto
         if veto is None:

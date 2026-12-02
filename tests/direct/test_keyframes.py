@@ -5,13 +5,13 @@ import math
 import numpy as np
 import pytest
 
-from rua.direct import FLAGS, Call, Refusal, parse, read_flags
+from rua.direct import SETTINGS, Call, Refusal, parse, read_settings
 from rua.orientation import euler_to_xyzw, xyzw_to_matrix
 from tests.direct.conftest import RATE, arm_spec, base_spec
 
 
-def run(keyframes, spec, start, flags=FLAGS, note=None):
-    return parse(keyframes, note, spec=spec, start=start, flags=flags, rate=RATE)
+def run(keyframes, spec, start, settings=SETTINGS, note=None):
+    return parse(keyframes, note, spec=spec, start=start, settings=settings, rate=RATE)
 
 
 def as_call(result) -> Call:
@@ -124,46 +124,46 @@ def test_any_finite_angle_is_accepted(spec, start):
 
 
 def test_per_tick_gives_one_tick_per_keyframe(spec, start):
-    flags = read_flags(dict(path_density="per_tick"))
+    settings = read_settings(dict(path_density="per_tick"))
     keyframes = [{"arm": {"x": 0.31}}, {"arm": {"x": 0.32}}, {"arm": {"x": 0.33}}]
-    call = as_call(run(keyframes, spec, start, flags))
+    call = as_call(run(keyframes, spec, start, settings))
     assert call.times == pytest.approx([1 / RATE, 2 / RATE, 3 / RATE])
 
 
 @pytest.mark.parametrize(
-    ("keyframes", "flags", "mention"),
+    ("keyframes", "settings", "mention"),
     [
-        ([], FLAGS, "empty"),
-        ([{"t": 1, "arm": {"x": float("nan")}}], FLAGS, "arm x"),
-        ([{"t": 1, "arm": {"z": float("inf")}}], FLAGS, "arm z"),
-        ([{"t": 1, "arm": {"x": "far"}}], FLAGS, "arm x"),
-        ([{"t": 1, "arm": 0.3}], FLAGS, "arm must be an object"),
-        ([{"t": 1, "gripper": {"grip": 1}}], FLAGS, "bare number"),
-        ([{"t": 1, "gripper": float("nan")}], FLAGS, "gripper grip"),
-        ([{"arm": {"x": 0.3}}], FLAGS, "keyframe 1: t is required"),
+        ([], SETTINGS, "empty"),
+        ([{"t": 1, "arm": {"x": float("nan")}}], SETTINGS, "arm x"),
+        ([{"t": 1, "arm": {"z": float("inf")}}], SETTINGS, "arm z"),
+        ([{"t": 1, "arm": {"x": "far"}}], SETTINGS, "arm x"),
+        ([{"t": 1, "arm": 0.3}], SETTINGS, "arm must be an object"),
+        ([{"t": 1, "gripper": {"grip": 1}}], SETTINGS, "bare number"),
+        ([{"t": 1, "gripper": float("nan")}], SETTINGS, "gripper grip"),
+        ([{"arm": {"x": 0.3}}], SETTINGS, "keyframe 1: t is required"),
         (
             [{"t": 1, "arm": {"x": 0.3}}, {"arm": {"x": 0.4}}],
-            FLAGS,
+            SETTINGS,
             "keyframe 2: t is required",
         ),
-        ([{"t": 0, "arm": {"x": 0.3}}], FLAGS, "t=0"),
-        ([{"t": 2, "arm": {"x": 0.3}}, {"t": 2, "arm": {"x": 0.4}}], FLAGS, "keyframe 2: t=2"),
-        ([{"t": -1, "arm": {"x": 0.3}}], FLAGS, "t=-1"),
-        ([{"t": 1, "arm": {"x": 0.3}}] * 3, read_flags(dict(max_keyframes=2)), "3 keyframes"),
-        ([{"t": 1, "arm": {"x": 5.0}}], FLAGS, "arm x=5"),
-        ([{"t": 1, "gripper": 1.5}], FLAGS, "gripper grip=1.5"),
-        ([{"t": 1, "arm": {"x": 0.3}}, {"t": 2, "arm": {"z": 0.7}}], FLAGS, "keyframe 2"),
+        ([{"t": 0, "arm": {"x": 0.3}}], SETTINGS, "t=0"),
+        ([{"t": 2, "arm": {"x": 0.3}}, {"t": 2, "arm": {"x": 0.4}}], SETTINGS, "keyframe 2: t=2"),
+        ([{"t": -1, "arm": {"x": 0.3}}], SETTINGS, "t=-1"),
+        ([{"t": 1, "arm": {"x": 0.3}}] * 3, read_settings(dict(max_keyframes=2)), "3 keyframes"),
+        ([{"t": 1, "arm": {"x": 5.0}}], SETTINGS, "arm x=5"),
+        ([{"t": 1, "gripper": 1.5}], SETTINGS, "gripper grip=1.5"),
+        ([{"t": 1, "arm": {"x": 0.3}}, {"t": 2, "arm": {"z": 0.7}}], SETTINGS, "keyframe 2"),
         (
             [{"t": 1, "arm": {"x": 0.3}}],
-            read_flags(dict(path_density="per_tick")),
+            read_settings(dict(path_density="per_tick")),
             "t is not allowed",
         ),
-        ([{"t": 1, "wrist": {"x": 0.3}}], FLAGS, "keyframe 1: unknown part 'wrist'"),
-        ([{"t": 1, "arm": {"wrist": 0.3}}], FLAGS, "keyframe 1: arm has no dimension 'wrist'"),
+        ([{"t": 1, "wrist": {"x": 0.3}}], SETTINGS, "keyframe 1: unknown part 'wrist'"),
+        ([{"t": 1, "arm": {"wrist": 0.3}}], SETTINGS, "keyframe 1: arm has no dimension 'wrist'"),
     ],
 )
-def test_bad_calls_are_refused_naming_the_fault(spec, start, keyframes, flags, mention):
-    result = run(keyframes, spec, start, flags)
+def test_bad_calls_are_refused_naming_the_fault(spec, start, keyframes, settings, mention):
+    result = run(keyframes, spec, start, settings)
     assert isinstance(result, Refusal)
     assert mention in result.reason
 
@@ -182,19 +182,19 @@ def test_a_base_velocity_outside_its_range_is_refused():
 
 
 def test_the_keyframe_cap_does_not_apply_per_tick(spec, start):
-    flags = read_flags(dict(path_density="per_tick", max_keyframes=2))
-    assert isinstance(run([{"arm": {"x": 0.3}}] * 5, spec, start, flags), Call)
+    settings = read_settings(dict(path_density="per_tick", max_keyframes=2))
+    assert isinstance(run([{"arm": {"x": 0.3}}] * 5, spec, start, settings), Call)
 
 
-def test_flags_default_to_one_frame_per_camera_and_ten_keyframes():
-    assert FLAGS["frame_history"] == (0,)
-    assert FLAGS["max_keyframes"] == 10
-    assert FLAGS["observe"] is False
+def test_settings_default_to_one_frame_per_camera_and_ten_keyframes():
+    assert SETTINGS["frame_history"] == (0,)
+    assert SETTINGS["max_keyframes"] == 10
+    assert SETTINGS["observe"] is False
 
 
 def test_observe_marks_keyframes_once_observe_is_on(spec, start):
     keyframes = [{"t": 1.0, "observe": True}, {"t": 2.0, "observe": None}, {"t": 3.0}]
-    call = as_call(run(keyframes, spec, start, read_flags({"observe": True})))
+    call = as_call(run(keyframes, spec, start, read_settings({"observe": True})))
     assert call.observe == (True, False, False)
     assert call.named == frozenset()
 
@@ -206,32 +206,32 @@ def test_observe_is_an_unknown_key_while_observe_is_off(spec, start):
 
 
 def test_observe_must_be_a_boolean(spec, start):
-    refusal = run([{"t": 1.0, "observe": 1}], spec, start, read_flags({"observe": True}))
+    refusal = run([{"t": 1.0, "observe": 1}], spec, start, read_settings({"observe": True}))
     assert isinstance(refusal, Refusal)
     assert refusal.reason == "keyframe 1: observe must be true, false or null, got 1."
 
 
 def test_at_most_five_keyframes_of_a_call_may_observe(spec, start):
-    flags = read_flags({"observe": True})
+    settings = read_settings({"observe": True})
     five = [{"t": i + 1.0, "observe": True} for i in range(5)]
-    assert as_call(run([*five, {"t": 6.0, "observe": False}], spec, start, flags))
-    refusal = run([*five, {"t": 6.0, "observe": True}], spec, start, flags)
+    assert as_call(run([*five, {"t": 6.0, "observe": False}], spec, start, settings))
+    refusal = run([*five, {"t": 6.0, "observe": True}], spec, start, settings)
     assert isinstance(refusal, Refusal)
     assert refusal.reason.startswith("keyframe 6: observe is set on more than 5 keyframes.")
 
 
 def test_a_variable_opts_into_observed_keyframes():
-    assert read_flags(environ={"RUA_DC_OBSERVE": "1"})["observe"] is True
+    assert read_settings(environ={"RUA_DC_OBSERVE": "1"})["observe"] is True
     with pytest.raises(ValueError, match="RUA_DC_OBSERVE='5'"):
-        read_flags(environ={"RUA_DC_OBSERVE": "5"})
+        read_settings(environ={"RUA_DC_OBSERVE": "5"})
 
 
 def test_a_variable_opts_into_motion_frames():
-    flags = read_flags(environ={"RUA_DC_FRAME_HISTORY": "-14,-7,0"})
-    assert flags["frame_history"] == (-14, -7, 0)
+    settings = read_settings(environ={"RUA_DC_FRAME_HISTORY": "-14,-7,0"})
+    assert settings["frame_history"] == (-14, -7, 0)
 
 
-def test_one_variable_per_flag_and_code_beats_the_variable():
+def test_one_variable_per_setting_and_code_beats_the_variable():
     environ = {
         "RUA_DC_PATH_DENSITY": "per_tick",
         "RUA_DC_FRAME_HISTORY": "-1, -0.5, 0",
@@ -244,7 +244,7 @@ def test_one_variable_per_flag_and_code_beats_the_variable():
         "RUA_DC_DESCRIBE_CAMERAS": "off",
         "RUA_DC_OBSERVE": "1",
     }
-    assert read_flags(environ=environ) == {
+    assert read_settings(environ=environ) == {
         "path_density": "per_tick",
         "frame_history": (-1.0, -0.5, 0.0),
         "frame_unit": "seconds",
@@ -256,10 +256,10 @@ def test_one_variable_per_flag_and_code_beats_the_variable():
         "describe_cameras": False,
         "observe": True,
     }
-    flags = read_flags({"notes": True, "max_call_s": 2}, environ)
-    assert flags["notes"] is True
-    assert flags["max_call_s"] == 2.0
-    assert flags["max_keyframes"] == 8
+    settings = read_settings({"notes": True, "max_call_s": 2}, environ)
+    assert settings["notes"] is True
+    assert settings["max_call_s"] == 2.0
+    assert settings["max_keyframes"] == 8
 
 
 @pytest.mark.parametrize(
@@ -276,9 +276,9 @@ def test_one_variable_per_flag_and_code_beats_the_variable():
         ({"max_keyframes": 0}, {}, "max_keyframes"),
     ],
 )
-def test_a_bad_flag_is_refused_naming_it(overrides, environ, mention):
+def test_a_bad_setting_is_refused_naming_it(overrides, environ, mention):
     with pytest.raises(ValueError, match=mention):
-        read_flags(overrides, environ)
+        read_settings(overrides, environ)
 
 
 def test_a_first_keyframe_at_t_zero_is_refused_with_the_reason(spec, start):
@@ -296,7 +296,7 @@ def test_a_grip_and_an_arm_the_call_sets_start_from_their_last_command(spec, sta
     held[[2, 6]] = [0.13, 1.0]
     keyframes = [{"t": 1.0, "arm": {"z": 0.2}, "gripper": 1.0}]
     call = as_call(
-        parse(keyframes, None, spec=spec, start=measured, held=held, flags=FLAGS, rate=RATE)
+        parse(keyframes, None, spec=spec, start=measured, held=held, settings=SETTINGS, rate=RATE)
     )
     assert call.start[6] == 1.0
     assert call.start[2] == 0.13

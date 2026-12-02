@@ -14,7 +14,7 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from PIL import Image
 
-from rua.direct import DirectControl, Flags
+from rua.direct import DirectControl, Settings
 from rua.embodiments.yam import STATE_KEY, Reference, YamEmbodiment
 from rua.embodiments.yam_sim import YamReach
 
@@ -91,7 +91,7 @@ async def drive(
     world: World,
     tmp_path: Path,
     *calls: tuple[str, dict[str, Any]] | Callable[[], None],
-    flags: Flags | None = None,
+    settings: Settings | None = None,
     task: Task | None = None,
     cube_xy: list[float] | None = None,
     reference: Reference = "ee_abs",
@@ -102,7 +102,7 @@ async def drive(
         return world.env
 
     agent = ScriptedLLM(*calls)
-    control = world.control = DirectControl(YamEmbodiment(reference), flags=flags)
+    control = world.control = DirectControl(YamEmbodiment(reference), settings=settings)
     async with arm_env(yam_sim(tmp_path, make), control, task) as env:
         args = {"cube_xy": cube_xy} if cube_xy else {}
         trace = await rollout(

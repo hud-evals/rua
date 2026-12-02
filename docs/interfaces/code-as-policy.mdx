@@ -17,7 +17,7 @@ Each call runs one cell. The reply has what the cell printed, its error if it ra
 | `python(code, note)` | Runs one cell in the episode's kernel. |
 | `view_image(path)` | Shows an image the kernel saved, by its path. |
 
-`done` and `hindsight` are direct control's own tools and work the same way. By default there is no `move` tool, and the agent moves the robot from inside a cell. With the `hybrid` flag on, the `move` tool of Direct Control is served beside `python`. See [Moves and code in one episode](#moves-and-code-in-one-episode).
+`done` and `hindsight` are direct control's own tools and work the same way. By default there is no `move` tool, and the agent moves the robot from inside a cell. With the `hybrid` setting on, the `move` tool of Direct Control is served beside `python`. See [Moves and code in one episode](#moves-and-code-in-one-episode).
 
 ## A kernel that lasts the episode
 
@@ -129,7 +129,7 @@ The agent sees an image only when a cell calls `show`, which puts it in the repl
 
 ## Moves and code in one episode
 
-Some motions need no code. With the `hybrid` flag on, the agent also has direct control's `move` tool, with the same keyframes, checks and replies, and the system prompt says so. The agent calls `move` for a motion that needs no code and `python` for the rest. Both play on the same robot and record to the same trace, and each starts where the other stopped. This call and cell lift the cube:
+Some motions need no code. With the `hybrid` setting on, the agent also has direct control's `move` tool, with the same keyframes, checks and replies, and the system prompt says so. The agent calls `move` for a motion that needs no code and `python` for the rest. Both play on the same robot and record to the same trace, and each starts where the other stopped. This call and cell lift the cube:
 
 ```python
 move(keyframes=[{"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15,
@@ -146,7 +146,7 @@ A part a move leaves out holds the value the last move set, whichever of the two
 
 ## Reacting between ticks
 
-`robot.move` plays a whole motion before it returns. For a controller that reads the state every tick, `robot.step(targets)` plays one control tick toward `targets` and returns. It is off by default: set the `step` flag, and without it `robot.step` does not exist. `targets` is one keyframe without `t`, in the same units. This cell lowers the hand 2 mm below where it measures it, tick by tick, until it is at 0.1 m:
+`robot.move` plays a whole motion before it returns. For a controller that reads the state every tick, `robot.step(targets)` plays one control tick toward `targets` and returns. It is off by default: set the `step` setting, and without it `robot.step` does not exist. `targets` is one keyframe without `t`, in the same units. This cell lowers the hand 2 mm below where it measures it, tick by tick, until it is at 0.1 m:
 
 ```python
 for _ in range(100):
@@ -202,4 +202,4 @@ if len(found):
 - **Long cells.** A cell that runs past `cell_timeout_s`, 300 s by default, is interrupted.
 - **Same open limits as direct control.** The agent is not told a budget, a turn count or a time limit. Dynamic scenes and reaction are open.
 
-For the setup, see the [guide](/guides/code-control). For every flag, see the [reference](/reference/code-control).
+For the setup, see the [guide](/guides/code-control). For every setting, see the [reference](/reference/code-control).

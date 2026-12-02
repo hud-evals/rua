@@ -124,7 +124,7 @@ class Stepper:
                 "a step takes no t. It plays one control tick, "
                 f"{1 / control.rate:.4g} s, toward the targets.",
             )
-        per_tick = {**control.flags, "path_density": "per_tick"}
+        per_tick = {**control.settings, "path_density": "per_tick"}
         schema = move_schema(control._spec, per_tick)["properties"]["keyframes"]["items"]  # noqa: SLF001
         try:
             validate(targets, schema)
@@ -167,9 +167,9 @@ class Stepper:
         """The setpoint row and the controller row for this tick, or a ``RequestError``."""
         control = self.control
         spec, rate = control._spec, control.rate  # noqa: SLF001
-        per_tick = {**control.flags, "path_density": "per_tick"}
+        per_tick = {**control.settings, "path_density": "per_tick"}
         call = parse(
-            [targets], None, spec=spec, start=previous, held=previous, flags=per_tick, rate=rate
+            [targets], None, spec=spec, start=previous, held=previous, settings=per_tick, rate=rate
         )
         if isinstance(call, Refusal):
             raise wire.RequestError("Refused", re.sub(r"^keyframe 1: ", "", call.reason))

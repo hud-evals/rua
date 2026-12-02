@@ -1,6 +1,6 @@
 """The optional hold after a call's last setpoint, until the robot has stopped.
 
-With ``flags["settle"]`` on, the call keeps sending its final row until every judged column is
+With ``settings["settle"]`` on, the call keeps sending its final row until every judged column is
 within tolerance, until the robot has rested short of it for a grace period, or until the hold
 cap. The tolerances are v0.1's: 1 mm, which is 0.4 degrees for a wrist and 0.023 degrees for a
 joint at the lever lengths below. Velocity and grip columns are not judged.

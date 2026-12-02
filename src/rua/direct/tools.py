@@ -6,11 +6,11 @@ import json
 import math
 from typing import TYPE_CHECKING, Any
 
-from rua.direct.flags import MAX_OBSERVED
+from rua.direct.settings import MAX_OBSERVED
 from rua.direct.spaces import SPACES
 
 if TYPE_CHECKING:
-    from rua.direct.flags import Flags
+    from rua.direct.settings import Settings
     from rua.direct.spaces import Dim, Part, RobotSpec, SpaceKind
 
 NOTE = "What you see in the frames and why you chose this. One or two plain sentences, or null."
@@ -37,7 +37,7 @@ def object_schema(properties: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def move_schema(spec: RobotSpec, flags: Flags) -> dict[str, Any]:
+def move_schema(spec: RobotSpec, settings: Settings) -> dict[str, Any]:
     """The ``move`` arguments. Parts and dimensions are optional and each also admits null.
 
     Null means hold, which lets a strict-mode client that forces every property required still
@@ -50,7 +50,7 @@ def move_schema(spec: RobotSpec, flags: Flags) -> dict[str, Any]:
         "additionalProperties": False,
     }
     array: dict[str, Any] = {"type": "array", "minItems": 1, "items": keyframe}
-    if flags["path_density"] == "keyframes":
+    if settings["path_density"] == "keyframes":
         keyframe["properties"] = {
             "t": {
                 "type": "number",
@@ -60,11 +60,11 @@ def move_schema(spec: RobotSpec, flags: Flags) -> dict[str, Any]:
             **keyframe["properties"],
         }
         keyframe["required"] = ["t"]
-        array["maxItems"] = flags["max_keyframes"]
-    if flags["observe"]:
+        array["maxItems"] = settings["max_keyframes"]
+    if settings["observe"]:
         keyframe["properties"]["observe"] = {"type": ["boolean", "null"], "description": OBSERVE}
     properties: dict[str, Any] = {"keyframes": array}
-    if flags["notes"]:
+    if settings["notes"]:
         properties["note"] = {"type": ["string", "null"], "description": NOTE}
     return {
         "type": "object",
@@ -74,9 +74,9 @@ def move_schema(spec: RobotSpec, flags: Flags) -> dict[str, Any]:
     }
 
 
-def describe(spec: RobotSpec, flags: Flags, *, cameras: str) -> str:
+def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
     """One line per part, the frames, the keyframe rules, and an example that names every part
-    type. ``cameras``, the words for where each camera is, follow the frames when the flag
+    type. ``cameras``, the words for where each camera is, follow the frames when the setting
     ``describe_cameras`` is on."""
     lines = [
         "Move the robot through timed keyframes, then return each part's measured state and "
@@ -87,9 +87,9 @@ def describe(spec: RobotSpec, flags: Flags, *, cameras: str) -> str:
         "",
         "Values: " + "; ".join(f"{space} is {MEANING[space]}" for space in _spaces(spec)) + ".",
         frames_text(spec),
-        *([cameras] if cameras and flags["describe_cameras"] else []),
-        _rules(spec, flags),
-        "Example: " + json.dumps(_example(spec, flags)),
+        *([cameras] if cameras and settings["describe_cameras"] else []),
+        _rules(spec, settings),
+        "Example: " + json.dumps(_example(spec, settings)),
     ]
     return "\n".join(lines)
 
@@ -215,34 +215,34 @@ def _spaces(spec: RobotSpec) -> list[SpaceKind]:
     return list(dict.fromkeys(part.space for part in spec.parts))
 
 
-def _rules(spec: RobotSpec, flags: Flags) -> str:
-    if flags["path_density"] == "keyframes":
+def _rules(spec: RobotSpec, settings: Settings) -> str:
+    if settings["path_density"] == "keyframes":
         timing = (
             "Each keyframe has t, the seconds from the call start, above 0 and increasing, "
             "and names parts. All parts share one clock, so everything named at one t arrives "
-            f"together. A call takes up to {flags['max_keyframes']} keyframes and plays at most "
-            f"{flags['max_call_s']:g} s of motion."
+            f"together. A call takes up to {settings['max_keyframes']} keyframes and plays at most "
+            f"{settings['max_call_s']:g} s of motion."
         )
     else:
         timing = (
             "Each keyframe names parts and plays as one control step, and t is not accepted. "
-            f"A call plays at most {flags['max_call_s']:g} s of motion."
+            f"A call plays at most {settings['max_call_s']:g} s of motion."
         )
     rules = [timing, motion_text(spec)]
     rules.append(
         "To pause, repeat a value at a later t. A call that asks for more speed or acceleration "
         "than the robot can give is vetoed, and the reply names the least time that works."
     )
-    if flags["observe"]:
-        rules.append(observe_text(flags))
-    if flags["notes"]:
+    if settings["observe"]:
+        rules.append(observe_text(settings))
+    if settings["notes"]:
         rules.append("Set note to what you see and why, or null.")
     return " ".join(rules)
 
 
-def observe_text(flags: Flags) -> str:
+def observe_text(settings: Settings) -> str:
     """What ``observe`` on a keyframe adds to the reply."""
-    if flags["path_density"] == "keyframes":
+    if settings["path_density"] == "keyframes":
         when = "at its t, captioned with that t"
         watch = "keyframes with only t and observe"
     else:
@@ -255,12 +255,12 @@ def observe_text(flags: Flags) -> str:
     )
 
 
-def _example(spec: RobotSpec, flags: Flags) -> list[dict[str, Any]]:
+def _example(spec: RobotSpec, settings: Settings) -> list[dict[str, Any]]:
     """Two keyframes: the first names the first part of every space, the second one dimension."""
     chosen: dict[str, Part] = {}
     for part in spec.parts:
         chosen.setdefault(part.space, part)
-    timed = flags["path_density"] == "keyframes"
+    timed = settings["path_density"] == "keyframes"
     first: dict[str, Any] = {"t": 2.0} if timed else {}
     first.update({part.name: _sample(part, 0) for part in chosen.values()})
     lead = next(iter(chosen.values()))

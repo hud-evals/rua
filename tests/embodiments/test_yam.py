@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from rua.code.yam_cameras import YamCameras
-from rua.direct import FLAGS, Call, Curve, Veto, parse, through, too_fast
+from rua.direct import SETTINGS, Call, Curve, Veto, parse, through, too_fast
 from rua.embodiments import assets
 from rua.embodiments.yam import (
     ARM_JOINTS,
@@ -32,7 +32,7 @@ def state(q, opening=GRIPPER_OPEN_M):
 def plan(yam, keyframes, measured):
     spec = yam.spec()
     start = spec.flatten(measured)
-    call = parse(keyframes, None, spec=spec, start=start, flags=FLAGS, rate=RATE)
+    call = parse(keyframes, None, spec=spec, start=start, settings=SETTINGS, rate=RATE)
     assert isinstance(call, Call), call
     return through(call, start, spec, RATE, "keyframes")
 
@@ -270,8 +270,8 @@ def test_reach_truncates_after_max_steps():
         env.reset()
     except Exception as error:
         pytest.skip(f"no OpenGL backend ({error})")
-    flags = [env.step(np.append(HOME_Q, 0.041))[3] for _ in range(3)]
-    assert flags == [False, False, True]
+    settings = [env.step(np.append(HOME_Q, 0.041))[3] for _ in range(3)]
+    assert settings == [False, False, True]
     env.close()
 
 

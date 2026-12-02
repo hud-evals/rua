@@ -159,7 +159,7 @@ async def code_env(
     world: CodeWorld,
     tmp_path: Path,
     *,
-    flags: Mapping[str, Any] | None = None,
+    settings: Mapping[str, Any] | None = None,
     task: Task | None = None,
     reference: Reference = "ee_abs",
     calibrated: bool = False,
@@ -181,7 +181,7 @@ async def code_env(
         cameras = YamCameras(lambda: cast("Logged", world.env), depth=depth)
     control = world.control = CodeControl(
         YamEmbodiment(reference),
-        flags=flags,
+        settings=settings,
         cameras=cameras,
         workspace_root=tmp_path / "workspaces",
     )

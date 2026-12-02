@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from rua.code import REQUESTS, manual_text, read_code_flags
+from rua.code import REQUESTS, manual_text, read_code_settings
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
 
@@ -175,7 +175,7 @@ print("moved", result.status)
     assert world.results[0]["robot_calls"]["rejected"] == 0
 
 
-async def test_with_the_flag_off_robot_preview_does_not_exist(
+async def test_with_the_setting_off_robot_preview_does_not_exist(
     world: CodeWorld, tmp_path: Path
 ) -> None:
     code = """
@@ -189,7 +189,7 @@ try:
 except robot.MoveError as error:
     print(error.reason)
 """
-    async with code_env(world, tmp_path, flags={"preview": False}) as run:
+    async with code_env(world, tmp_path, settings={"preview": False}) as run:
         agent, _ = await run(cell(code), cell("open('MANUAL.md').read()"))
 
     assert replies(agent)[0].text.splitlines() == [
@@ -198,19 +198,19 @@ except robot.MoveError as error:
         "the robot has no request 'preview'",
     ]
     assert "preview" not in replies(agent)[1].text
-    assert "preview" not in manual_text(read_code_flags({"preview": False}, {}))
-    assert "robot.preview(keyframes)" in manual_text(read_code_flags({}, {}))
+    assert "preview" not in manual_text(read_code_settings({"preview": False}, {}))
+    assert "robot.preview(keyframes)" in manual_text(read_code_settings({}, {}))
 
 
-async def test_the_flag_defaults_on_and_comes_from_rua_cc_preview() -> None:
-    assert read_code_flags({}, {})["preview"] is True
-    assert read_code_flags({}, {"RUA_CC_PREVIEW": "0"})["preview"] is False
-    assert read_code_flags({}, {"RUA_CC_PREVIEW": "yes"})["preview"] is True
-    assert read_code_flags({}, {"RUA_CP_PREVIEW": "0"})["preview"] is True
+async def test_the_setting_defaults_on_and_comes_from_rua_cc_preview() -> None:
+    assert read_code_settings({}, {})["preview"] is True
+    assert read_code_settings({}, {"RUA_CC_PREVIEW": "0"})["preview"] is False
+    assert read_code_settings({}, {"RUA_CC_PREVIEW": "yes"})["preview"] is True
+    assert read_code_settings({}, {"RUA_CP_PREVIEW": "0"})["preview"] is True
     with pytest.raises(ValueError, match=r"RUA_CC_PREVIEW='maybe'"):
-        read_code_flags({}, {"RUA_CC_PREVIEW": "maybe"})
+        read_code_settings({}, {"RUA_CC_PREVIEW": "maybe"})
     assert "preview" in REQUESTS
-    assert not REQUESTS["preview"].enabled(read_code_flags({"preview": False}, {}))
+    assert not REQUESTS["preview"].enabled(read_code_settings({"preview": False}, {}))
 
 
 async def test_the_python_tool_names_preview_only_when_it_is_served(
@@ -221,6 +221,6 @@ async def test_the_python_tool_names_preview_only_when_it_is_served(
     assert "`robot.preview(keyframes)`" in agent.descriptions["python"]
 
     (tmp_path / "b").mkdir()
-    async with code_env(CodeWorld(), tmp_path / "b", flags={"preview": False}) as run:
+    async with code_env(CodeWorld(), tmp_path / "b", settings={"preview": False}) as run:
         agent, _ = await run(cell("1"))
     assert "preview" not in agent.descriptions["python"]
