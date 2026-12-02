@@ -44,7 +44,7 @@ jobs:
             while IFS= read -r path; do
               case "$path" in
                 src/*) code=true ;;
-                docs/* | *.md | LICENSE) ;;
+                docs/* | *.md | LICENSE | .github/assets/*) ;;
                 *) code=true ;;
               esac
             done < <(git diff --name-only HEAD^1 HEAD)
