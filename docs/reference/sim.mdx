@@ -1,14 +1,14 @@
 ---
-title: "Environment"
-description: "Reference for rua.environment: RobotBridge, GymBridge, RobotEndpoint, attach_gym and wrap, with every hook, attribute, control call and default."
+title: "Sim"
+description: "Reference for rua.sim: RobotBridge, GymBridge, RobotEndpoint and attach_gym, with every hook, attribute, control call and default."
 icon: "cube"
 ---
 
-`rua.environment` serves a simulator. The guides are [Serving a gym env](/guides/serving-a-gym-env) and
+`rua.sim` serves a simulator. The guides are [Serving a gym env](/guides/serving-a-gym-env) and
 [Writing a bridge](/guides/writing-a-bridge).
 
 ```python
-from rua.environment import DirectControl, GymBridge, RobotBridge, RobotEndpoint, attach_gym, wrap
+from rua.sim import GymBridge, RobotBridge, RobotEndpoint, attach_gym
 ```
 
 `DirectControl` has [its own page](/reference/direct-control), and so has [`CodeControl`](/reference/code-control).
@@ -20,7 +20,7 @@ class RobotBridge(ABC):
     def __init__(self, *, host: str = "127.0.0.1", port: int = 0) -> None
 ```
 
-Serves a sim over the `robot` WebSocket (`openpi/0`) plus a JSON-RPC control channel. `host` and `port` are the
+Serves a sim over the `robot` WebSocket (`rua/0`) plus a JSON-RPC control channel. `host` and `port` are the
 WebSocket's address; port `0` binds an ephemeral port on `start()`.
 
 ### Hooks
@@ -105,7 +105,7 @@ attach_gym(env: hud.Environment, target: Any, *, name: str = "robot", **kwargs: 
 ```
 
 Serves `target` as the capability `name` on `env`. It builds a spawning `RobotEndpoint` for
-`python -m rua.environment.gym ...`, calls `endpoint.attach(env)`, and registers an `@env.initialize` hook that
+`python -m rua.sim.gym ...`, calls `endpoint.attach(env)`, and registers an `@env.initialize` hook that
 starts it and publishes every capability it reports, and an `@env.shutdown` hook that stops it.
 
 | `kwargs` key | Description |
@@ -135,7 +135,7 @@ The env server's handle on a sim process.
 
 | Construction | Mode |
 |--------------|------|
-| `RobotEndpoint(BridgeClass)` or `RobotEndpoint(instance)` | Spawns `python -m rua.environment.bridge <file>:<Class> [--init JSON]`. The class must be module-level. |
+| `RobotEndpoint(BridgeClass)` or `RobotEndpoint(instance)` | Spawns `python -m rua.sim.bridge <file>:<Class> [--init JSON]`. The class must be module-level. |
 | `RobotEndpoint.spawn(cmd, *, connect_timeout_s=900.0)` | Spawns `cmd`, which must print `HUD_SIM_PORT=<port>`. |
 | `RobotEndpoint.remote(host, port, *, connect_timeout_s=900.0)` | Attaches to a running sim's control channel. |
 
@@ -157,23 +157,3 @@ raise `TypeError`. `contract`, `metadata` and `num_envs` (when not 1) are sent t
 | `await release_claim()` | Free the current task session's slot if `result` never ran; up to 3 attempts of 10 s each. |
 
 Spawned sims inherit stderr; their stdout is forwarded line by line.
-
-## `wrap`
-
-```python
-wrap(
-    env: Any,
-    *,
-    job: str | None = None,
-    job_id: str | None = None,
-    task: str | None = None,
-    fps: int | None = None,
-    contract: str | Path | None = "contract.json",
-    record_indices: list[int] | None = None,
-)
-```
-
-Returns a traced wrapper with the same `reset` / `step` / `close` surface; other attributes pass through to
-`env`. It is a context manager, and closes itself at interpreter exit. The first `reset` loads or derives the
-contract and opens a [`JobRecorder`](/reference/telemetry#jobrecorder); every `step` records the observation,
-action, reward, done and success. See [Recording traces](/guides/recording-traces#wrap-any-gym-loop).

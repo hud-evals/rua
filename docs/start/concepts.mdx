@@ -1,13 +1,14 @@
 ---
 title: "Concepts"
-description: "The pieces of a rua robot rollout: the sim process and its bridge, the endpoint, the contract, slots and tokens, the openpi/0 wire, the agent loop, and telemetry."
+description: "The pieces of a rua robot rollout: the sim process and its bridge, the endpoint, the contract, slots and tokens, the rua/0 wire, the control interfaces, and telemetry."
 icon: "compass"
 mode: "wide"
 ---
 
-A rua rollout has two sides that meet at a WebSocket. The **environment side** runs the simulator and
-grades the episode. The **agent side** reads observations and sends actions. HUD's rollout engine sits above
-both: it starts the environment, runs a task template, hands the agent a `Run`, and records the reward.
+A rua rollout has two sides. The **environment side** runs the simulator, serves the robot to the agent as
+tools, and grades the episode. The **agent side** is a language model that calls those tools. HUD's rollout
+engine sits above both: it starts the environment, runs a task template, hands the agent a `Run`, and records
+the reward.
 
 ```mermaid
 flowchart LR
@@ -15,7 +16,9 @@ flowchart LR
         direction TB
         T["<b>task template</b><br/>sim.reset / sim.result"]
         E["<b>RobotEndpoint</b>"]
+        C["<b>DirectControl / CodeControl</b><br/>checked moves"]
         T --> E
+        E --- C
     end
 
     subgraph SIM["<b>sim process</b>"]
@@ -26,18 +29,16 @@ flowchart LR
     end
 
     subgraph AG["<b>agent</b>"]
-        direction TB
-        A["<b>RobotAgent</b>"]
-        M["<b>Adapter + Model</b>"]
-        A --> M
+        A["<b>LLM</b><br/>tool calls or code"]
     end
 
     E -->|"control channel<br/>(JSON-RPC)"| B
-    A <-->|"robot wire<br/>(openpi/0 WebSocket)"| B
+    C <-->|"robot wire<br/>(rua/0 WebSocket)"| B
+    A <-->|"mcp"| C
 
     classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
     classDef sim fill:#f7e3ee,stroke:#1a1511,stroke-width:1px,color:#1a1511;
-    class T,E,A,M node;
+    class T,E,C,A node;
     class B,G sim;
     style ENV fill:transparent,stroke:#a89a8c,stroke-width:1px;
     style SIM fill:transparent,stroke:#a89a8c,stroke-width:1px;
@@ -57,7 +58,7 @@ environment's process: the sim runs in a **sim process** of its own, wrapped in 
 | `step(action)` | Advance the sim by one tick with a batched action `[N, A]`. |
 | `get_observation()` | Return `(data, terminated)`: arrays with a leading `[N]` dim, and `[N]` booleans. |
 
-The bridge serves two things: the **robot wire**, a WebSocket agents connect to, and the **control channel**,
+The bridge serves two things: the **robot wire**, a WebSocket the controls connect to, and the **control channel**,
 a JSON-RPC link the environment uses to reset and grade episodes. When it serves (`bridge.serve()`), the
 calling thread becomes the sim thread and runs every hook, so a simulator that must own the main thread works.
 
@@ -81,7 +82,7 @@ it, or attaches to a **remote** one something else runs. Its calls map one-to-on
 ## The contract
 
 The **contract** is the env's self-description, published inside the `robot` capability. Both sides read it:
-the agent learns its spaces from it, and telemetry labels plots with it.
+the controls learn the robot's spaces from it, and telemetry labels plots with it.
 
 ```json
 {
@@ -105,12 +106,13 @@ claims one:
 
 - `sim.reset(...)` claims a slot and returns a **token** naming it. When every slot is free, the claim also
   resets the whole simulator; later claims join that batch, and must pass the same task args.
-- The agent sends the token as the first frame on the wire, which binds its connection to the slot.
+- A client sends the token as the first frame on the wire, which binds its connection to the slot.
 - `sim.result(token=...)` grades that slot and frees it. A freed slot is reused only once every slot is free
   again, so a batch always runs whole episodes together.
 
-A single-env bridge doesn't need the token: with exactly one claimed slot, a tokenless claim binds to it.
-A vectorized bridge does. The template passes the token to the agent through the task's bindings:
+A single-env bridge doesn't need the token: with exactly one claimed slot, a tokenless claim binds to it. Direct
+control and code control connect without one, so they drive single-env sims. A vectorized bridge needs the
+token, which a template can pass to a client that opens the wire itself through the task's bindings:
 
 ```python
 yield {"prompt": ep["prompt"], "bindings": {"robot": {"token": ep["token"]}}}
@@ -126,55 +128,31 @@ never sees it.
 
 ## The robot wire
 
-The robot capability speaks `openpi/0`: msgpack frames over a WebSocket, with numpy arrays encoded by
-openpi's codec. Unlike openpi, the **env is the server** and the agent dials in. The full frame sequence is in
-the [Capabilities reference](/reference/capabilities#the-wire).
+The robot capability speaks `rua/0`: msgpack frames over a WebSocket, with numpy arrays encoded as tagged
+maps. The **env is the server**, and the controls dial in. The full frame sequence is in the
+[Capabilities reference](/reference/capabilities#the-wire).
 
-Importing `rua` registers `RobotClient` as HUD's client for `openpi/0`, so `run.client.open("robot")` in any
-agent returns one.
-
-## The agent loop
-
-`RobotAgent` is a HUD agent that drives one episode:
-
-```mermaid
-flowchart LR
-    O["observation"] --> R["record it"]
-    R --> S{"should_stop?"}
-    S -->|yes| X["end"]
-    S -->|no| Q{"chunk queue<br/>empty?"}
-    Q -->|yes| I["adapt_observation<br/>model.ainfer<br/>adapt_chunk"]
-    I --> P
-    Q -->|no| P["pop one action<br/>adapt_action<br/>send it"]
-    P --> O
-
-    classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
-    class O,R,S,X,Q,I,P node;
-```
-
-The policy is asked for a **chunk** of `T` actions, which plays out **open-loop**, one action per tick, before
-the policy is asked again. `Adapter.chunk_size` shortens the horizon. The loop ends when the observation says
-`terminated`, or after `max_steps` ticks if you set a cap. See [Running a policy](/guides/running-a-policy).
+Importing `rua` registers `RobotClient` as HUD's client for `rua/0`, so `run.client.open("robot")` returns one.
+Direct control and code control hold the wire themselves, so the agent never opens it.
 
 ## Direct control
 
-`DirectControl` serves the same robot as one MCP `move` tool, so an LLM can drive it with keyframed moves. See [Direct Control](/interfaces/direct-control).
+`DirectControl` serves the robot as one MCP `move` tool, so an LLM can drive it with keyframed moves. It reads the sim over the wire, checks each move, plays it tick by tick and records it. See [Direct Control](/interfaces/direct-control).
 
 ## Code control
 
-`CodeControl` serves the same robot to an LLM that writes Python. A kernel lives for the episode, and the code moves the robot with `robot.move`, which takes the same keyframes and runs the same checks as `move`. See [Code Control](/interfaces/code-as-policy).
+`CodeControl` serves the robot to an LLM that writes Python. A kernel lives for the episode, and the code moves the robot with `robot.move`, which takes the same keyframes and runs the same checks as `move`. See [Code Control](/interfaces/code-as-policy).
 
 ## Telemetry
 
 Every run records onto its HUD trace as **robot steps**, tagged with the schema `hud.robot.step.v1`:
 
 - an **observation** step per tick, with labelled numeric state;
-- an **inference** step per chunk, with the `[T, A]` actions;
+- an **inference** step per request, with the rows it played and how it ended;
 - **video segments**, one H.264 stream per camera, in CMAF fragments.
 
-`RobotAgent` and `DirectControl` record automatically. `wrap` records any gym env you step yourself, with no
-HUD environment at all. Reporting needs `HUD_API_KEY`; without it, recording is a no-op. See
-[Recording traces](/guides/recording-traces).
+`DirectControl` and `CodeControl` record automatically. Reporting needs `HUD_API_KEY`; without it, recording is
+a no-op. See [Recording traces](/guides/recording-traces).
 
 ## The rua-bench interface
 

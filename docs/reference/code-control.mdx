@@ -1,17 +1,16 @@
 ---
 title: "Code Control"
-description: "Reference for rua.environment.code: CodeControl, its python and view_image tools, the robot and show names in the kernel, CodeSettings, the episode result, and create_code_agent."
+description: "Reference for rua.code: CodeControl, its python and view_image tools, the robot and show names in the kernel, CodeSettings, the episode result, and create_code_agent."
 icon: "code"
 ---
 
 `CodeControl` serves a robot to an agent that writes Python. The interface is [Code Control](/interfaces/code-as-policy) and the guide is [Code Control](/guides/code-control).
 
 ```python
-from rua.agents.code import create_code_agent
-from rua.environment.code import CodeControl, CodeSettings
+from rua.code import CodeControl, CodeSettings, create_code_agent
 ```
 
-Code Control is not part of `rua.environment` or `rua.agents`. Import it from the two modules above. Values are in metres, degrees and a grip from 0 (open) to 1 (closed), as in [Direct Control](/reference/direct-control).
+Values are in metres, degrees and a grip from 0 (open) to 1 (closed), as in [Direct Control](/reference/direct-control).
 
 ## `CodeControl`
 
@@ -197,7 +196,7 @@ Each camera's dict may hold `K`, `pose`, `frame`, `depth` and `depth_source`. `p
 
 A source that names a camera the robot does not have, a field that is not one of these, or a value of the wrong shape or kind makes `robot.observe()` raise a `ValueError` that names the camera.
 
-`rua.environment.code.yam_cameras.YamCameras(sim, depth=False)` is the source for the YAM reference sim. `sim` is the `YamReach`, or a function that returns it. It reads the sim in the same process and writes nothing to it, and renders depth only when `depth=True`. It needs `mujoco`, the `yam` extra, so `rua.environment.code` does not import it. An env whose sim runs in a spawned process needs another source.
+`rua.code.yam_cameras.YamCameras(sim, depth=False)` is the source for the YAM reference sim. `sim` is the `YamReach`, or a function that returns it. It reads the sim in the same process and writes nothing to it, and renders depth only when `depth=True`. It needs `mujoco`, the `yam` extra, so `rua.code` does not import it. An env whose sim runs in a spawned process needs another source.
 
 ### `preview`
 
@@ -378,7 +377,7 @@ Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Code Control's syste
 | `images_kept` | The images of the most recent turns that stay in the model's context. Older images are replaced by a text stub, and the agent gets them back with `view_image`. Default 10. `None` keeps every image. Must be at least 1. |
 | `kwargs` | Go to `hud.agents.create_agent`. |
 
-`images_kept` works with Claude agents only today. Any other agent type raises a `ValueError` unless `images_kept` is `None`. `rua.agents.code.overview(settings, spec)` returns the prompt alone.
+`images_kept` works with Claude agents only today. Any other agent type raises a `ValueError` unless `images_kept` is `None`. `rua.code.agent.overview(settings, spec)` returns the prompt alone.
 
 `examples/code_yam_llm.py` runs language-model episodes on the YAM sim and checks the result:
 

@@ -1,13 +1,13 @@
 ---
 title: "Telemetry"
-description: "Reference for rua.telemetry: TraceRecorder, JobRecorder, the video streamer and encoder, and the hud.robot.step.v1 observation, inference and video step schemas."
+description: "Reference for rua.telemetry: TraceRecorder, the video streamer and encoder, and the hud.robot.step.v1 observation, inference and video step schemas."
 icon: "chart-line"
 ---
 
 `rua.telemetry` records robot runs onto HUD traces. The guide is [Recording traces](/guides/recording-traces).
 
 ```python
-from rua.telemetry.recorder import JobRecorder, TraceRecorder, to_numpy
+from rua.telemetry.recorder import TraceRecorder, to_numpy
 from rua.telemetry.steps import ROBOT_STEP_SCHEMA, RobotStepSource
 from rua.telemetry.video import SegmentEncoder, VideoStreamer
 ```
@@ -52,47 +52,6 @@ Streams one trace's robot telemetry. The trace's lifecycle stays with the caller
 | `record_inference(chunk, *, tick, status=None, reason=None, played=None, started_at=None)` | One `[T, A]` chunk; a single action is a length-1 chunk. A direct-control request passes how it ended, and `started_at` so the step spans the request. |
 | `add_reward(reward)` | Add to the `reward` attribute. |
 | `close()` | Flush the video tails. Idempotent. |
-
-## `JobRecorder`
-
-```python
-JobRecorder(
-    name: str,
-    num_envs: int,
-    *,
-    record_indices: list[int] | None = None,
-    fps: int = 10,
-    seed: int | None = None,
-    group_id: str | None = None,
-    model: str | None = None,
-    job_id: str | None = None,
-    prompt: str | None = None,
-    action_names: list[str] | None = None,
-    state_names: dict[str, list[str]] | None = None,
-)
-```
-
-Records a vectorized env as one job of per-episode traces. Constructing it reports the job to the platform.
-
-| Argument | Description |
-|----------|-------------|
-| `name` | The job's name. |
-| `num_envs` | Slot count. |
-| `record_indices` | Slots that get traces; default the first `min(num_envs, 4)`. Out-of-range indices are dropped. |
-| `seed` | When set, trace ids are deterministic (UUIDv5 of job, slot, episode and seed), so re-uploads are idempotent. |
-| `group_id`, `model` | Reported on each trace. |
-| `job_id` | Record into an existing job. Must be a UUID, else `ValueError`. |
-| `prompt`, `action_names`, `state_names` | Passed to each trace's `TraceRecorder`. |
-
-| Member | Description |
-|--------|-------------|
-| `record(*, obs=None, frames=None, action=None, reward=None, done=None, success=None)` | One batched step. `done[i]` closes slot `i`'s trace (after recording its action, but not that step's post-reset observation) with reward `success[i]` when given, else the summed reward. |
-| `close_slots()` | Close every open trace. |
-| `close()` | `close_slots()`, then flush all telemetry. Also the context manager's exit. |
-| `extra_metadata` | Dict merged into each newly opened trace's metadata. |
-| `job_url` | Property: the job's page, `<HUD web URL>/jobs/<job_id>`. |
-
-Each trace's metadata holds `env_index`, `episode_index`, `seed`, and `success` when known.
 
 ## `to_numpy`
 

@@ -1,4 +1,4 @@
-"""Robot trace recording: numeric state, per-camera H.264 video, action chunks."""
+"""Robot trace recording: numeric state, per-camera H.264 video, and each request's action rows."""
 
 from __future__ import annotations
 
@@ -140,7 +140,7 @@ class TraceRecorder:
         played: int | None = None,
         started_at: datetime | None = None,
     ) -> None:
-        """Record one inference's ``[T, A]`` action chunk; a single action is a length-1 chunk.
+        """Record one request's ``[T, A]`` action rows; a single action is a length-1 chunk.
 
         A direct-control request passes how it ended, and ``started_at`` so the step spans the
         request; a refused or vetoed one has no rows.

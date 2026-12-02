@@ -11,7 +11,7 @@ the env in its own sim process, and grades each episode from what the env report
 ```python env.py
 from hud import Environment
 
-from rua.environment import attach_gym
+from rua.sim import attach_gym
 from sim import make_env
 
 env = Environment(name="reach")
@@ -25,7 +25,7 @@ async def reach(goal: float = 0.5, seed: int = 0):
     yield await sim.result()
 ```
 
-`attach_gym` returns the [`RobotEndpoint`](/reference/environment#robotendpoint) and registers its lifecycle on
+`attach_gym` returns the [`RobotEndpoint`](/reference/sim#robotendpoint) and registers its lifecycle on
 the environment: the sim process starts in `@env.initialize` and publishes its capabilities, stops in
 `@env.shutdown`, and a task that ends without calling `sim.result()` has its slot freed in
 `@env.task_teardown`. Nothing runs until the environment serves.
@@ -142,7 +142,7 @@ An env that exposes `num_envs` (or is a gymnasium `VectorEnv`) is **batched**: e
 ```python env.py
 from hud import Environment
 
-from rua.environment import attach_gym
+from rua.sim import attach_gym
 from sim import make_env
 
 env = Environment(name="reach-vec")
@@ -158,7 +158,7 @@ async def reach(goal: float = 0.5):
 
 Two things change from the single-env template:
 
-- The **token** goes to the agent through `bindings`, so its connection drives its own slot, and to
+- The **token** goes to the client through `bindings`, so its connection drives its own slot, and to
   `sim.result(token=...)`, so the right slot is graded.
 - Concurrent episodes must share **one environment placement** to share the sim. Run them with HUD's
   `Shared` runtime, at most `num_envs` wide:
@@ -168,13 +168,15 @@ from hud import Task, Taskset
 from hud.runtime import LocalRuntime, Shared
 
 job = await Taskset("reach-vec", [Task(env="reach-vec", id="reach")]).run(
-    ReachAgent(),
+    agent,
     runtime=Shared(LocalRuntime("env.py"), width=2),
     group=2,
     max_concurrent=2,
 )
 print([trace.reward for trace in job.traces])  # [1.0, 1.0]
 ```
+
+`agent` is any HUD agent that opens the `robot` capability and drives its slot with `RobotClient`. Direct control and code control hold one connection without a token, so they drive single-env sims.
 
 All slots in a batch share one reset, so concurrent claims must pass identical task args; a claim with
 different args raises `ValueError`. When no slot can be claimed, `sim.reset` retries until one can; a freed

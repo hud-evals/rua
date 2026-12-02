@@ -1,6 +1,6 @@
 ---
 title: "Introduction"
-description: "Introduction to rua: serve a robot simulator as a HUD environment, drive it with a policy or an LLM, and record every tick onto a replayable trace."
+description: "Introduction to rua: serve a robot simulator as a HUD environment, let an LLM drive it with checked moves, and record every tick onto a replayable trace."
 icon: "book"
 mode: "wide"
 ---
@@ -13,32 +13,29 @@ every agent needs: a controlled world it can act in, reset, and be graded in. Fo
 a **simulator**.
 
 A simulator speaks its own language: a gym-style `reset` / `step` loop, batched tensors, a fixed control
-rate. A policy speaks another: a vision-language-action (VLA) checkpoint expects its own image slots, its
-own state layout and its own action chunks. rua is the layer between them, built on
-[HUD](https://hud.ai)'s environment and rollout engine.
+rate. A language model speaks another: tool calls, text and images. rua is the layer between them, built on
+[HUD](https://hud.ai)'s environment and rollout engine. It serves the robot as tools, checks every move
+before it plays, and records the run.
 
 ```mermaid
 flowchart LR
     subgraph AG["<b>agent</b>"]
-        direction TB
-        P["<b>policy</b><br/>RobotAgent"]
-        L["<b>LLM</b><br/>tool calls"]
+        L["<b>LLM</b><br/>tool calls or code"]
     end
 
     subgraph EN["<b>robot environment</b>"]
         direction TB
-        DC["<b>DirectControl</b><br/>one move tool"]
+        DC["<b>DirectControl / CodeControl</b><br/>checked moves"]
         S["<b>simulator</b><br/>RobotBridge"]
-        DC --> S
+        DC -->|"rua/0 wire"| S
     end
 
-    P <-->|"openpi/0 wire"| S
     L <-->|"mcp"| DC
-    EN -->|"state, actions, video"| TR["<b>HUD trace</b>"]
+    EN -->|"state, requests, video"| TR["<b>HUD trace</b>"]
 
     classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
     classDef sim fill:#f7e3ee,stroke:#1a1511,stroke-width:1px,color:#1a1511;
-    class P,L,DC,TR node;
+    class L,DC,TR node;
     class S sim;
     style AG fill:transparent,stroke:#a89a8c,stroke-width:1px;
     style EN fill:transparent,stroke:#a89a8c,stroke-width:1px;
@@ -46,19 +43,18 @@ flowchart LR
 
 ## rua
 
-`rua` is a Python package with four parts:
+`rua` is a Python package with five parts:
 
-- **Environments** (`rua.environment`) serve a simulator as a HUD environment. `attach_gym` serves any
-  gym-style env; `RobotBridge` is the base class for a custom one. The sim runs in its own process, and the
-  HUD environment drives it through a `RobotEndpoint`.
-- **Agents** (`rua.agents`) drive a robot environment with a policy. `RobotAgent` runs an open-loop
-  action-chunk queue; a `Model` is the policy and an `Adapter` translates between the env's spaces and the
-  policy's. OpenPI and LeRobot policies are built in.
-- **Direct control** (`rua.environment.DirectControl`) serves the robot as one MCP `move` tool,
-  so an LLM can drive the same simulator.
-- **Code control** (`rua.environment.code.CodeControl`) serves it to an LLM that writes Python cells in a
-  kernel, with the same checked moves.
-- **Telemetry** (`rua.telemetry`) records each run onto its HUD trace: numeric state, action chunks, and
+- **Sim** (`rua.sim`) serves a simulator as a HUD environment. `attach_gym` serves any gym-style env;
+  `RobotBridge` is the base class for a custom one. The sim runs in its own process, and the HUD environment
+  drives it through a `RobotEndpoint`.
+- **Direct control** (`rua.direct`) serves the robot as one MCP `move` tool, so an LLM can drive the
+  simulator with timed keyframes. `create_direct_agent` builds an agent for it.
+- **Code control** (`rua.code`) serves it to an LLM that writes Python cells in a kernel, with the same checked
+  moves. `create_code_agent` builds an agent for it.
+- **Embodiments** (`rua.embodiments`) describe robots: the YAM arm with a MuJoCo sim, any robot from its
+  contract, and robots with several arms.
+- **Telemetry** (`rua.telemetry`) records each run onto its HUD trace: numeric state, every request, and
   per-camera H.264 video.
 
 It also ships the small **eval interface** for [rua-bench](https://pypi.org/project/rua-bench/) (`Robot`,
@@ -66,13 +62,13 @@ It also ships the small **eval interface** for [rua-bench](https://pypi.org/proj
 
 ## Reading the docs
 
-- [**Quickstart**](/start/quickstart) - install rua, serve a tiny simulator, and run a scripted policy against it.
+- [**Quickstart**](/start/quickstart) - install rua, serve a tiny simulator with direct control, and move it with a scripted agent.
 - [**Concepts**](/start/concepts) - the pieces of a robot rollout and how they talk to each other.
-- [**Guides**](/guides/serving-a-gym-env) - one page per workflow: serving a gym env, writing a bridge, running a policy, direct control, recording traces, and the rua-bench interface.
+- [**Guides**](/guides/serving-a-gym-env) - one page per workflow: serving a gym env, writing a bridge, direct and code control, recording traces, and the rua-bench interface.
 - [**Reference**](/reference/interface) - every public class, function and wire format, as the code defines it today.
 - [**FAQ**](/more/faq) - install questions and known rough edges.
 
 <Note>
-rua is at version `0.2.0` and in alpha. These pages describe what the code does today; where behavior is
+rua is at version `0.2.1` and in alpha. These pages describe what the code does today; where behavior is
 surprising or incomplete, the page says so.
 </Note>
