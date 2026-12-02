@@ -252,7 +252,8 @@ def test_hybrid_is_read_from_rua_cc_hybrid_and_a_bad_value_names_itself() -> Non
     assert CodeSettings().hybrid is False
     assert CodeSettings.from_env({"RUA_CC_HYBRID": "1"}).hybrid is True
     assert CodeSettings.from_env({"RUA_CC_HYBRID": "off"}).hybrid is False
-    assert CodeSettings.from_env({"RUA_DC_HYBRID": "1"}).hybrid is False
+    with pytest.raises(ValueError, match="RUA_DC_HYBRID"):
+        CodeSettings.from_env({"RUA_DC_HYBRID": "1"})
     with pytest.raises(ValueError, match="RUA_CC_HYBRID='maybe'"):
         CodeSettings.from_env({"RUA_CC_HYBRID": "maybe"})
 

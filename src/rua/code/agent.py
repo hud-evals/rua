@@ -51,12 +51,12 @@ def overview(settings: CodeSettings, spec: RobotSpec) -> str:
             "starts where the other stopped. A `move` that is refused or vetoed comes back as a "
             "reply with its reason, and the robot does not move."
         )
-    if settings.control.notes:
+    if settings.control["notes"]:
         paragraphs.append(
             "Give each cell a short note saying what you see and why you chose it. When the "
             "task is finished, call `done` with a short reason. Moves are refused after that."
         )
-    if settings.control.hindsight:
+    if settings.control["hindsight"]:
         paragraphs.append(
             "After the task, call `hindsight` once to report what was difficult and what did "
             "not work."

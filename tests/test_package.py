@@ -14,7 +14,7 @@ CONSUMED = {
         "Content",
         "DirectControl",
         "Recording",
-        "Settings",
+        "FLAGS",
         "Task",
         "Tick",
         "create_direct_agent",

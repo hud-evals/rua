@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 from hud.agents.openai.tools.strict_schema import ensure_strict_json_schema
 
-from rua.direct import Settings
+from rua.direct import Flags, read_flags
 from rua.embodiments.yam_sim import RATE
 
 from .sims import move
@@ -43,16 +43,16 @@ async def test_the_default_tools_are_move_and_done(world: World, tmp_path: Path)
 
 
 @pytest.mark.parametrize(
-    ("settings", "tools", "note"),
+    ("flags", "tools", "note"),
     [
-        (Settings(notes=False), {"move"}, False),
-        (Settings(hindsight=True), {"move", "done", "hindsight"}, True),
+        (read_flags(dict(notes=False)), {"move"}, False),
+        (read_flags(dict(hindsight=True)), {"move", "done", "hindsight"}, True),
     ],
 )
 async def test_each_flag_adds_or_drops_its_tools_and_the_note(
-    world: World, tmp_path: Path, settings: Settings, tools: set[str], note: bool
+    world: World, tmp_path: Path, flags: Flags, tools: set[str], note: bool
 ) -> None:
-    agent, _ = await drive(world, tmp_path, settings=settings)
+    agent, _ = await drive(world, tmp_path, flags=flags)
 
     assert agent.tools == tools
     assert ("note" in agent.schemas["move"]["properties"]) is note
@@ -93,7 +93,7 @@ async def test_the_description_says_once_which_camera_is_fixed_and_where(
 
 
 async def test_describe_cameras_off_leaves_the_cameras_out(world: World, tmp_path: Path) -> None:
-    agent, _ = await drive(world, tmp_path, settings=Settings(describe_cameras=False))
+    agent, _ = await drive(world, tmp_path, flags=read_flags(dict(describe_cameras=False)))
 
     assert "Cameras: " not in agent.descriptions["move"]
 

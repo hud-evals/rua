@@ -10,7 +10,7 @@ import pytest
 
 from rua.code import REQUESTS, CodeControl, CodeSettings, manual_text, sandbox
 from rua.code.agent import overview as code_overview
-from rua.direct import Settings, overview
+from rua.direct import FLAGS, overview
 from rua.embodiments.yam import YamEmbodiment
 
 from .code_rig import CodeWorld, cell, code_env, replies
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 def test_the_defaults_are_the_plans() -> None:
     assert dataclasses.asdict(CodeSettings()) == {
-        "control": dataclasses.asdict(Settings()),
+        "control": FLAGS,
         "sandbox": "auto",
         "sandbox_memory_mb": 4096,
         "sandbox_file_mb": 1024,
@@ -55,7 +55,7 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
     assert settings.cell_timeout_s == 90.0
     assert settings.output_chars == 5000
     assert settings.sandbox == "none"
-    assert settings.control.hindsight is True
+    assert settings.control["hindsight"] is True
 
 
 @pytest.mark.parametrize(
@@ -97,10 +97,10 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
     assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text
     assert "`python`" in text and "`done`" in text and "`MANUAL.md`" in text
     assert "`hindsight`" not in text
-    assert "`hindsight`" in code_overview(CodeSettings(control=Settings(hindsight=True)), spec)
-    assert "`done`" not in code_overview(CodeSettings(control=Settings(notes=False)), spec)
+    assert "`hindsight`" in code_overview(CodeSettings(control={"hindsight": True}), spec)
+    assert "`done`" not in code_overview(CodeSettings(control={"notes": False}), spec)
     assert not re.search(r"budget|\bturns?\b|remaining|time limit|simulated|wait", text, re.I)
-    assert overview(Settings(), spec) != text
+    assert overview(FLAGS, spec) != text
 
 
 async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_path: Path) -> None:
@@ -109,7 +109,7 @@ async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_pat
     assert "note" in agent.schemas["python"]["properties"]
 
     (tmp_path / "b").mkdir()
-    quiet = CodeSettings(control=Settings(notes=False))
+    quiet = CodeSettings(control={"notes": False})
     async with code_env(CodeWorld(), tmp_path / "b", settings=quiet) as run:
         agent, _ = await run(("python", {"code": "1"}))
     assert "note" not in agent.schemas["python"]["properties"]

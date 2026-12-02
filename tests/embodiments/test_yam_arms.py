@@ -10,7 +10,7 @@ import mujoco
 import numpy as np
 import pytest
 
-from rua.direct import Call, Settings, Veto, parse, through
+from rua.direct import FLAGS, Call, Veto, parse, through
 from rua.embodiments import yam
 from rua.embodiments.collision import Planned
 from rua.embodiments.composite import Composite
@@ -49,7 +49,7 @@ def realize(robot, *keyframes, state=HOME):
     measured = robot.measure(state)
     spec = robot.spec()
     start = spec.flatten(measured)
-    call = parse(list(keyframes), None, spec=spec, start=start, settings=Settings(), rate=RATE)
+    call = parse(list(keyframes), None, spec=spec, start=start, flags=FLAGS, rate=RATE)
     assert isinstance(call, Call), call
     return robot.realize(through(call, start, spec, RATE, "keyframes"), measured)
 
@@ -122,7 +122,7 @@ def test_a_hand_target_in_the_shared_frame_solves_as_the_same_target_in_the_arms
         None,
         spec=spec,
         start=start,
-        settings=Settings(),
+        flags=FLAGS,
         rate=RATE,
     )
     assert isinstance(call, Call)

@@ -88,7 +88,7 @@ becomes:
 Cameras: `front` is fixed in the world, about 1.00 m in front of the base and 0.50 m above it, looking back toward the base, level. `wrist` moves with the wrist. `head` is fixed above and behind the arms, looking forward at the table.
 ```
 
-A camera without `camera` is left out of the sentence. A `camera` object with an unknown field, a `pose` that is not rigid, a `pose` on a camera that moves, or neither `mount` nor `description` makes `DirectControl` raise a `ValueError` naming the feature when it starts. The sentence is `DirectControl.camera_text`; a subclass that rebuilds the `move` description passes it as `describe(spec, settings, cameras=control.camera_text)`, and `Settings.describe_cameras` decides whether it is shown.
+A camera without `camera` is left out of the sentence. A `camera` object with an unknown field, a `pose` that is not rigid, a `pose` on a camera that moves, or neither `mount` nor `description` makes `DirectControl` raise a `ValueError` naming the feature when it starts. The sentence is `DirectControl.camera_text`; a subclass that rebuilds the `move` description passes it as `describe(spec, control.flags, cameras=control.camera_text)`, and the `describe_cameras` flag decides whether it is shown.
 
 ## Labels with `order`
 

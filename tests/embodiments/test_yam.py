@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from rua.code.yam_cameras import YamCameras
-from rua.direct import Call, Curve, Settings, Veto, parse, through, too_fast
+from rua.direct import FLAGS, Call, Curve, Veto, parse, through, too_fast
 from rua.embodiments import assets
 from rua.embodiments.yam import (
     ARM_JOINTS,
@@ -32,7 +32,7 @@ def state(q, opening=GRIPPER_OPEN_M):
 def plan(yam, keyframes, measured):
     spec = yam.spec()
     start = spec.flatten(measured)
-    call = parse(keyframes, None, spec=spec, start=start, settings=Settings(), rate=RATE)
+    call = parse(keyframes, None, spec=spec, start=start, flags=FLAGS, rate=RATE)
     assert isinstance(call, Call), call
     return through(call, start, spec, RATE, "keyframes")
 

@@ -5,7 +5,7 @@
 
 The model comes from the HUD gateway. The agent gets ``overview`` as its prompt. A Claude agent
 keeps the images of its 10 most recent turns by default; other agents keep every image. Set
-``MUJOCO_GL=egl`` on a machine with no display. Settings come from ``RUA_DC_*`` variables.
+``MUJOCO_GL=egl`` on a machine with no display. Flags come from ``RUA_DC_*`` variables.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import tempfile
 from pathlib import Path
 from typing import Any, get_args
@@ -23,7 +22,7 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.direct import DirectControl, Settings, create_direct_agent, grade, supports_image_turns
+from rua.direct import DirectControl, create_direct_agent, grade, supports_image_turns
 from rua.embodiments.yam import Reference, YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK, YamReach, yam_contract
 from rua.sim import GymBridge, RobotEndpoint
@@ -39,7 +38,6 @@ async def run(
     **agent: Any,
 ) -> dict[str, Any]:
     """One episode. Returns ``success``, ``turns`` (the model's responses) and ``trace``."""
-    settings = Settings.from_env(os.environ)
     contract = Path(tempfile.mkdtemp()) / "contract.json"
     contract.write_text(json.dumps(yam_contract()))
     sim = GymBridge(YamReach, contract=contract)
@@ -48,7 +46,7 @@ async def run(
     env = Environment("arm")
     endpoint = RobotEndpoint.remote("127.0.0.1", server.sockets[0].getsockname()[1]).attach(env)
     embodiment = YamEmbodiment(reference)
-    control = DirectControl(embodiment, settings=settings)
+    control = DirectControl(embodiment)
     control.attach(endpoint)
 
     @env.initialize
@@ -70,7 +68,6 @@ async def run(
     agent_ = create_direct_agent(
         model,
         spec=embodiment.spec(),
-        settings=settings,
         cameras=CAMERAS,
         max_turns=turns,
         image_turns=image_turns,

@@ -250,7 +250,7 @@ class CodeControl(DirectControl):
     ) -> None:
         self.code = settings or CodeSettings()
         self.camera_source = cameras
-        super().__init__(embodiment, settings=self.code.control, robot=robot, name=name)
+        super().__init__(embodiment, flags=self.code.control, robot=robot, name=name)
         self.sandbox_mode = sandbox.resolve(self.code.sandbox)
         self.services = services.Services(self.code)
         self.sandbox_fallback = (
@@ -360,7 +360,7 @@ class CodeControl(DirectControl):
         properties: dict[str, Any] = {
             "code": {"type": "string", "description": "The cell: Python source."}
         }
-        if self.settings.notes:
+        if self.flags["notes"]:
             properties["note"] = {"type": ["string", "null"], "description": NOTE}
         return [
             _SchemaTool(
@@ -428,7 +428,7 @@ class CodeControl(DirectControl):
     def spec_payload(self) -> dict[str, Any]:
         """``robot.spec``: the move tool's text for the parts, and the parts as data."""
         text = "\n".join(
-            describe(self._spec, self.settings, cameras=self.camera_text).splitlines()[2:]
+            describe(self._spec, self.flags, cameras=self.camera_text).splitlines()[2:]
         )
         parts = {
             part.name: {

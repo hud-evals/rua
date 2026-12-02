@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal, get_args
 from urllib.parse import urlsplit
 
-from rua.direct.settings import Settings
+from rua.direct.flags import Flags, read_flags
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -25,11 +25,12 @@ _FALSE = frozenset({"0", "false", "no", "off"})
 class CodeSettings:
     """One field per ablation factor or open decision of Code Control.
 
-    ``control`` is direct control's own ``Settings``, used unchanged for the rules Code Control
-    reuses: notes, ``done``, ``hindsight`` and the keyframe limits.
+    ``control`` is direct control's interface flags, used unchanged for the rules Code Control
+    reuses: notes, ``done``, ``hindsight`` and the keyframe limits. It reads ``RUA_DC_<NAME>``
+    when built.
     """
 
-    control: Settings = field(default_factory=Settings)
+    control: Flags = field(default_factory=read_flags)
     sandbox: SandboxMode = "auto"
     sandbox_memory_mb: int = 4096
     sandbox_file_mb: int = 1024
@@ -57,7 +58,8 @@ class CodeSettings:
     service_retries: int = 2
 
     def __post_init__(self) -> None:
-        if self.control.observe:
+        object.__setattr__(self, "control", read_flags(self.control))
+        if self.control["observe"]:
             raise ValueError(
                 "control.observe must be off: a cell's reply carries no frames of a move, "
                 "so unset RUA_DC_OBSERVE for Code Control"
@@ -95,7 +97,7 @@ class CodeSettings:
     def from_env(cls, environ: Mapping[str, str]) -> CodeSettings:
         """Read ``RUA_CC_<FIELD>`` variables, and direct control's ``RUA_DC_`` ones into
         ``control``. An unset variable keeps its default."""
-        values: dict[str, object] = {"control": Settings.from_env(environ)}
+        values: dict[str, object] = {"control": read_flags(environ=environ)}
         for name, parse in _PARSERS.items():
             variable = f"RUA_CC_{name.upper()}"
             raw = environ.get(variable)

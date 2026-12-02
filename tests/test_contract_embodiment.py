@@ -7,7 +7,7 @@ the agent was told. Calls use degrees.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import numpy as np
 import pytest
@@ -15,23 +15,20 @@ from hud import Task
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.direct import DirectControl
+from rua.direct import DirectControl, Flags
 from rua.embodiments.contract import ContractEmbodiment
 
 from .sims import Arm, ScriptedLLM, arm_env, contract, displace, move
-
-if TYPE_CHECKING:
-    from rua.direct import Settings
 
 SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
 XYZ = ["x", "y", "z"]
 
 
 async def drive(
-    sim: Arm, embodiment: ContractEmbodiment, *calls: Any, settings: Settings | None = None
+    sim: Arm, embodiment: ContractEmbodiment, *calls: Any, flags: Flags | None = None
 ) -> ScriptedLLM:
     agent = ScriptedLLM(*calls)
-    control = DirectControl(embodiment, settings=settings)
+    control = DirectControl(embodiment, flags=flags)
     async with arm_env(sim, control) as env:
         await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
     return agent

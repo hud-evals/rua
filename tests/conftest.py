@@ -128,6 +128,13 @@ def hud_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> HudEnv:
     return HudEnv(monkeypatch, tmp_path)
 
 
+@pytest.fixture(autouse=True)
+def no_interface_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's ``RUA_DC_<NAME>`` variables do not reach a test."""
+    for name in [name for name in os.environ if name.startswith("RUA_DC_")]:
+        monkeypatch.delenv(name)
+
+
 @pytest.fixture(scope="session")
 def services_server() -> Iterator[FakeServices]:
     server = FakeServices()

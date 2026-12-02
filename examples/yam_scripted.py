@@ -6,7 +6,7 @@
 dimension a keyframe leaves out goes in as null. The arm's space is the optional third argument
 (default ``ee_abs``). The run writes ``replies.txt`` (one reply per
 call), ``actions.npy`` (every action row the sim was sent) and one PNG per returned image.
-Settings come from ``RUA_DC_*`` variables. Set ``MUJOCO_GL=egl`` on a machine with no display.
+Flags come from ``RUA_DC_*`` variables. Set ``MUJOCO_GL=egl`` on a machine with no display.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -23,7 +22,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, get_args
 import numpy as np
 from fastmcp import Client
 
-from rua.direct import DirectControl, Settings
+from rua.direct import DirectControl, read_flags
 from rua.embodiments.yam import Reference, YamEmbodiment
 from rua.embodiments.yam_sim import YamReach, yam_contract
 from rua.sim import GymBridge, RobotEndpoint
@@ -78,10 +77,7 @@ async def play(
     await sim.start()
     server = await sim.serve_control()
     endpoint = RobotEndpoint.remote("127.0.0.1", server.sockets[0].getsockname()[1])
-    control = DirectControl(
-        YamEmbodiment(reference),
-        settings=Settings.from_env(os.environ if environ is None else environ),
-    )
+    control = DirectControl(YamEmbodiment(reference), flags=read_flags(environ=environ))
     control.attach(endpoint)
     await endpoint.start()
     try:
