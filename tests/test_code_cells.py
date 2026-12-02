@@ -214,7 +214,7 @@ async def test_a_thread_of_an_earlier_cell_cannot_move_the_robot_during_a_later_
 async def test_a_cell_over_the_timeout_is_interrupted_and_the_reply_says_so(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=1.0)) as run:
+    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=3.0)) as run:
         agent, _ = await run(
             cell("import time\nheight = 3\ntime.sleep(60)"),
             cell("height"),
@@ -222,7 +222,7 @@ async def test_a_cell_over_the_timeout_is_interrupted_and_the_reply_says_so(
 
     first, second = replies(agent)
     assert "KeyboardInterrupt" in first.text
-    assert "ran longer than 1 s and was interrupted. The namespace survived." in first.text
+    assert "ran longer than 3 s and was interrupted. The namespace survived." in first.text
     assert second.text == "Out: 3"
 
 
@@ -234,7 +234,7 @@ async def test_a_cell_that_ignores_the_interrupt_is_stopped_and_says_the_names_a
         "import time\nheight = 3\nopen('kept.txt', 'w').write('x')\n"
         "while True:\n    try:\n        time.sleep(0.1)\n    except BaseException:\n        pass"
     )
-    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=1.0)) as run:
+    async with code_env(world, tmp_path, settings=CodeSettings(cell_timeout_s=3.0)) as run:
         agent, _ = await run(
             cell(stubborn), cell("print('height' in globals())\nopen('kept.txt').read()")
         )

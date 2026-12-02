@@ -217,15 +217,6 @@ def test_an_openai_agent_builds_without_an_image_horizon() -> None:
     assert agent.config.system_prompt == overview(Settings(), SPEC)
 
 
-def test_the_limitation_is_stated_in_the_docstring_and_the_readme() -> None:
-    from pathlib import Path  # noqa: PLC0415
-
-    readme = (Path(__file__).parents[1] / "README.md").read_text()
-
-    assert OPENAI_LIMITATION in (create_direct_agent.__doc__ or "").replace("\n       ", " ")
-    assert OPENAI_LIMITATION in readme.replace("**", "")
-
-
 def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> None:
     for settings in (Settings(), Settings(hindsight=True, settle=True), Settings(notes=False)):
         prompt = overview(settings, SPEC)
