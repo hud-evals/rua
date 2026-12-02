@@ -10,8 +10,7 @@ played. Three things differ from a call of the ``move`` tool.
   command and starts from the measured value.
 * A position part also gets an acceleration check, against the change of the previous step.
 * A part the step leaves out keeps its last command, and that includes a velocity part's
-  velocity. Where a cell ends, errors or times out, ``Stepper.brake`` ramps every velocity part
-  to zero at its ``max_accel``.
+  velocity, which also holds after the cell ends until a step or move changes it.
 """
 
 from __future__ import annotations
@@ -27,10 +26,10 @@ from jsonschema import ValidationError, validate
 
 from rua.capabilities import RobotClient
 from rua.code import wire
-from rua.direct.curve import Curve, through, too_fast
+from rua.direct.curve import through, too_fast
 from rua.direct.frames import FrameHistory
 from rua.direct.keyframes import Refusal, parse
-from rua.direct.settle import STOP_S, at_rest
+from rua.direct.settle import at_rest
 from rua.direct.tools import move_schema
 from rua.orientation import (
     euler_to_xyzw,
@@ -53,7 +52,6 @@ _STATUS: dict[str, RequestStatus] = {
     "EpisodeOver": "ended",
 }
 _ACCEL_SLACK = 1e-9
-_ZERO = 1e-9
 _UNITS = {"m": "m", "rad": "deg", "1": "grip"}
 _DONE = "you already called done. No more moves are accepted."
 _SPEED = re.compile(
@@ -68,7 +66,7 @@ async def serve_step(control: CodeControl, args: dict[str, Any]) -> dict[str, An
 
 
 class Stepper:
-    """The steps of one control: the check, the play and the cell-end brake.
+    """The steps of one control: the check and the play.
 
     ``before`` is the command ahead of the previous one, kept so the next step can read the
     previous step's velocity. It counts only while no other tick has been played since.
@@ -117,29 +115,6 @@ class Stepper:
             "t": ticks / control.rate,
             "ended": bool(obs["terminated"]),
         }
-
-    async def brake(self) -> list[str]:
-        """Ramp every velocity part to zero at its ``max_accel`` and wait for it to rest, as the
-        end of a ``move`` does. Returns a notice for the cell's reply if the robot could not be
-        braked."""
-        control = self.control
-        spec = control._spec  # noqa: SLF001
-        ramp = spec.velocity
-        if not ramp.any():
-            return []
-        try:
-            async with control._lock:  # noqa: SLF001
-                client = await RobotClient.connect(control._robot)  # noqa: SLF001
-                try:
-                    await self._ramp_down(client)
-                finally:
-                    await client.close()
-        except Exception as exc:
-            return [
-                f"The robot could not be braked at the end of the cell ({type(exc).__name__}: "
-                f"{exc}). Its velocity parts may still be moving."
-            ]
-        return []
 
     def _schema(self, targets: Any) -> None:
         control = self.control
@@ -265,68 +240,6 @@ class Stepper:
         )
         self._before = previous
         self._ticks = len(control.recording.ticks)
-
-    async def _ramp_down(self, client: RobotClient) -> None:
-        control = self.control
-        spec, rate = control._spec, control.rate  # noqa: SLF001
-        obs = await client.get_observation(privileged=True)
-        if obs["terminated"]:
-            return
-        await self._begin(obs)
-        start = spec.flatten(control.embodiment.measure(obs["data"]))
-        start[at_rest(spec, start)] = 0.0
-        pose = self._held(start)
-        if not self._counts():
-            # A move or a cancelled call played the last tick, so its command is unknown here:
-            # start from the velocity the robot has.
-            pose[spec.velocity] = start[spec.velocity]
-        extra = math.ceil(STOP_S * rate)
-        while not obs["terminated"]:
-            measured = control.embodiment.measure(obs["data"])
-            last = pose
-            if pose[spec.velocity].any():
-                pose = _slowed(spec, pose, rate)
-            elif extra <= 0 or at_rest(spec, spec.flatten(measured))[spec.velocity].all():
-                break
-            else:
-                extra -= 1
-            curve = _curve(pose, rate)
-            rows = control.embodiment.realize(curve, measured)
-            if not isinstance(rows, np.ndarray):
-                raise RuntimeError(rows.reason)
-            obs = await self._play(client, rows[0])
-            self._commit(last, pose)
-
-
-def _curve(pose: NDArray[np.float64], rate: float) -> Curve:
-    return Curve(
-        np.array([1 / rate]),
-        pose[None],
-        np.zeros(len(pose)),
-        1 / rate,
-        np.array([0.0, 1 / rate]),
-        np.zeros((1, len(pose))),
-    )
-
-
-def _slowed(spec: Any, pose: NDArray[np.float64], rate: float) -> NDArray[np.float64]:
-    """``pose`` one tick later with every velocity column slowed by its ``max_accel``. A linear
-    group's limit caps the norm of its change, so the group slows along its own direction."""
-    slowed = np.array(pose)
-    for part in spec.parts:
-        first = spec.slices[part.name].start
-        for i, dim in enumerate(part.dims):
-            if spec.velocity[first + i]:
-                value = pose[first + i]
-                left = abs(value) - dim.max_accel / rate
-                slowed[first + i] = math.copysign(left, value) if left > _ZERO else 0.0
-        for group, index in part.groups:
-            if group == "linear":
-                cols = [first + i for i in index]
-                size = float(np.linalg.norm(pose[cols]))
-                limit = part.dims[index[0]].max_accel / rate
-                slowed[cols] = pose[cols] * ((size - limit) / size if size - limit > _ZERO else 0.0)
-    return slowed
 
 
 def _limits(part: Part, first: int) -> list[tuple[list[int], float, str]]:

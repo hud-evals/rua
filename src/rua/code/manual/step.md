@@ -23,5 +23,5 @@ for _ in range(100):
   episode starts from the measured value.
 - A step that is not allowed raises `robot.Refused` or `robot.Vetoed` with a reason that names
   the largest change one step allows, and plays nothing. The robot keeps its last command.
-- When a cell ends, raises or is interrupted, every velocity part ramps down to zero as fast as
-  its acceleration limit allows, and the ticks that takes are part of that cell's reply.
+- A velocity part keeps its last velocity when a cell ends, raises or is interrupted, until a
+  later step or move changes it. To stop, step or move to velocity 0.

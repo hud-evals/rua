@@ -163,7 +163,7 @@ A step is checked like a move, one tick at a time, and a tick that is not allowe
 robot.Vetoed: arm: position changes by 0.202 m in one step, past the limit of 0.5 m/s. The largest change one step allows is 0.03333 m.
 ```
 
-The speed check compares with the previous command, not with where the robot is, so a robot that lags does not hide a jump. A part a step leaves out keeps its last command, including a base's velocity. When a cell ends, raises or is interrupted, every velocity part ramps to zero, so a cell never leaves a base moving. Those ticks are in that cell's reply.
+The speed check compares with the previous command, not with where the robot is, so a robot that lags does not hide a jump. A part a step leaves out keeps its last command, including a base's velocity. A velocity part keeps its last velocity after a cell ends, raises or is interrupted, until a later step or move changes it, so stop a base by commanding velocity 0.
 
 ## Pixels to world points
 

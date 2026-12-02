@@ -38,7 +38,6 @@ WINDOW_S = 0.25
 GRACE_S = 1.5
 HOLD_S = 3.0
 STOP_FRACTION = 0.05
-STOP_S = 1.0
 
 
 def at_rest(spec: RobotSpec, values: NDArray[np.float64]) -> NDArray[np.bool_]:

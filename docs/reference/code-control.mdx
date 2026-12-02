@@ -217,7 +217,7 @@ A failure of 2 to 4 raises `robot.Vetoed`. Its reason is worded for one tick and
 
 A part or dimension a step leaves out keeps its last command, and a velocity part keeps its last velocity until a step changes it. A step after `done` is refused, and a step after the episode has ended raises `robot.EpisodeOver`.
 
-When a cell ends, raises or is interrupted, every velocity part ramps to zero at its `max_accel` and the call waits for it to rest. The ticks that takes are part of that cell's `elapsed_s` and `steps`. If the robot cannot be braked, the reply says the velocity parts may still be moving. A robot with no velocity part has nothing to brake.
+A velocity part keeps its last velocity when a cell ends, raises or is interrupted, until a later step or move changes it. To stop, step or move to velocity 0. The simulator only advances while a step or move plays, so a held velocity resumes when the next one plays.
 
 ### Model services
 
