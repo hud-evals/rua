@@ -64,7 +64,7 @@ flowchart LR
 pip install rua
 ```
 
-rua needs Python 3.11 or 3.12. Optional extras: `pip install "rua[yam]"` adds MuJoCo for the YAM reference arm sim, and `rua[perception]` is reserved for the Code Control perception services, which turn on by URL and need nothing extra today. To try an unreleased commit, install `"rua @ git+https://github.com/hud-evals/rua.git@<sha>"`.
+rua needs Python 3.11 or 3.12. Optional extras: `pip install "rua[sim]"` adds MuJoCo for the YAM reference arm sim, and `rua[perception]` is reserved for the Code Control perception services, which turn on by URL and need nothing extra today. To try an unreleased commit, install `"rua @ git+https://github.com/hud-evals/rua.git@<sha>"`.
 
 ## Quickstart
 
@@ -211,7 +211,7 @@ The [examples](https://github.com/hud-evals/rua/tree/main/examples) run a MuJoCo
 ```
 
 ```bash
-pip install "rua[yam]"
+pip install "rua[sim]"
 python examples/yam_scripted.py calls.json out/   # writes replies.txt and camera PNGs
 python examples/yam_llm.py claude-sonnet-4-6      # one LLM episode on HUD, needs HUD_API_KEY
 ```

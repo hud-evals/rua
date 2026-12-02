@@ -32,7 +32,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-yam = ["mujoco>=3.2,<5"]
+sim = ["mujoco>=3.2,<5"]
 perception = []
 
 [project.urls]

@@ -196,7 +196,7 @@ Each camera's dict may hold `K`, `pose`, `frame`, `depth` and `depth_source`. `p
 
 A source that names a camera the robot does not have, a field that is not one of these, or a value of the wrong shape or kind makes `robot.observe()` raise a `ValueError` that names the camera.
 
-`rua.code.yam_cameras.YamCameras(sim, depth=False)` is the source for the YAM reference sim. `sim` is the `YamReach`, or a function that returns it. It reads the sim in the same process and writes nothing to it, and renders depth only when `depth=True`. It needs `mujoco`, the `yam` extra, so `rua.code` does not import it. An env whose sim runs in a spawned process needs another source.
+`rua.code.yam_cameras.YamCameras(sim, depth=False)` is the source for the YAM reference sim. `sim` is the `YamReach`, or a function that returns it. It reads the sim in the same process and writes nothing to it, and renders depth only when `depth=True`. It needs `mujoco`, the `sim` extra, so `rua.code` does not import it. An env whose sim runs in a spawned process needs another source.
 
 ### `preview`
 
