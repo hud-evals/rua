@@ -168,6 +168,54 @@ def test_motion_frames_triple_the_image_limit() -> None:
     assert agent.config.max_tool_result_images == 60
 
 
+def test_observed_keyframes_raise_the_image_limit_to_the_most_a_reply_carries() -> None:
+    settings = Settings(frame_history=(-14.0, 0.0), observe=True)
+    agent = create_direct_agent(
+        "claude-test", spec=SPEC, settings=settings, cameras=CAMERAS, max_turns=5, image_turns=5
+    )
+
+    assert agent.config.max_tool_result_images == 5 * CAMERAS * (2 + 5)
+
+
+def test_a_three_camera_observe_config_is_capped_at_the_claude_image_limit() -> None:
+    settings = Settings(observe=True)
+    agent = create_direct_agent(
+        "claude-test", spec=SPEC, settings=settings, cameras=3, max_turns=5, image_turns=10
+    )
+
+    assert 10 * settings.images_per_reply(3) == 180
+    assert agent.config.max_tool_result_images == 100
+
+
+@pytest.mark.parametrize(
+    ("settings", "cameras", "image_turns", "limit"),
+    [
+        (Settings(), 3, 10, 30),
+        (MOTION, 3, 10, 90),
+        (MOTION, 2, 10, 60),
+        (Settings(frame_history=(0.0,), observe=True), 2, 8, 96),
+        (Settings(frame_history=(-30.0, -20.0, -10.0, -5.0, 0.0)), 2, 10, 100),
+    ],
+)
+def test_configs_within_the_claude_image_limit_are_unchanged(
+    settings: Settings, cameras: int, image_turns: int, limit: int
+) -> None:
+    agent = create_direct_agent(
+        "claude-test",
+        spec=SPEC,
+        settings=settings,
+        cameras=cameras,
+        max_turns=5,
+        image_turns=image_turns,
+    )
+
+    assert (
+        agent.config.max_tool_result_images
+        == limit
+        == image_turns * settings.images_per_reply(cameras)
+    )
+
+
 def test_the_image_limit_follows_the_cameras_and_the_frame_history() -> None:
     settings = Settings(frame_history=(0.0,))
     agent = create_direct_agent(
@@ -216,7 +264,12 @@ def test_an_openai_agent_builds_without_an_image_horizon() -> None:
 
 
 def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> None:
-    for settings in (Settings(), Settings(hindsight=True, settle=True), Settings(notes=False)):
+    for settings in (
+        Settings(),
+        Settings(hindsight=True, settle=True),
+        Settings(notes=False),
+        Settings(observe=True),
+    ):
         prompt = overview(settings, SPEC)
 
         assert str(SCRIPTED_MAX_TURNS) not in prompt
@@ -236,6 +289,13 @@ def test_the_prompt_says_which_moments_the_cameras_show() -> None:
     assert "every camera now." in overview(Settings(), SPEC)
     assert "recent moments" not in overview(Settings(), SPEC)
     assert "several recent moments, oldest first and ending with now" in overview(MOTION, SPEC)
+
+
+def test_the_prompt_mentions_observe_only_when_observe_is_on() -> None:
+    assert "observe" not in overview(Settings(), SPEC)
+    assert "observe set to true adds a snapshot of every camera at its t" in overview(
+        Settings(observe=True), SPEC
+    )
 
 
 def test_the_prompt_follows_the_path_density() -> None:

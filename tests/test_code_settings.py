@@ -71,6 +71,11 @@ def test_a_bad_variable_names_itself(variable: str, value: str) -> None:
         CodeSettings.from_env({variable: value})
 
 
+def test_code_control_refuses_observed_moments_it_cannot_show() -> None:
+    with pytest.raises(ValueError, match="unset RUA_DC_OBSERVE for"):
+        CodeSettings.from_env({"RUA_DC_OBSERVE": "1"})
+
+
 def test_none_always_runs_as_none_and_auto_runs_as_what_resolves() -> None:
     assert (
         CodeControl(YamEmbodiment(), settings=CodeSettings(sandbox="none")).sandbox_mode == "none"

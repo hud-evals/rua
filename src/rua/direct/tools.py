@@ -6,6 +6,7 @@ import json
 import math
 from typing import TYPE_CHECKING, Any
 
+from rua.direct.settings import MAX_OBSERVED
 from rua.direct.spaces import SPACES
 
 if TYPE_CHECKING:
@@ -13,6 +14,7 @@ if TYPE_CHECKING:
     from rua.direct.spaces import Dim, Part, RobotSpec, SpaceKind
 
 NOTE = "What you see in the frames and why you chose this. One or two plain sentences, or null."
+OBSERVE = "true to also see every camera at this keyframe's t, or null."
 
 _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
 MEANING: dict[SpaceKind, str] = {
@@ -59,6 +61,8 @@ def move_schema(spec: RobotSpec, settings: Settings) -> dict[str, Any]:
         }
         keyframe["required"] = ["t"]
         array["maxItems"] = settings.max_keyframes
+    if settings.observe:
+        keyframe["properties"]["observe"] = {"type": ["boolean", "null"], "description": OBSERVE}
     properties: dict[str, Any] = {"keyframes": array}
     if settings.notes:
         properties["note"] = {"type": ["string", "null"], "description": NOTE}
@@ -229,9 +233,26 @@ def _rules(spec: RobotSpec, settings: Settings) -> str:
         "To pause, repeat a value at a later t. A call that asks for more speed or acceleration "
         "than the robot can give is vetoed, and the reply names the least time that works."
     )
+    if settings.observe:
+        rules.append(observe_text(settings))
     if settings.notes:
         rules.append("Set note to what you see and why, or null.")
     return " ".join(rules)
+
+
+def observe_text(settings: Settings) -> str:
+    """What ``observe`` on a keyframe adds to the reply."""
+    if settings.path_density == "keyframes":
+        when = "at its t, captioned with that t"
+        watch = "keyframes with only t and observe"
+    else:
+        when = "at its tick, captioned with its time from the call start"
+        watch = "rows with only observe"
+    return (
+        f"Set observe to true on a keyframe to also see every camera {when}. At most "
+        f"{MAX_OBSERVED} keyframes of a call may observe; a call with more is refused. To watch "
+        f"without moving, give {watch}."
+    )
 
 
 def _example(spec: RobotSpec, settings: Settings) -> list[dict[str, Any]]:

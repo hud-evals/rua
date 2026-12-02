@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from rua.direct.settings import MAX_OBSERVED
 from rua.direct.spaces import SPACES
 from rua.orientation import euler_to_xyzw, matrix_to_xyzw, xyzw_to_euler, xyzw_to_matrix
 
@@ -25,13 +26,15 @@ class Call:
     """A parsed call. ``targets`` are absolute, flat on the spec's columns, in metres and
     radians, one row per keyframe. ``start`` is where the curve begins: the held value (the last
     command, or the measured value before the first) for every column but an offset, which begins
-    at its measured value. ``named`` are the parts the call gave a value."""
+    at its measured value. ``named`` are the parts the call gave a value. ``observe`` marks the
+    keyframes whose motion the reply shows."""
 
     times: NDArray[np.float64]
     targets: NDArray[np.float64]
     start: NDArray[np.float64]
     named: frozenset[str]
     note: str | None
+    observe: tuple[bool, ...]
 
 
 @dataclass(frozen=True)
@@ -58,7 +61,8 @@ def parse(
     command, ``start`` by default) until a keyframe sets it. A column the call never sets stays
     at its held value for the whole call. Angles arrive in degrees and leave in radians. An
     offset part (``ee_delta``) is added to ``start``, not to the previous keyframe, so an offset
-    left out stays at the measured pose.
+    left out stays at the measured pose. ``observe`` is a keyframe key only when
+    ``settings.observe`` is on, and at most ``MAX_OBSERVED`` keyframes may set it.
     """
     held = np.array(start if held is None else held, dtype=np.float64)
     per_tick = settings.path_density == "per_tick"
@@ -77,13 +81,24 @@ def parse(
     named: set[str] = set()
     times: list[float] = []
     targets: list[NDArray[np.float64]] = []
+    observe: list[bool] = []
+    keys = {"t", "observe"} if settings.observe else {"t"}
 
     for number, keyframe in enumerate(keyframes, start=1):
         label = f"keyframe {number}"
-        unknown = sorted(set(keyframe) - set(parts) - {"t"})
+        unknown = sorted(set(keyframe) - set(parts) - keys)
         if unknown:
             return Refusal(
                 f"{label}: unknown part {unknown[0]!r}. The parts are {', '.join(parts)}."
+            )
+        watch = keyframe.get("observe")
+        if watch is not None and not isinstance(watch, bool):
+            return Refusal(f"{label}: observe must be true, false or null, got {watch!r}.")
+        observe.append(bool(watch))
+        if sum(observe) > MAX_OBSERVED:
+            return Refusal(
+                f"{label}: observe is set on more than {MAX_OBSERVED} keyframes. At most "
+                f"{MAX_OBSERVED} keyframes of a call may observe."
             )
         touched: set[int] = set()
         for part in spec.parts:
@@ -144,7 +159,7 @@ def parse(
     for row in rows:
         row[wraps] = previous[wraps] + _wrap(row[wraps] - previous[wraps])
         previous = row
-    return Call(np.array(times), rows, begin, frozenset(named), note)
+    return Call(np.array(times), rows, begin, frozenset(named), note, tuple(observe))
 
 
 def _assign(

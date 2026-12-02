@@ -7,7 +7,7 @@ import io
 import json
 import math
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import numpy as np
 from mcp.types import ImageContent, TextContent
@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 Content = list[TextContent | ImageContent]
 
+Status = Literal["completed", "cut_short", "refused", "vetoed", "ended", "observe_failed"]
+
 _VALUES: dict[SpaceKind, str] = {
     "ee_abs": "pose",
     "ee_delta": "pose",
@@ -36,6 +38,21 @@ _VALUES: dict[SpaceKind, str] = {
     "base_abs": "pose_odom",
 }
 _PLACES = {"m": 4, "rad": 1, "1": 2, "m/s": 4, "rad/s": 1}
+#: Base64 bytes of images a reply may carry once it has observed snapshots. Our own choice: the
+#: reply is one JSON body, which the MCP client reads whole, so mcp's 1 MiB cap on a streamed
+#: event does not apply. It stays under the model APIs' request limits (Claude 128 MB, OpenAI
+#: 512 MB) and under hud's 4 MiB telemetry batch.
+REPLY_IMAGE_BUDGET = 3 * 1024 * 1024
+#: Observed snapshots are JPEG at the largest of these scales that fits ``REPLY_IMAGE_BUDGET``.
+SNAPSHOT_SCALES = (1.0, 0.75, 0.5, 0.35, 0.25)
+SNAPSHOT_JPEG_QUALITY = 85
+
+
+class _Image(NamedTuple):
+    frame: Frame
+    data: str
+    mime: str
+    size: str
 
 
 @dataclass(frozen=True)
@@ -58,13 +75,34 @@ def render(
     report: Mapping[str, Mapping[str, Mapping[str, float]]],
     frames: Sequence[Frame],
     spec: RobotSpec,
+    observed: Sequence[Sequence[Frame]] = (),
 ) -> Content:
     """The reply: a JSON body with the status and every part's measured state, then each
-    camera frame after its caption. The parts the call named carry their gap to the target.
-    Readouts the report keys by a name that is not a part go under ``state``."""
-    body: dict[str, Any] = {"status": outcome.status}
-    if outcome.reason is not None:
-        body["reason"] = outcome.reason
+    camera frame after its caption, oldest first. The parts the call named carry their gap to
+    the target. Readouts the report keys by a name that is not a part go under ``state``.
+
+    ``observed`` are the observed keyframes' snapshots, each every camera at one tick, oldest
+    first. They are JPEG, scaled down together until the reply's images fit
+    ``REPLY_IMAGE_BUDGET``. When even the smallest scale does not fit, no snapshot is shown and
+    the status is ``observe_failed``, with the reason."""
+    images = [_Image(frame, _png(frame.pixels), "image/png", "") for frame in frames]
+    status, reason = outcome.status, outcome.reason
+    if observed:
+        encoded = _encode_snapshots(observed, sum(len(image.data) for image in images))
+        if encoded is None:
+            times = ", ".join(f"{snapshot[0].call_s:.2f}" for snapshot in observed)
+            status = "observe_failed"
+            reason = (
+                f"observe asked for {len(observed)} snapshots (t = {times} s) but they do not "
+                f"fit the {REPLY_IMAGE_BUDGET // 1024} KiB image budget of a reply even at "
+                f"{SNAPSHOT_SCALES[-1]:.0%} size, so none are shown. The call's own status was "
+                f"{outcome.status}. Observe fewer keyframes."
+            )
+        else:
+            images += encoded
+    body: dict[str, Any] = {"status": status}
+    if reason is not None:
+        body["reason"] = reason
     if outcome.settle is not None:
         body["settle"] = outcome.settle
     body["elapsed_s"] = round(outcome.seconds, 2)
@@ -81,14 +119,41 @@ def render(
     body["parts"] = parts
     if state := {name: values for name, values in report.items() if name not in spec.slices}:
         body["state"] = state
+    images.sort(key=lambda image: image.frame.offset_s)
     content: Content = [TextContent(type="text", text=json.dumps(body))]
-    for frame in frames:
-        content.append(TextContent(type="text", text=_caption(frame)))
-        content.append(ImageContent(type="image", data=_png(frame.pixels), mime_type="image/png"))
+    for image in images:
+        content.append(TextContent(type="text", text=_caption(image.frame, image.size)))
+        content.append(ImageContent(type="image", data=image.data, mime_type=image.mime))
     return content
 
 
-def _caption(frame: Frame) -> str:
+def _encode_snapshots(snapshots: Sequence[Sequence[Frame]], spent: int) -> list[_Image] | None:
+    """Every snapshot frame as JPEG at the largest scale that keeps the reply's images, with
+    ``spent`` base64 bytes already in it, within ``REPLY_IMAGE_BUDGET``. None when none fits."""
+    for scale in SNAPSHOT_SCALES:
+        encoded = [_jpeg(frame, scale) for snapshot in snapshots for frame in snapshot]
+        if spent + sum(len(image.data) for image in encoded) <= REPLY_IMAGE_BUDGET:
+            return encoded
+    return None
+
+
+def _jpeg(frame: Frame, scale: float) -> _Image:
+    picture = Image.fromarray(np.asarray(frame.pixels, dtype=np.uint8))
+    size = ""
+    if scale < 1.0:
+        width, height = round(picture.width * scale), round(picture.height * scale)
+        picture = picture.resize((width, height), Image.Resampling.LANCZOS)
+        size = f"{width}x{height}"
+    buffer = io.BytesIO()
+    picture.save(buffer, format="JPEG", quality=SNAPSHOT_JPEG_QUALITY)
+    return _Image(frame, base64.b64encode(buffer.getvalue()).decode(), "image/jpeg", size)
+
+
+def _caption(frame: Frame, size: str = "") -> str:
+    if frame.call_s is not None:
+        now = ", now" if frame.offset_s == 0 else ""
+        scaled = f", scaled to {size}" if size else ""
+        return f"camera {frame.camera} at t={frame.call_s:.2f} s of this call{now}{scaled}:"
     if frame.offset_s == 0:
         return f"camera {frame.camera}, now:"
     return f"camera {frame.camera} at {frame.offset_s:.2f} s:"

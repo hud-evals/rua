@@ -86,6 +86,31 @@ def test_the_keyframe_cap_and_t_follow_the_settings(spec):
     assert "note" not in move_schema(spec, Settings(notes=False))["properties"]
 
 
+def test_observe_is_in_the_schema_and_description_only_when_observe_is_on(spec):
+    assert "observe" not in keyframe_of(move_schema(spec, Settings()))["properties"]
+    assert "observe" not in describe(spec, Settings(), cameras="")
+
+    settings = Settings(observe=True)
+    schema = move_schema(spec, settings)
+    assert keyframe_of(schema)["properties"]["observe"]["type"] == ["boolean", "null"]
+    assert keyframe_of(schema)["required"] == ["t"]
+    validate({"keyframes": [{"t": 1.0, "observe": True}]}, schema)
+    with pytest.raises(ValidationError):
+        validate({"keyframes": [{"t": 1.0, "observe": "yes"}]}, schema)
+    strict = ensure_strict_json_schema(copy.deepcopy(schema))
+    validate(
+        {"keyframes": [{"t": 1.0, "arm": None, "gripper": None, "observe": None}], "note": None},
+        strict,
+    )
+    text = describe(spec, settings, cameras="")
+    assert "every camera at its t, captioned with that t" in text
+    assert "At most 5 keyframes of a call may observe" in text
+    assert "give keyframes with only t and observe" in text
+    assert "give rows with only observe" in describe(
+        spec, Settings(path_density="per_tick", observe=True), cameras=""
+    )
+
+
 def test_an_out_of_range_value_names_its_path(spec):
     call = {"keyframes": [{"t": 1}, {"t": 2, "arm": {"x": 0.95}}]}
     with pytest.raises(ValidationError) as caught:

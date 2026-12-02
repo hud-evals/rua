@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from hud.agents import create_agent
 from hud.types import AgentType
 
-from rua.direct.agent import _agent_type, _unsupported
+from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported
 from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
 
 if TYPE_CHECKING:
@@ -77,8 +77,8 @@ def create_code_agent(
 
     ``max_turns`` caps the model's turns. The prompt never mentions it. ``images_kept`` keeps
     that many of the most recent images and replaces older ones with a text stub, and every
-    text block stays. Older images come back through ``view_image``. Pass ``None`` to keep every
-    image.
+    text block stays. Older images come back through ``view_image``. The limit never exceeds
+    ``CLAUDE_MAX_IMAGES``. Pass ``None`` to keep every image.
 
     .. warning::
 
@@ -96,6 +96,6 @@ def create_code_agent(
     if images_kept is not None:
         if agent_type is not AgentType.CLAUDE:
             raise ValueError(_unsupported(model, agent_type).replace("image_turns", "images_kept"))
-        options["max_tool_result_images"] = images_kept
+        options["max_tool_result_images"] = min(images_kept, CLAUDE_MAX_IMAGES)
         options["thinking"] = {"type": "adaptive"}
     return create_agent(model, **{**options, **kwargs})

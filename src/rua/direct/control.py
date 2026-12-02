@@ -15,7 +15,7 @@ import math
 import socket
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -32,7 +32,7 @@ from mcp.types import TextContent
 from rua.capabilities import RobotClient
 from rua.direct.cameras import describe_cameras
 from rua.direct.curve import Veto, through, too_fast
-from rua.direct.frames import FrameHistory
+from rua.direct.frames import Frame, FrameHistory
 from rua.direct.keyframes import Refusal, parse
 from rua.direct.recording import Recording, Tick
 from rua.direct.reply import Content, Outcome, render
@@ -304,7 +304,8 @@ class DirectControl:
                 if len(history) == 0:
                     history.push(self._cameras_of(obs))
                 measured = self.embodiment.measure(obs["data"])
-                outcome, rows, poses = self._plan(keyframes, note, obs, measured, invalid)
+                outcome, rows, poses, wanted = self._plan(keyframes, note, obs, measured, invalid)
+                observed: dict[int, dict[str, NDArray[np.uint8]]] = {}
                 watch = None
                 if self.settings.settle and outcome.target is not None:
                     watch = Settle(self._spec, outcome.target, self._rate)
@@ -318,9 +319,12 @@ class DirectControl:
                     obs = await client.get_observation(privileged=True)
                     wire += time.perf_counter() - mark
                     await self._record(obs)
-                    history.push(self._cameras_of(obs))
+                    cameras = self._cameras_of(obs)
+                    history.push(cameras)
                     self._tick_recorded(obs)
                     played += 1
+                    if played in wanted:
+                        observed[played] = cameras
 
                 def flat() -> NDArray[np.float64]:
                     return self._spec.flatten(self.embodiment.measure(obs["data"]))
@@ -355,16 +359,44 @@ class DirectControl:
                 target=outcome.target,
                 settle=None if cut else verdict,
             )
+        frames, snapshots = self._frames(observed, played, history)
         self.record_request(first_tick, sent, outcome.status, outcome.reason, started_at)
         reply = render(
             outcome,
             self.embodiment.measure(obs["data"]),
             self.embodiment.report(obs["data"]),
-            history.pick(self._rate),
+            frames,
             self._spec,
+            snapshots,
         )
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
+
+    def _frames(
+        self,
+        observed: Mapping[int, Mapping[str, NDArray[np.uint8]]],
+        played: int,
+        history: FrameHistory,
+    ) -> tuple[list[Frame], list[list[Frame]]]:
+        """The history frames and the observed snapshots, each tick once. A history frame of an
+        observed tick carries the snapshot's call time."""
+        rate = self._rate
+        frames = [
+            replace(frame, call_s=tick / rate)
+            if (tick := played - round(-frame.offset_s * rate)) in observed
+            else frame
+            for frame in history.pick(rate)
+        ]
+        shown = {played - age for age in history.ages()}
+        snapshots = [
+            [
+                Frame(camera, (tick - played) / rate, pixels, call_s=tick / rate)
+                for camera, pixels in cameras.items()
+            ]
+            for tick, cameras in sorted(observed.items())
+            if tick not in shown
+        ]
+        return frames, snapshots
 
     def record_request(
         self,
@@ -405,16 +437,17 @@ class DirectControl:
         obs: dict[str, Any],
         measured: Mapping[str, NDArray[np.float64]],
         invalid: str | None = None,
-    ) -> tuple[Outcome, NDArray[np.float64], NDArray[np.float64] | None]:
-        """The outcome if nothing plays, the rows to play, and the setpoint at each row."""
+    ) -> tuple[Outcome, NDArray[np.float64], NDArray[np.float64] | None, frozenset[int]]:
+        """The outcome if nothing plays, the rows to play, the setpoint at each row, and the
+        ticks (counted from 1) nearest the observed keyframes' times."""
         nothing = np.zeros((0, 0))
         idle = Outcome("completed", 0, 0.0)
         if self.recording.done_reason is not None:
-            return Outcome("refused", 0, 0.0, _DONE_REFUSAL), nothing, None
+            return Outcome("refused", 0, 0.0, _DONE_REFUSAL), nothing, None, frozenset()
         if invalid is not None:
-            return Outcome("refused", 0, 0.0, invalid), nothing, None
+            return Outcome("refused", 0, 0.0, invalid), nothing, None, frozenset()
         if obs["terminated"]:
-            return idle, nothing, None
+            return idle, nothing, None, frozenset()
         spec = self._spec
         start = spec.flatten(measured)
         start[at_rest(spec, start)] = 0.0
@@ -431,16 +464,21 @@ class DirectControl:
             rate=self._rate,
         )
         if isinstance(call, Refusal):
-            return Outcome("refused", 0, 0.0, call.reason), nothing, None
+            return Outcome("refused", 0, 0.0, call.reason), nothing, None, frozenset()
         curve = through(call, call.start, spec, self._rate, self.settings.path_density)
         veto = too_fast(curve, spec)
         rows: Any = veto
         if veto is None:
             rows = self.embodiment.realize(curve, measured)
         if isinstance(rows, Veto):
-            return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None
+            return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None, frozenset()
         planned = Outcome("completed", 0, 0.0, named=call.named, target=curve.poses[-1])
-        return planned, np.asarray(rows), curve.poses
+        wanted = frozenset(
+            max(1, round(t * self._rate))
+            for t, watched in zip(call.times, call.observe, strict=True)
+            if watched
+        )
+        return planned, np.asarray(rows), curve.poses, wanted
 
     async def _open_recording(self, obs: dict[str, Any]) -> None:
         if self._recorder is None and (trace_id := get_mcp_trace_id()) is not None:
