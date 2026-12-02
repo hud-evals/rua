@@ -52,10 +52,11 @@ import numpy as np
 from PIL import Image
 
 from rua.code import wire
+from rua.code.flags import served_services
 
 if TYPE_CHECKING:
     from rua.code.control import CodeControl
-    from rua.code.settings import CodeSettings
+    from rua.direct.flags import Flags
 
 MAX_ANSWER_BYTES = 512 << 20
 RETRIED_STATUS = frozenset({429, 500, 502, 503, 504})
@@ -128,8 +129,9 @@ def _detail(error: urllib.error.HTTPError) -> str:
 class Services:
     """The configured model services of one control, and learned depth's cache."""
 
-    def __init__(self, settings: CodeSettings) -> None:
-        self.settings = settings
+    def __init__(self, flags: Flags) -> None:
+        self.flags = flags
+        self.urls = served_services(flags)
         self._depth: dict[str, tuple[bytes, np.ndarray]] = {}
 
     def reset(self) -> None:
@@ -138,15 +140,15 @@ class Services:
 
     async def call(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
         """The answer of the service ``name`` to ``payload``, as a dict."""
-        timeout_s = self.settings.service_timeout_s
+        timeout_s = self.flags["service_timeout_s"]
         try:
             answer = await asyncio.wait_for(
                 asyncio.to_thread(
                     post_json,
-                    self.settings.services[name],
+                    self.urls[name],
                     payload,
                     timeout_s=timeout_s,
-                    retries=self.settings.service_retries,
+                    retries=self.flags["service_retries"],
                 ),
                 timeout=timeout_s + 1.0,
             )
@@ -280,7 +282,7 @@ async def serve_track(control: CodeControl, args: dict[str, Any]) -> dict[str, A
 async def add_learned_depth(control: CodeControl, cameras: dict[str, dict[str, Any]]) -> None:
     """Fill ``depth`` and ``depth_source`` of each camera that has no depth. A camera that has
     sensor depth keeps it. Does nothing unless ``learned_depth`` is on."""
-    if "depth" not in control.code.services:
+    if "depth" not in control.services.urls:
         return
     missing = [name for name, fields in cameras.items() if fields.get("depth") is None]
     depths = await asyncio.gather(

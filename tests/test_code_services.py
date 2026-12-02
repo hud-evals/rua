@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 
-from rua.code import REQUESTS, CodeControl, CodeSettings, manual_text
+from rua.code import REQUESTS, CodeControl, manual_text, read_code_flags
+from rua.code.flags import served_services
 from rua.code.services import add_learned_depth
 from rua.embodiments.yam import YamEmbodiment
 
@@ -20,6 +21,8 @@ from .test_code_cells import REACH
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+    from rua.direct import Flags
 
 CAMERA = "name = next(iter(robot.observe().cameras))\ncam = robot.observe().cameras[name]\n"
 
@@ -35,21 +38,21 @@ def fake() -> Iterator[FakeServices]:
         yield services
 
 
-def configured(fake: FakeServices, **fields: object) -> CodeSettings:
+def configured(fake: FakeServices, **fields: object) -> Flags:
     urls = {f"{name}_url": fake.url(name) for name in ("segment", "track", "depth")}
-    return CodeSettings(**urls, service_timeout_s=5.0, **fields)  # type: ignore[arg-type]
+    return read_code_flags({**urls, "service_timeout_s": 5.0, **fields}, {})
 
 
-def served(settings: CodeSettings) -> set[str]:
-    return {name for name, request in REQUESTS.items() if request.enabled(settings)}
+def served(flags: Flags) -> set[str]:
+    return {name for name, request in REQUESTS.items() if request.enabled(flags)}
 
 
 def test_with_no_url_no_service_is_served_and_the_manual_does_not_mention_one() -> None:
-    settings = CodeSettings()
+    flags = read_code_flags({}, {})
 
-    assert settings.services == {}
-    assert served(settings) == {"spec", "observe", "move", "preview"}
-    manual = manual_text(settings)
+    assert served_services(flags) == {}
+    assert served(flags) == {"spec", "observe", "move", "preview"}
+    manual = manual_text(flags)
     assert "segment" not in manual and "track" not in manual and "Learned depth" not in manual
 
 
@@ -57,20 +60,21 @@ def test_a_url_turns_a_service_on_and_track_and_depth_also_need_their_flag(
     fake: FakeServices,
 ) -> None:
     only_urls = configured(fake)
-    assert only_urls.services == {"segment": fake.url("segment")}
+    assert served_services(only_urls) == {"segment": fake.url("segment")}
     assert served(only_urls) == {"spec", "observe", "move", "preview", "segment"}
     assert "`segment(image" in manual_text(only_urls)
     assert "`track(frames" not in manual_text(only_urls)
 
     everything = configured(fake, track=True, learned_depth=True)
-    assert set(everything.services) == {"segment", "track", "depth"}
+    assert set(served_services(everything)) == {"segment", "track", "depth"}
     manual = manual_text(everything)
     assert "`track(frames" in manual and "## Learned depth" in manual
     assert served(everything) == {"spec", "observe", "move", "preview", "segment", "track"}
 
 
 def test_services_come_from_rua_cc_variables_and_a_flag_without_its_url_is_refused() -> None:
-    settings = CodeSettings.from_env(
+    flags = read_code_flags(
+        {},
         {
             "RUA_CC_SEGMENT_URL": "http://127.0.0.1:9001/segment",
             "RUA_CC_TRACK_URL": "http://127.0.0.1:9002/track",
@@ -79,22 +83,22 @@ def test_services_come_from_rua_cc_variables_and_a_flag_without_its_url_is_refus
             "RUA_CC_SERVICE_TIMEOUT_S": "7.5",
             "RUA_CC_SERVICE_RETRIES": "0",
             "RUA_CP_SEGMENT_URL": "ignored",
-        }
+        },
     )
-    assert settings.services == {
+    assert served_services(flags) == {
         "segment": "http://127.0.0.1:9001/segment",
         "track": "http://127.0.0.1:9002/track",
     }
-    assert (settings.service_timeout_s, settings.service_retries) == (7.5, 0)
+    assert (flags["service_timeout_s"], flags["service_retries"]) == (7.5, 0)
 
-    with pytest.raises(ValueError, match="track needs track_url"):
-        CodeSettings.from_env({"RUA_CC_TRACK": "1"})
-    with pytest.raises(ValueError, match="learned_depth needs depth_url"):
-        CodeSettings.from_env({"RUA_CC_LEARNED_DEPTH": "1"})
-    with pytest.raises(ValueError, match=r"RUA_CC_DEPTH_URL='ftp://x': depth_url must be"):
-        CodeSettings.from_env({"RUA_CC_DEPTH_URL": "ftp://x"})
-    with pytest.raises(ValueError, match="RUA_CC_SERVICE_RETRIES='-1'"):
-        CodeSettings.from_env({"RUA_CC_SERVICE_RETRIES": "-1"})
+    with pytest.raises(ValueError, match="flag 'track' needs 'track_url'"):
+        read_code_flags({}, {"RUA_CC_TRACK": "1"})
+    with pytest.raises(ValueError, match="flag 'learned_depth' needs 'depth_url'"):
+        read_code_flags({}, {"RUA_CC_LEARNED_DEPTH": "1"})
+    with pytest.raises(ValueError, match=r"flag 'depth_url' must be an http or https URL.*ftp://x"):
+        read_code_flags({}, {"RUA_CC_DEPTH_URL": "ftp://x"})
+    with pytest.raises(ValueError, match="'service_retries' at least 0"):
+        read_code_flags({}, {"RUA_CC_SERVICE_RETRIES": "-1"})
 
 
 @pytest.mark.yam
@@ -117,7 +121,7 @@ async def test_with_no_url_the_helpers_are_not_in_the_namespace_and_depth_stays_
 async def test_segment_returns_the_stubs_masks_at_the_cameras_size(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
-    async with code_env(world, tmp_path, settings=configured(fake)) as run:
+    async with code_env(world, tmp_path, flags=configured(fake)) as run:
         agent, _ = await run(
             cell(
                 CAMERA + "found = segment(cam, 'cube')\n"
@@ -148,7 +152,7 @@ async def test_segment_returns_the_stubs_masks_at_the_cameras_size(
 async def test_segment_takes_points_or_a_box_and_names_a_bad_call(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
-    async with code_env(world, tmp_path, settings=configured(fake)) as run:
+    async with code_env(world, tmp_path, flags=configured(fake)) as run:
         agent, _ = await run(
             cell(
                 CAMERA
@@ -179,8 +183,8 @@ async def test_segment_takes_points_or_a_box_and_names_a_bad_call(
 async def test_track_follows_points_through_frames(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
-    settings = configured(fake, track=True)
-    async with code_env(world, tmp_path, settings=settings) as run:
+    flags = configured(fake, track=True)
+    async with code_env(world, tmp_path, flags=flags) as run:
         agent, _ = await run(
             cell(
                 CAMERA + "frames = [cam, cam.rgb, cam.rgb]\n"
@@ -204,7 +208,7 @@ async def test_track_follows_points_through_frames(
 async def test_learned_depth_fills_a_camera_with_none_and_marks_it_learned(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
-    async with code_env(world, tmp_path, settings=configured(fake, learned_depth=True)) as run:
+    async with code_env(world, tmp_path, flags=configured(fake, learned_depth=True)) as run:
         agent, _ = await run(
             cell(
                 "obs = robot.observe()\n"
@@ -234,7 +238,7 @@ async def test_learned_depth_keeps_the_sims_sensor_depth_and_sends_calibration(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
     async with code_env(
-        world, tmp_path, settings=configured(fake, learned_depth=True), depth=True
+        world, tmp_path, flags=configured(fake, learned_depth=True), depth=True
     ) as run:
         agent, _ = await run(
             cell(
@@ -250,7 +254,7 @@ async def test_learned_depth_keeps_the_sims_sensor_depth_and_sends_calibration(
     async with code_env(
         CodeWorld(),
         tmp_path / "plain",
-        settings=configured(fake, learned_depth=True),
+        flags=configured(fake, learned_depth=True),
         calibrated=True,
     ) as run:
         agent, _ = await run(cell("robot.observe().cameras['front'].depth_source"))
@@ -264,7 +268,7 @@ async def test_learned_depth_keeps_the_sims_sensor_depth_and_sends_calibration(
 async def test_a_url_with_learned_depth_off_leaves_depth_none_and_asks_nothing(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
-    async with code_env(world, tmp_path, settings=configured(fake)) as run:
+    async with code_env(world, tmp_path, flags=configured(fake)) as run:
         agent, _ = await run(cell(CAMERA + "print(cam.depth, cam.depth_source)"))
 
     assert replies(agent)[0].text == "None None"
@@ -275,8 +279,8 @@ async def test_a_url_with_learned_depth_off_leaves_depth_none_and_asks_nothing(
 async def test_a_new_frame_asks_again_and_a_new_episode_forgets(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
-    settings = configured(fake, learned_depth=True)
-    async with code_env(world, tmp_path, settings=settings) as run:
+    flags = configured(fake, learned_depth=True)
+    async with code_env(world, tmp_path, flags=flags) as run:
         agent, _ = await run(cell("n = len(robot.observe().cameras)\nrobot.observe()\nn"))
         once = fake.count("depth")
         assert replies(agent)[0].text == f"Out: {once}"
@@ -288,7 +292,7 @@ async def test_a_new_frame_asks_again_and_a_new_episode_forgets(
 
 
 async def test_sensor_depth_is_never_overwritten(fake: FakeServices) -> None:
-    control = CodeControl(YamEmbodiment(), settings=configured(fake, learned_depth=True))
+    control = CodeControl(YamEmbodiment(), flags=configured(fake, learned_depth=True))
     rgb = np.zeros((8, 6, 3), dtype=np.uint8)
     sensor = np.full((8, 6), 2.0, dtype=np.float32)
     cameras = {
@@ -312,8 +316,10 @@ async def test_a_service_that_is_down_raises_after_its_tries_and_the_kernel_surv
 ) -> None:
     with FakeServices() as gone:
         down = gone.url("segment")
-    settings = CodeSettings(segment_url=down, service_timeout_s=5.0, service_retries=2)
-    async with code_env(world, tmp_path, settings=settings) as run:
+    flags = read_code_flags(
+        {"segment_url": down, "service_timeout_s": 5.0, "service_retries": 2}, {}
+    )
+    async with code_env(world, tmp_path, flags=flags) as run:
         agent, _ = await run(
             cell("kept = 42"),
             cell(
@@ -343,10 +349,10 @@ async def test_a_service_that_hangs_raises_at_the_deadline(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
     fake.behaviour["segment"] = Behaviour(slow=4.0)
-    settings = CodeSettings(
-        segment_url=fake.url("segment"), service_timeout_s=1.0, service_retries=0
+    flags = read_code_flags(
+        {"segment_url": fake.url("segment"), "service_timeout_s": 1.0, "service_retries": 0}, {}
     )
-    async with code_env(world, tmp_path, settings=settings) as run:
+    async with code_env(world, tmp_path, flags=flags) as run:
         agent, _ = await run(
             cell(CAMERA + "kept = 1"),
             cell("t0 = __import__('time').monotonic()\nsegment(cam, 'cube')"),
@@ -365,8 +371,8 @@ async def test_a_busy_service_is_retried_and_a_refusal_is_not(
 ) -> None:
     fake.behaviour["segment"] = Behaviour(busy=2)
     fake.behaviour["track"] = Behaviour(status=400)
-    settings = configured(fake, track=True, service_retries=2)
-    async with code_env(world, tmp_path, settings=settings) as run:
+    flags = configured(fake, track=True, service_retries=2)
+    async with code_env(world, tmp_path, flags=flags) as run:
         agent, _ = await run(
             cell(CAMERA + "len(segment(cam, 'cube'))"),
             cell("track([cam, cam], [[1, 1]])"),
@@ -385,7 +391,7 @@ async def test_an_answer_that_does_not_match_raises_and_names_what_was_expected(
 ) -> None:
     fake.behaviour["segment"] = Behaviour(garbage=True)
     fake.behaviour["depth"] = Behaviour(garbage=True)
-    async with code_env(world, tmp_path, settings=configured(fake, learned_depth=True)) as run:
+    async with code_env(world, tmp_path, flags=configured(fake, learned_depth=True)) as run:
         agent, _ = await run(cell("robot.observe()"))
 
     assert "robot.ServiceError: the depth service sent an answer that does not match" in (
@@ -393,7 +399,7 @@ async def test_an_answer_that_does_not_match_raises_and_names_what_was_expected(
     )
 
     (tmp_path / "again").mkdir()
-    async with code_env(CodeWorld(), tmp_path / "again", settings=configured(fake)) as run:
+    async with code_env(CodeWorld(), tmp_path / "again", flags=configured(fake)) as run:
         agent, _ = await run(cell(CAMERA + "segment(cam, 'cube')"))
     assert "the segment service sent an answer that does not match" in replies(agent)[0].text
 
@@ -402,8 +408,8 @@ async def test_an_answer_that_does_not_match_raises_and_names_what_was_expected(
 async def test_the_kernel_opens_no_network_connection_and_the_control_does(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
-    settings = configured(fake, track=True, learned_depth=True)
-    async with code_env(world, tmp_path, settings=settings) as run:
+    flags = configured(fake, track=True, learned_depth=True)
+    async with code_env(world, tmp_path, flags=flags) as run:
         agent, _ = await run(
             cell(
                 "import socket\n"

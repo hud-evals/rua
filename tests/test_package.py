@@ -22,7 +22,7 @@ CONSUMED = {
         "overview",
         "supports_image_turns",
     ],
-    "rua.code": ["CodeControl", "CodeSettings", "create_code_agent"],
+    "rua.code": ["CODE_FLAGS", "CodeControl", "create_code_agent", "read_code_flags"],
     "rua.sim": ["GymBridge", "RobotBridge", "RobotEndpoint", "attach_gym"],
     "rua.orientation": [
         "angular_distance",

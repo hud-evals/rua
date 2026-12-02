@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from rua.code.settings import SandboxMode
+    from rua.code.flags import SandboxMode
 
 HERE = Path(__file__).parent
 KERNEL_FILES = ("kernel.py", "helpers.py", "robot.py", "wire.py")

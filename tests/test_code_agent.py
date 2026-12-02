@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from anthropic.types.beta import BetaTextBlock, BetaToolUseBlock
 
-from rua.code import CodeSettings
+from rua.code import read_code_flags
 from rua.code.agent import create_code_agent, overview
 from rua.direct.agent import OPENAI_LIMITATION
 from rua.embodiments.yam import YamEmbodiment
@@ -56,47 +56,39 @@ class CellAnthropic(FakeAnthropic):
 
 
 def test_a_claude_agent_keeps_the_last_ten_images() -> None:
-    agent = create_code_agent("claude-test", spec=SPEC, settings=CodeSettings(), max_turns=30)
+    agent = create_code_agent("claude-test", spec=SPEC, flags={}, max_turns=30)
 
     assert agent.config.max_tool_result_images == 10
     assert agent.config.max_steps == 30
-    assert agent.config.system_prompt == overview(CodeSettings(), SPEC)
+    assert agent.config.system_prompt == overview(read_code_flags({}, {}), SPEC)
     assert agent.config.thinking == {"type": "adaptive"}
 
 
 def test_the_image_limit_never_passes_the_claude_request_limit() -> None:
-    agent = create_code_agent(
-        "claude-test", spec=SPEC, settings=CodeSettings(), max_turns=5, images_kept=150
-    )
+    agent = create_code_agent("claude-test", spec=SPEC, flags={}, max_turns=5, images_kept=150)
 
     assert agent.config.max_tool_result_images == 100
 
 
 def test_no_image_limit_leaves_it_unset() -> None:
-    agent = create_code_agent(
-        "claude-test", spec=SPEC, settings=CodeSettings(), max_turns=5, images_kept=None
-    )
+    agent = create_code_agent("claude-test", spec=SPEC, flags={}, max_turns=5, images_kept=None)
 
     assert agent.config.max_tool_result_images is None
 
 
 def test_an_openai_agent_is_refused_an_image_limit_and_told_why() -> None:
     with pytest.raises(ValueError, match="server-side") as refused:
-        create_code_agent("gpt-test", spec=SPEC, settings=CodeSettings(), max_turns=5)
+        create_code_agent("gpt-test", spec=SPEC, flags={}, max_turns=5)
 
     assert OPENAI_LIMITATION in str(refused.value)
     assert "images_kept=None" in str(refused.value)
-    agent = create_code_agent(
-        "gpt-test", spec=SPEC, settings=CodeSettings(), max_turns=5, images_kept=None
-    )
+    agent = create_code_agent("gpt-test", spec=SPEC, flags={}, max_turns=5, images_kept=None)
     assert agent.config.max_steps == 5
 
 
 async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
     fake = CellAnthropic()
-    agent = create_code_agent(
-        "claude-test", spec=SPEC, settings=CodeSettings(), max_turns=10, model_client=fake
-    )
+    agent = create_code_agent("claude-test", spec=SPEC, flags={}, max_turns=10, model_client=fake)
     world = CodeWorld()
     async with code_env(world, tmp_path, task=LIFT_TASK) as run:
         trace = await run.play(agent)

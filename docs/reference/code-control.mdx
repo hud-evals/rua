@@ -1,13 +1,13 @@
 ---
 title: "Code Control"
-description: "Reference for rua.code: CodeControl, its python and view_image tools, the robot and show names in the kernel, CodeSettings, the episode result, and create_code_agent."
+description: "Reference for rua.code: CodeControl, its python and view_image tools, the robot and show names in the kernel, its flags, the episode result, and create_code_agent."
 icon: "code"
 ---
 
 `CodeControl` serves a robot to an agent that writes Python. The interface is [Code Control](/interfaces/code-as-policy) and the guide is [Code Control](/guides/code-control).
 
 ```python
-from rua.code import CodeControl, CodeSettings, create_code_agent
+from rua.code import CodeControl, create_code_agent, read_code_flags
 ```
 
 Values are in metres, degrees and a grip from 0 (open) to 1 (closed), as in [Direct Control](/reference/direct-control).
@@ -18,7 +18,7 @@ Values are in metres, degrees and a grip from 0 (open) to 1 (closed), as in [Dir
 CodeControl(
     embodiment: Embodiment,
     *,
-    settings: CodeSettings | None = None,
+    flags: Mapping[str, Any] | None = None,
     cameras: CameraSource | None = None,
     robot: str = "robot",
     name: str = "control",
@@ -31,7 +31,7 @@ CodeControl(
 | Parameter | Description |
 |-----------|-------------|
 | `embodiment` | What the robot is, as for `DirectControl`. |
-| `settings` | A `CodeSettings`. Default: all defaults. |
+| `flags` | The [flags](#flags), by name. Default: none, so each is read from its variable. |
 | `cameras` | A function that gives the cameras' calibration. See [cameras](#cameras). Default: none, so `K`, `pose` and `depth` are `None`. |
 | `robot` | The name of the `robot` capability to control. Default `robot`. |
 | `name` | The name of the MCP capability it serves. Default `control`. |
@@ -42,7 +42,7 @@ CodeControl(
 | `attach(endpoint) -> CodeControl` | Serve beside the robot wire, as `DirectControl.attach` does. After it, `endpoint.capabilities()` has `control`. |
 | `result_extra() -> dict` | What an episode result records. See [the episode result](#the-episode-result). |
 | `workspace` | The running episode's workspace, or `None`. |
-| `code` | The `CodeSettings` in use. |
+| `code` | Every flag in use, as `read_code_flags` resolves it. |
 
 An episode starts with the endpoint's `reset` and ends with its `result`. Each episode gets its own kernel and an empty workspace, and the kernel starts with the first `python` call.
 
@@ -90,7 +90,7 @@ The kernel is a Python process that lives for one episode. Names, imports, threa
 
 The agent may import anything installed in the env's Python. The kernel starts with a cleaned environment: `PATH`, `HOME`, `TMPDIR`, `MPLCONFIGDIR`, `LANG` and `PYTHONUNBUFFERED`, and none of the env's variables, so a token in the env's environment does not reach it.
 
-The workspace holds `MANUAL.md`, which documents every call the settings serve, an `images/` folder, and an `outputs/` folder.
+The workspace holds `MANUAL.md`, which documents every call the flags serve, an `images/` folder, and an `outputs/` folder.
 
 ### `robot`
 
@@ -99,8 +99,8 @@ The workspace holds `MANUAL.md`, which documents every call the settings serve, 
 | `robot.spec` | A `Spec`: `str(robot.spec)` is the text of the parts, ranges, units and frames that the `move` tool states, `.control_rate` is the control rate, and `.parts` is the same as data. |
 | `robot.observe() -> Observation` | The robot's state and cameras now. It plays no tick. |
 | `robot.move(keyframes) -> MoveResult` | Plays keyframes exactly as the `move` tool does, and returns when the motion has ended. |
-| `robot.preview(keyframes) -> Preview` | Checks keyframes as `robot.move` does and plays nothing. Only there when the `preview` setting is on, which it is by default. |
-| `robot.step(targets) -> StepResult` | Plays one control tick toward `targets`. Only there when the `step` setting is on. |
+| `robot.preview(keyframes) -> Preview` | Checks keyframes as `robot.move` does and plays nothing. Only there when the `preview` flag is on, which it is by default. |
+| `robot.step(targets) -> StepResult` | Plays one control tick toward `targets`. Only there when the `step` flag is on. |
 
 `keyframes` is the `move` tool's: a list of `{"t": seconds, "<part>": ...}`, with every limit and check of the [`move` tool](/reference/direct-control#tools). A numpy number or array in it is converted. Anything else that is not a number, a string, a list or a dict is a `TypeError`.
 
@@ -202,7 +202,7 @@ A source that names a camera the robot does not have, a field that is not one of
 
 `robot.preview(keyframes)` takes what `robot.move` takes and runs the same checks in the same order, against a fresh observation of the robot: the schema and ranges, the speed and acceleration vetoes, and the embodiment's `realize`. It stops before the first tick. No recording is opened, no frame is pushed, and no held value changes, so the episode is as it was. Nothing is raised for a refusal or a veto. `ok` is `True` exactly when the same `robot.move` would not raise, and `reason` and `min_duration_s` are what it would raise with. Once the episode has ended, a preview says `the episode has ended`.
 
-A preview counts as a call to the robot in `robot_calls.total` and never as `rejected`. The `python` tool's description names `robot.preview` while the setting is on, and the kernel's `MANUAL.md` has a section for it.
+A preview counts as a call to the robot in `robot_calls.total` and never as `rejected`. The `python` tool's description names `robot.preview` while the flag is on, and the kernel's `MANUAL.md` has a section for it.
 
 ### `step`
 
@@ -221,7 +221,7 @@ A velocity part keeps its last velocity when a cell ends, raises or is interrupt
 
 ### Model services
 
-`segment`, `track` and learned depth call HTTP services that you run and configure in `CodeSettings`. The kernel opens no connection to them. A helper sends its request to the control over the kernel's socket, and the control posts to the URL with a deadline and retries and returns the decoded answer. A helper whose service is not configured is not in the kernel's namespace and not in `MANUAL.md`.
+`segment`, `track` and learned depth call HTTP services that you run and configure with flags. The kernel opens no connection to them. A helper sends its request to the control over the kernel's socket, and the control posts to the URL with a deadline and retries and returns the decoded answer. A helper whose service is not configured is not in the kernel's namespace and not in `MANUAL.md`.
 
 | Setting | Turns on |
 |---------|----------|
@@ -273,7 +273,7 @@ With `hybrid` on, the `move` tool is served beside `python`, and `overview` tell
 - Calls and cells take turns, in the order they asked. A `move` call starts only when no cell is running, and a cell starts only when no `move` call is playing. While it waits for a long cell, the server sends a progress message every 60 s.
 - A refused or vetoed `move` call is a reply with the reason, like direct control's. `robot.move` raises.
 - A tick played by either is recorded once, in call order, in one recording.
-- `note` follows the `notes` setting, as it does for `python`.
+- `note` follows the `notes` flag, as it does for `python`.
 
 ### `show`
 
@@ -285,35 +285,17 @@ With `hybrid` on, the `move` tool is served beside `python`, and `overview` tell
 
 A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`, which the control asks for over a socket so it works under a sandbox. If the kernel stops within 5 s, the namespace survives and the reply says so. If it does not, the kernel is killed, the reply says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled. While a cell runs, the server sends a progress message every 60 s, so a long cell does not look like a dead connection to the client.
 
-## `CodeSettings`
+## Flags
 
 ```python
-CodeSettings(
-    control=read_flags(),
-    sandbox="auto",
-    sandbox_memory_mb=4096,
-    sandbox_file_mb=1024,
-    cell_timeout_s=300.0,
-    output_chars=20000,
-    max_images_per_cell=8,
-    preview=True,
-    step=False,
-    hybrid=False,
-    segment_url=None,
-    track=False,
-    track_url=None,
-    learned_depth=False,
-    depth_url=None,
-    service_timeout_s=60.0,
-    service_retries=2,
-)
+read_code_flags(overrides=None, environ=None) -> dict
 ```
 
-`CodeSettings.from_env(os.environ)` reads a `RUA_CC_<NAME>` variable for each field, and direct control's `RUA_DC_<NAME>` variables into `control`. A value that does not parse raises a `ValueError` that names the variable.
+Each flag is its value in `overrides`, else its variable in `environ` (the process environment unless given), else its default. Direct control's flags read `RUA_DC_<NAME>` and the rest read `RUA_CC_<NAME>`. `CODE_FLAGS` holds the defaults of the rest. An unknown name, an unknown `RUA_CC_` or `RUA_DC_` variable, or a value that does not parse raises a `ValueError` that names it. `CodeControl` and `create_code_agent` take `flags=` and resolve it this way.
 
-| Field | Default | Description |
-|-------|---------|-------------|
-| `control` | `read_flags()` | Direct control's [flags](/reference/direct-control#flags), used unchanged. `notes`, `hindsight` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's reply carries no frames of a move, and `observe` on raises a `ValueError` for the same reason. |
+| Flag | Default | Description |
+|------|---------|-------------|
+| Direct control's | `FLAGS` | Direct control's [flags](/reference/direct-control#flags), used unchanged. `notes`, `hindsight` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's reply carries no frames of a move, and `observe` on raises a `ValueError` for the same reason. |
 | `sandbox` | `auto` | How the kernel is launched: `auto`, `bwrap` or `none`. See [the sandbox](#the-sandbox). |
 | `sandbox_memory_mb` | 4096 | The most memory the kernel may use under `bwrap`, in MB. At least 64. |
 | `sandbox_file_mb` | 1024 | The largest file the kernel may write under `bwrap`, in MB. At least 1. |
@@ -338,7 +320,7 @@ The kernel runs in one of two modes.
 
 Under `bwrap` the kernel also caps itself with hard limits: `sandbox_memory_mb` of data, so an allocation past it raises `MemoryError` in the cell, and `sandbox_file_mb` for any one file written. Core dumps are off. A cell cannot lift the limits.
 
-The setting picks the mode:
+The `sandbox` flag picks the mode:
 
 - `none` always runs as `none`.
 - `bwrap` runs under bubblewrap, or raises a `RuntimeError` when `CodeControl` is built, with the reason it cannot launch.
@@ -365,7 +347,7 @@ Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's 
 
 ```python
 create_code_agent(
-    model: str, *, spec: RobotSpec, settings: CodeSettings, max_turns: int, images_kept: int | None = 10, **kwargs
+    model: str, *, spec: RobotSpec, flags: Mapping[str, Any] | None = None, max_turns: int, images_kept: int | None = 10, **kwargs
 ) -> GatewayAgent
 ```
 
@@ -373,11 +355,12 @@ Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Code Control's syste
 
 | Parameter | Description |
 |-----------|-------------|
+| `flags` | The [flags](#flags), resolved as for `CodeControl`. Pass the same ones. |
 | `max_turns` | The model's turn cap. |
 | `images_kept` | The images of the most recent turns that stay in the model's context. Older images are replaced by a text stub, and the agent gets them back with `view_image`. Default 10. The limit is capped at 100 images, the most Anthropic accepts in one request. `None` keeps every image. Must be at least 1. |
 | `kwargs` | Go to `hud.agents.create_agent`. |
 
-`images_kept` works with Claude agents only today. Any other agent type raises a `ValueError` unless `images_kept` is `None`. `rua.code.agent.overview(settings, spec)` returns the prompt alone.
+`images_kept` works with Claude agents only today. Any other agent type raises a `ValueError` unless `images_kept` is `None`. `rua.code.agent.overview(flags, spec)` takes the resolved flags and returns the prompt alone.
 
 `examples/code_yam_llm.py` runs language-model episodes on the YAM sim and checks the result:
 

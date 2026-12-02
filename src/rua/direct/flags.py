@@ -26,7 +26,11 @@ FLAGS: Flags = {
     "observe": False,
 }
 
-_CHOICES = {"path_density": ("keyframes", "per_tick"), "frame_unit": ("steps", "seconds")}
+_CHOICES = {
+    "path_density": ("keyframes", "per_tick"),
+    "frame_unit": ("steps", "seconds"),
+    "sandbox": ("auto", "bwrap", "none"),
+}
 _WORDS = {"1": True, "true": True, "yes": True, "on": True}
 _WORDS |= {"0": False, "false": False, "no": False, "off": False}
 
@@ -39,17 +43,30 @@ def read_flags(
     ``environ`` is the process environment unless given. An unknown name or a value that does not
     parse raises a ``ValueError`` that names it.
     """
+    flags = resolve(FLAGS, "RUA_DC_", overrides, environ)
+    _check(flags)
+    return flags
+
+
+def resolve(
+    defaults: Flags,
+    prefix: str,
+    overrides: Mapping[str, Any] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Flags:
+    """Each flag of ``defaults``: its ``overrides`` value, else ``<prefix><NAME>`` in ``environ``,
+    else its default, parsed as the type of its default."""
     overrides = dict(overrides or {})
     environ = os.environ if environ is None else environ
     for name in overrides:
-        if name not in FLAGS:
-            raise ValueError(f"unknown flag {name!r}. The flags are {', '.join(FLAGS)}")
+        if name not in defaults:
+            raise ValueError(f"unknown flag {name!r}. The flags are {', '.join(defaults)}")
     for variable in environ:
-        if variable.startswith("RUA_DC_") and variable[7:].lower() not in FLAGS:
-            raise ValueError(f"{variable} is not a flag. The flags are {', '.join(FLAGS)}")
+        if variable.startswith(prefix) and variable[len(prefix) :].lower() not in defaults:
+            raise ValueError(f"{variable} is not a flag. The flags are {', '.join(defaults)}")
     flags: Flags = {}
-    for name, default in FLAGS.items():
-        variable = f"RUA_DC_{name.upper()}"
+    for name, default in defaults.items():
+        variable = f"{prefix}{name.upper()}"
         source = f"flag {name!r}"
         value = overrides.get(name, default)
         if name not in overrides and variable in environ:
@@ -58,7 +75,6 @@ def read_flags(
             flags[name] = _coerce(name, default, value)
         except ValueError as error:
             raise ValueError(f"{source}: {error}") from error
-    _check(flags)
     return flags
 
 
@@ -75,6 +91,8 @@ def _coerce(name: str, default: object, value: Any) -> object:
     if isinstance(default, tuple):
         parts = value.split(",") if isinstance(value, str) else value
         return tuple(float(part) for part in parts)
+    if default is None:
+        return None if value is None else str(value).strip() or None
     if isinstance(default, str):
         text = str(value).strip()
         if text not in _CHOICES[name]:

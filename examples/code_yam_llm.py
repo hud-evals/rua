@@ -4,7 +4,7 @@
 
 The model comes from the HUD gateway and writes Python cells against ``robot``. Episodes run one
 after another under one HUD job, and each is graded by the sim: the cube must end above where
-it began. Set ``MUJOCO_GL=egl`` on a machine with no display. Settings come from ``RUA_CC_*``
+it began. Set ``MUJOCO_GL=egl`` on a machine with no display. Flags come from ``RUA_CC_*``
 and ``RUA_DC_*`` variables. The key is read from the environment by ``hud`` and never printed.
 
 The run passes when all of these hold, and the script exits 1 when one does not:
@@ -30,9 +30,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import dataclasses
 import json
-import os
 import sys
 import tempfile
 import uuid
@@ -48,7 +46,7 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from hud.settings import settings as hud_settings
 
-from rua.code import CodeControl, CodeSettings
+from rua.code import CodeControl, read_code_flags
 from rua.code.agent import create_code_agent
 from rua.direct import grade
 from rua.embodiments.yam import Reference, YamEmbodiment
@@ -119,9 +117,7 @@ async def run(
     hybrid: bool = False,
 ) -> list[dict[str, Any]]:
     """The episodes' results: ``success``, ``trace``, ``tokens``, and ``robot_calls``."""
-    settings = CodeSettings.from_env(os.environ)
-    if hybrid:
-        settings = dataclasses.replace(settings, hybrid=True)
+    flags = read_code_flags({"hybrid": True} if hybrid else {})
     contract = Path(tempfile.mkdtemp()) / "contract.json"
     contract.write_text(json.dumps(yam_contract()))
     probed: list[Probed] = []
@@ -136,7 +132,7 @@ async def run(
     env = Environment("arm")
     endpoint = RobotEndpoint.remote("127.0.0.1", server.sockets[0].getsockname()[1]).attach(env)
     embodiment = YamEmbodiment(reference)
-    control = CodeControl(embodiment, settings=settings)
+    control = CodeControl(embodiment, flags=flags)
     control.attach(endpoint)
 
     @env.initialize
@@ -167,7 +163,7 @@ async def run(
                 print(f"stopping before episode {index + 1}: estimated cost {spent:.2f}")
                 break
             agent = create_code_agent(
-                model, spec=embodiment.spec(), settings=settings, max_turns=turns, images_kept=None
+                model, spec=embodiment.spec(), flags=flags, max_turns=turns, images_kept=None
             )
             trace = await rollout(
                 HudTask(env="arm", id="lift"),
@@ -221,7 +217,7 @@ def main() -> None:
     parser.add_argument("--price-out", type=float, help="dollars per million completion tokens")
     parser.add_argument("--max-cost", type=float, default=4.5, help="estimated dollars to stop at")
     args = parser.parse_args()
-    args.hybrid = args.hybrid or CodeSettings.from_env(os.environ).hybrid
+    args.hybrid = args.hybrid or read_code_flags()["hybrid"]
     results = asyncio.run(
         run(
             args.model,
