@@ -1,4 +1,4 @@
-"""The import surface downstream repos rely on (rua-envs, rua-synthetics)."""
+"""The import surface downstream packages rely on."""
 
 from __future__ import annotations
 

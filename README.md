@@ -1,8 +1,66 @@
-# rua
+<p align="center">
+  <a href="https://rua.hud.ai">
+    <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/banner.jpg" alt="rua: a research-first group for robot-use agents by hud ai" width="100%">
+  </a>
+</p>
 
-The HUD robotics SDK and the eval interface for [rua-bench](https://pypi.org/project/rua-bench/), a benchmark for robot-use agents (RUA). `rua` holds robot agents, environments and telemetry for the [HUD](https://hud.ai) platform, plus the small interface rua-bench tasks and agents talk through.
+<p align="center">
+  <a href="https://pypi.org/project/rua/"><img src="https://img.shields.io/pypi/v/rua?color=bb086f" alt="PyPI"></a>
+  <a href="https://pypi.org/project/rua/"><img src="https://img.shields.io/pypi/pyversions/rua" alt="Python versions"></a>
+  <a href="https://github.com/hud-evals/rua/actions/workflows/ci.yml"><img src="https://github.com/hud-evals/rua/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/hud-evals/rua/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License"></a>
+  <a href="https://docs.rua.hud.ai"><img src="https://img.shields.io/badge/docs-docs.rua.hud.ai-bb086f" alt="Docs"></a>
+  <a href="https://discord.gg/wkjtmHYYjm"><img src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
+</p>
 
-This package replaces `hud-robotics-sdk`. The `hud_robotics` import name is gone; every module now lives under `rua` (see [Coming from hud_robotics](#coming-from-hud_robotics)).
+<p align="center">
+  <a href="https://docs.rua.hud.ai"><b>Docs</b></a> ·
+  <a href="https://rua.hud.ai"><b>Website</b></a> ·
+  <a href="https://pypi.org/project/rua/"><b>PyPI</b></a> ·
+  <a href="https://hud.ai"><b>HUD</b></a>
+</p>
+
+**rua lets AI agents control robots in simulation, and records every run so you can see what happened.**
+
+A robot-use agent (RUA) is a model that acts in the physical world through a robot: it looks at camera frames and joint state, and answers with motor commands. That model can be a robotics policy (a VLA such as OpenPI or a LeRobot checkpoint) or a frontier LLM that drives the robot through tools or code.
+
+To measure and improve one, you need a world it can act in, reset and be graded in. For robots, that world is a simulator. rua is the layer between the simulator and the agent: it serves any gym-style sim as a [HUD](https://hud.ai) environment, lets a policy or an LLM drive it, and streams state, actions and camera video onto a replayable HUD trace.
+
+```mermaid
+flowchart LR
+    subgraph AG["<b>agent</b>"]
+        direction TB
+        P["<b>policy</b><br/>RobotAgent"]
+        L["<b>LLM</b><br/>tool calls or code"]
+    end
+
+    subgraph EN["<b>robot environment</b>"]
+        direction TB
+        DC["<b>DirectControl</b><br/>one move tool"]
+        S["<b>simulator</b><br/>attach_gym / RobotBridge"]
+        DC --> S
+    end
+
+    P <-->|"openpi/0 wire"| S
+    L <-->|"mcp"| DC
+    EN -->|"state, actions, video"| TR["<b>HUD trace</b>"]
+
+    classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
+    classDef sim fill:#f7e3ee,stroke:#1a1511,stroke-width:1px,color:#1a1511;
+    class P,L,DC,TR node;
+    class S sim;
+    style AG fill:transparent,stroke:#a89a8c,stroke-width:1px;
+    style EN fill:transparent,stroke:#a89a8c,stroke-width:1px;
+```
+
+## Features
+
+- **Any simulator.** `attach_gym` serves a gym-style env, vectorized or not, as a HUD environment. The sim runs in its own process; `RobotBridge` is the base class for a custom one.
+- **Robotics policies.** `RobotAgent` runs the control loop with action chunks. OpenPI and LeRobot policies are built in, and batching coalesces concurrent rollouts into one inference call.
+- **LLMs as robot controllers.** `DirectControl` serves the robot as a single MCP `move` tool with timed keyframes, checked for speed, reach, joint limits and self-collision. `CodeControl` serves the same checked moves to an LLM that writes Python.
+- **Embodiments.** A built-in model of the YAM arm with a MuJoCo sim, `ContractEmbodiment` for any robot described only by its contract, and `Composite` for robots with several arms.
+- **Telemetry.** Every run lands on its HUD trace: numeric state, action chunks and per-camera H.264 video. Rollouts can also be saved as LeRobot v3 datasets.
+- **Eval interface.** The small `Robot` / `Agent` / `run` interface used by [rua-bench](https://pypi.org/project/rua-bench/), the benchmark for robot-use agents.
 
 ## Install
 
@@ -10,218 +68,160 @@ This package replaces `hud-robotics-sdk`. The `hud_robotics` import name is gone
 pip install rua
 ```
 
-`pip install rua` installs the latest release from PyPI. Releases before 0.2.0 differ: 0.0.1 holds only the eval interface. For an unreleased commit, install from GitHub (see [Development installs](#development-installs)).
+rua needs Python 3.11 or 3.12. Optional extras: `pip install "rua[yam]"` adds MuJoCo for the YAM reference arm sim. To try an unreleased commit, install `"rua @ git+https://github.com/hud-evals/rua.git@<sha>"`.
 
-`rua` needs Python 3.11 or 3.12, the range `hud` supports, and `hud>=0.6.24,<0.7`, the first release with `register_client` and without the old in-tree robotics.
+## Quickstart
 
-`DatasetWriter` records only when `lerobot[dataset]` is installed. Current lerobot needs `numpy>=2`, while `openpi-client` pins `numpy<2`, so install lerobot with a numpy override:
+The smallest complete robot rollout: a one-dimensional sim, a HUD environment that serves it, and a scripted policy that drives it to a reward. It runs locally with no API key and no GPU.
 
-```bash
-echo 'numpy>=2,<2.3' > numpy-override.txt
-uv pip install --overrides numpy-override.txt rua "lerobot[dataset]"
+**`sim.py`**, any object with gym's `reset` / `step` / `close`:
+
+```python
+import numpy as np
+from gymnasium import spaces
+
+
+class Reach1D:
+    """A point on a line that must reach a goal."""
+
+    metadata = {"render_fps": 10}
+    action_space = spaces.Box(-0.1, 0.1, shape=(1,), dtype=np.float32)
+    task_description = "move the point to the goal"
+
+    def __init__(self, goal: float = 0.5):
+        self.goal = goal
+
+    def reset(self, seed=None, options=None):
+        self.x = 0.0
+        return self._obs(), {}
+
+    def step(self, action):
+        self.x += float(np.clip(action[0], -0.1, 0.1))
+        reached = abs(self.x - self.goal) < 0.01
+        return self._obs(), -abs(self.x - self.goal), reached, False, {"success": reached}
+
+    def close(self):
+        pass
+
+    def _obs(self):
+        return {"state": np.array([self.x, self.goal], dtype=np.float32)}
+
+
+def make_env(goal: float = 0.5):
+    return Reach1D(goal)
 ```
 
-## Development installs
-
-To try an unreleased commit, pin a tag or commit from GitHub. The requirement is the same in `pyproject.toml`, `requirements.txt` and `pip install`:
-
-```toml
-dependencies = [
-    "rua @ git+https://github.com/hud-evals/rua.git@<tag-or-sha>",
-]
-```
-
-PyPI rejects direct-URL dependencies, so a package you publish to PyPI must depend on a released `rua` instead.
-
-## What HUD provides vs what rua adds
-
-HUD is the only way this package talks to the HUD platform. It owns the `Environment`, tasks, the rollout engine, runtimes, `Capability` and `CapabilityClient`, client registration, the control-channel framing, the agent base class, and trace upload.
-
-`rua` adds the robot runtime on top:
-
-- `rua.agents` drives a `robot` env with a policy. `RobotAgent` runs an open-loop action-chunk queue. `Model` is the policy, with `RemoteModel` for an OpenPI policy server and `LeRobotModel` for a LeRobot policy. `Adapter` maps env spaces to policy spaces, with `OpenPIAdapter` and `LeRobotAdapter` built in. `BatchedAgent` and `BatchedModel` coalesce concurrent rollouts into one batched inference call. `DatasetWriter` records rollouts as a LeRobot v3 dataset.
-- `rua.environment` serves a sim. `RobotBridge` runs in the sim process and speaks the `openpi/0` WebSocket wire plus a JSON-RPC control channel. `RobotEndpoint` is the env server's handle on that process, spawned or remote. `GymBridge`, `wrap`, and `attach_gym` serve any gym-style env, vectorized or not. `DirectControl` serves a robot's spaces as MCP motion tools, so an LLM can drive it (see below). `rua.environment.orientation` has the rotation helpers it uses.
-- `rua.telemetry` records each run onto the HUD trace: numeric state, action chunks, and per-camera H.264 video (`TraceRecorder`, `JobRecorder`, `VideoStreamer`). Its steps carry the `hud.robot.step.v1` schema tag (`ROBOT_STEP_SCHEMA`) that the trace viewer reads.
-- `rua.capabilities` holds the `openpi/0` codec, the `RobotClient` both sides share, and `robot_capability`, which builds the `openpi/0` manifest entry.
-- `rua.interface` (re-exported from `rua`) is the rua-bench eval interface: `Robot`, `Agent`, `run` and the types they exchange.
-
-Platform pieces import from `hud`. Robotics pieces import from `rua`.
-
-## Use it with HUD
-
-Importing `rua` (or any of its modules) registers `RobotClient` for the `openpi/0` protocol with `hud.clients.register_client`. After that, `run.client.open("robot")` returns this package's client.
-
-To serve a gym-style sim, call `attach_gym(env, target, ...)`. It returns a `RobotEndpoint`:
+**`env.py`** serves the sim as a HUD environment with one task template:
 
 ```python
 from hud import Environment
 
 from rua.environment import attach_gym
+from sim import make_env
 
-env = Environment(name="libero")
-sim = attach_gym(env, make_env, contract="contract.json")
+env = Environment(name="reach")
+sim = attach_gym(env, make_env)
+
+
+@env.template()
+async def reach(goal: float = 0.5):
+    ep = await sim.reset(goal=goal)
+    yield {"prompt": ep["prompt"]}
+    yield await sim.result()
 ```
 
-## Direct control
-
-`DirectControl` lets an LLM move a robot with timed keyframes. It serves one tool, `move(keyframes, note)`, beside the `robot` capability. Each keyframe has `t` (seconds from the call start) and names body parts, such as `arm` and `gripper`. The robot's `RobotSpec` fixes each part's space for the run: `ee_abs` (a hand pose), `ee_delta` (a pose change from the call start), `joint_abs`, `grip`, `base_vel`, or `base_abs`. A part is an object of its dimensions, a grip part is a bare number, and a null or a name left out holds its value from the previous keyframe. A position part the whole call leaves out keeps its last command, and a `base_vel` part the whole call leaves out ramps down to zero. A `base_vel` part also ramps down to zero after its last keyframe, and the call waits up to 1 s more for a lagging base to stop. Positions are in metres, angles in degrees, and grip runs from 0 (open) to 1 (closed). Roll, pitch and yaw are ROS RPY about the fixed base axes. `done(reason)` ends motion for the episode, and an optional `hindsight` tool collects what was hard.
-
-A call is parsed against the measured state, checked for speed and acceleration, checked by the embodiment (reach, joint limits, self-collision and joint speed), played tick by tick, and answered with a JSON block of each part's measured state and gap to the target, then the camera frames. A call the embodiment refuses or vetoes sends no action row and says why in the same JSON reply, schema errors included. A call plays at most 10 s and the reply says when it was cut short.
+**`run.py`** drives it with a scripted policy:
 
 ```python
-import os
+import asyncio
 
-from rua.embodiments.yam import YamEmbodiment
-from rua.environment import DirectControl
-from rua.environment.control import Settings
+import numpy as np
+from hud import Task
+from hud.eval.run import rollout
+from hud.runtime import LocalRuntime
 
-embodiment = YamEmbodiment("ee_abs")  # or "ee_delta", "joint_abs": the arm's space
-DirectControl(embodiment, settings=Settings.from_env(os.environ)).attach(endpoint)
+from rua.agents import Adapter, Model, RobotAgent
+
+
+class StateAdapter(Adapter):
+    def adapt_observation(self, obs, prompt):
+        return np.asarray(obs["data"][self.state_key])[None]
+
+
+class GoToGoal(Model):
+    def infer(self, batch):
+        x, goal = batch[0]
+        step = np.clip((goal - x) / 5, -0.1, 0.1)
+        return np.full((1, 5, 1), step, dtype=np.float32)  # 5-step action chunk
+
+
+class ReachAgent(RobotAgent):
+    max_steps = 100
+
+    def __init__(self):
+        super().__init__()
+        self.model, self.adapter = GoToGoal(), StateAdapter()
+
+
+async def main():
+    task = Task(env="reach", id="reach", args={"goal": 0.5})
+    trace = await rollout(task, ReachAgent(), runtime=LocalRuntime("env.py"))
+    print("reward:", trace.reward)
+
+
+asyncio.run(main())
 ```
 
-`Settings` holds the ablation factors, each with one default: `path_density`, `frame_history`, `frame_unit`, `max_call_s`, `max_keyframes`, `notes`, `hindsight` and `settle`. Each reads from a `RUA_DC_<NAME>` variable.
-
-Every reply carries every camera at each `frame_history` offset, oldest first and ending with now. The default is now only, one image per camera, labelled `camera front, now:`. Set `RUA_DC_FRAME_HISTORY=-14,-7,0` (or `Settings(frame_history=(-14, -7, 0))`) to also show each camera 14 and 7 steps back, labelled `camera front at -0.93 s`, so the model sees the motion of the last move. An offset is a tick count, or seconds when `frame_unit` is `seconds`. A young episode pads with its oldest frame and labels it with its true age. Refusals and vetoes carry the same frames. With `settle` on, a call keeps holding its last setpoint until the arm is within tolerance (1 mm, 0.4 degrees for a wrist, 0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. The reply then says `At the target.`, `Stopped short; the arm is at rest.` or `Settle timed out.` The hold counts toward the call's 10 s cap. `examples/yam_scripted.py` plays a JSON list of calls on the YAM reference sim (`pip install "rua[yam]"`) and writes the replies, the action rows and the images.
-
-A sim can report hidden state, such as an object's position, in `info["privileged"]`. `GymBridge` carries each entry as a `privileged/<name>` feature with `"role": "privileged"`. `RobotClient.get_observation()` leaves those features out, so a policy never reads them. `DirectControl` reads them with `get_observation(privileged=True)`, keeps them out of every reply, and records one `Tick(time_s, state, privileged)` per played tick in `control.recording`. `done` and `hindsight` write their text there too, and a new episode starts an empty recording. To grade from the recording, give an env template `grade(Task(instruction, success), control.recording)`. It returns `{"score": 1.0 or 0.0, "success": bool}` from `success(recording)`. `rua.embodiments.yam_sim.LIFT_TASK` is the reference task. It holds when the cube ends 5 cm above where it began.
-
-This replaces the v0.1 contract-derived tools and the per-space tools after them. `wait`, the per-call budget text and the `dims`, `speed`, `max_step`, `tolerance`, `reference` and `use_*` arguments are gone.
-
-### The agent and its image horizon
-
-`rua.agents.create_direct_agent(model, *, spec, settings, cameras, max_turns, image_turns=10, **kwargs)` builds a HUD gateway agent (it needs `HUD_API_KEY`). Its system prompt is `overview(settings, spec)`, with `spec` from `embodiment.spec()`. The prompt covers the parts, keyframes and `t`, units and the frame, and what a reply shows. It names no budget, no turn count and no time limit. `max_turns` caps the model's turns and stays hidden from it.
-
-The image horizon keeps the images of the `image_turns` most recent turns. A turn's images are `cameras` times the frames in `frame_history`, so the defaults with two cameras keep 20, and `frame_history=(-14, -7, 0)` keeps 60. Older images become a text stub. Every text block stays. Pass `image_turns=None` to keep every image.
-
-> **Known limitation: the image horizon is Claude only.**
-> OpenAI agents keep context server-side, so today they do NOT get the image memory limit and behave differently; fixing that needs a hud-python change.
-> `create_direct_agent` raises `ValueError` for any other agent type unless `image_turns=None`, so the difference is never silent.
-> `rua.agents.supports_image_turns(model)` says which case a model is in.
-
-`examples/yam_llm.py` runs one `YamReach` episode with `create_direct_agent` (`--reference` picks the arm's space), then prints `success`, `turns` and the trace id. It needs `HUD_API_KEY`.
-
-### Migrating from direct control v0.1
-
-v0.1 derived everything from the contract inside `DirectControl(dims=..., reference=..., max_step=...)`. v0.2 splits that. `DirectControl(embodiment, settings=...)` plays calls and `Embodiment` knows the robot. A robot with no model of its own, known only by its contract, uses `rua.embodiments.contract.ContractEmbodiment`:
-
-```python
-ContractEmbodiment(
-    contract,  # the robot contract, as published
-    state=held_pose,  # v0.1's reference: observation state -> the action's layout
-    base_from_native=world_to_base,  # 4 by 4, controller world frame -> ROS base frame
-    gripper=(-1.0, 1.0),  # the controller's (open, closed) grip values
-    max_speed={"position": 0.5, "rotation": math.pi, "joint": math.pi},
-)
+```console
+$ python run.py
+[env] robot listening on ws://127.0.0.1:34811
+[agent] episode started: 'move the point to the goal'
+[agent] stopped at step 5
+[env] result: success=True total_reward=-1.000
+reward: 1.0
 ```
 
-It serves an `arm` part (`ee_abs` or `ee_delta` for `EE_ABS_POSE`, `EE_ABS_POS`, `EE_DEL_POSE` and `EE_DEL_POS` contracts, and `joint_abs` with joints `j1` to `jN` for `JOINT_ABS_POS`) and, with `gripper=`, a `gripper` part. `space=` picks `ee_abs` or `ee_delta` for a hand-pose contract and defaults to the contract's own kind. Any other kind is refused when it is built, and the error lists these. `max_speed` caps the hand's speed and turn rate as norms, and each joint on its own. Set it to the robot's rated maximum or what its controller can track, whichever is lower, never a cautious comfort value; the 0.5 m/s above is only an example. A delta contract plays each step of the path as the difference from the step before, and a rotation as the world-frame change. It serves one end effector.
+With `HUD_API_KEY` set, the same run also streams its state, actions and video to a trace on [hud.ai](https://hud.ai). The [quickstart guide](https://docs.rua.hud.ai/start/quickstart) walks through each step.
 
-> **Known gap: no reach, collision or hand-space limit checks.** With no model of the robot, a contract embodiment checks only what the contract states (the controller's limits, and each joint's range in a joint space) and the speed limits it was given. It cannot veto an unreachable pose, a self-collision or a joint-limit crossing inside a hand move. A delta-only contract states no workspace, so absolute calls to it stay within 1 m of the base origin.
+## Let an LLM drive the robot
 
-What changes for a caller:
+`DirectControl` gives an LLM one `move(keyframes, note)` tool. Each keyframe has a time `t` in seconds and targets for body parts such as `arm` and `gripper`. Every call is checked before it plays, and the reply carries the measured state and camera frames.
 
-- Delete `max_step`. Speed limits come from `max_speed` and from the agent's keyframe times.
-- Delete `timeout`. Every call is cut at `Settings.max_call_s`, 10 s by default.
-- Delete `notes`. Tool descriptions are generated, so put env facts in the task prompt.
-- Delete turn budgets from system prompts. Use `create_direct_agent` from `rua.agents`.
-- Angles are degrees in calls and the frame is the robot base frame. Pass `base_from_native` for a robot whose controller works in another frame.
-- The `wait` tool is gone. A pause is a repeated pose at a later `t`.
-- A subclass that overrode `_render` has no equivalent, since replies carry no extra feedback hook.
+The [examples](https://github.com/hud-evals/rua/tree/main/examples) run a MuJoCo sim of the YAM arm. Save one call as `calls.json`:
 
-| Env in rua-envs | v0.1 call | v0.2 |
-| --- | --- | --- |
-| `libero` | `LiberoDirectControl` subclass with a grasp line, `dims`, `reference=held_pose`, `max_step` | `DirectControl(ContractEmbodiment(contract, state=held_pose, base_from_native=<world to base>, gripper=(-1, 1), max_speed=...))`. Drop the subclass and the grasp line |
-| `robodojo` | `RoboDojoControl` subclass with `move_eef` and `give_up` | Not a v0.2 interface, because the sim plans the path. It stays on the v0.1 pin or owns its MCP server |
-| `calvin`, `simpler`, `robocasa` | `dims`, `reference`, `max_step`, `timeout`, `notes` | `ContractEmbodiment` with `dims` where v0.1 had them. The timeout becomes the standard 10 s cut |
-| `vlabench` | `reference`, `max_step`, `notes` in the world frame | `ContractEmbodiment` with a world to base transform and `gripper=(0, 0.04)` |
-| `metaworld` | `reference=held_command`, `max_step`, 12 s timeout, `notes` | `ContractEmbodiment`, `gripper=(-1, 1)` |
-| `robolab`, `assemblebench` | `max_step`, `notes`, `timeout`, joint control | `ContractEmbodiment` with a `joint_abs` arm |
-| `embodiedswe` | `max_step`, `timeout`, `notes` | `ContractEmbodiment` for its action kind |
-| `drawing` | `SpecControl` subclass whose notes come from the served spec | `ContractEmbodiment`. The spec's notes move into the task prompt |
-
-The tests in rua-envs that construct `DirectControl` (`robocasa/test_arm.py`, `vlabench/test_direct_control.py`, `robolab/test_direct_control.py`, `embodiedswe/test_embodiedswe.py`, `libero/test_grasp_line.py`) move with their env. Each env in rua-envs pins its own rua commit, so nothing breaks until its pin moves.
-
-## The rua-bench eval interface
-
-A task implements `Robot`:
-
-```python
-from rua import Action, Observation, Tool
-
-
-class Slider:
-    """A one-axis robot that must reach x = 3."""
-
-    def tools(self):
-        schema = {"type": "object", "properties": {"dx": {"type": "number"}}}
-        return [Tool("nudge", "Move along x", schema)]
-
-    def reset(self):
-        self.x = 0.0
-        return Observation(text="x=0.0")
-
-    def step(self, action: Action):
-        self.x += action.args["dx"]
-        reached = self.x == 3.0
-        return Observation(text=f"x={self.x}", done=reached, success=reached or None)
+```json
+[{"keyframes": [{"t": 1.5, "arm": {"y": 0.1, "z": 0.08}}, {"t": 2.5, "gripper": 1.0}],
+  "note": "move the hand left and down, then close the gripper"}]
 ```
-
-Run an agent against it. `ScriptedAgent` replays fixed actions; any object with an `act(observation, tools)` method works, including one that calls an LLM:
-
-```python
-from rua import ScriptedAgent, run
-
-agent = ScriptedAgent([Action("nudge", {"dx": 1.0}), Action("nudge", {"dx": 2.0})])
-trajectory = run(agent, Slider())
-
-trajectory.success  # True
-len(trajectory.steps)  # 2
-trajectory.last.text  # "x=3.0"
-```
-
-An episode ends when the robot reports `done`, the agent returns `None`, or `max_steps` is reached (no cap by default). `run` raises `ValueError` if the agent calls a tool the robot does not offer.
-
-Each trajectory becomes one rua-bench `Episode`:
-
-```python
-from rua_bench import Episode, Suite, score
-
-suite = Suite("demo", ("slider",))
-print(score(suite, [Episode("slider", trajectory.success)]))
-```
-
-The interface is unchanged from `rua` 0.0.1, except that `import rua` now needs `hud` (it registers the robot client) and Python 3.11 or newer.
-
-## Coming from hud_robotics
-
-Rename the import; module paths and names are otherwise unchanged.
-
-| `hud-robotics-sdk` (`hud_robotics`) | `rua` |
-| --- | --- |
-| `hud_robotics.agents` | `rua.agents` |
-| `hud_robotics.environment` (and `.bridge`, `.control`, `.endpoint`, `.gym`, `.orientation`) | `rua.environment` (same submodules) |
-| `hud_robotics.capabilities` | `rua.capabilities` |
-| `hud_robotics.telemetry.recorder`, `.steps`, `.video` | `rua.telemetry.recorder`, `.steps`, `.video` |
-| `python -m hud_robotics.environment.bridge` / `.gym` | `python -m rua.environment.bridge` / `.gym` |
-| `hud-robotics-sdk @ git+https://github.com/hud-evals/hud-robotics-sdk@<sha>` | `rua @ git+https://github.com/hud-evals/rua.git@<tag-or-sha>` |
-
-Coming from hud's own robot code: `Capability.robot` is `rua.capabilities.robot_capability`, `env.gym(target, ...)` is `rua.environment.attach_gym(env, target, ...)`, `hud.telemetry.robot.TraceRecorder` is `rua.telemetry.recorder.TraceRecorder`, and `ROBOT_STEP_SCHEMA` and `RobotStepSource` are in `rua.telemetry.steps`.
-
-## Develop
 
 ```bash
-uv sync
-uv run pytest && uv run ruff check . && uv run ruff format --check .
+pip install "rua[yam]"
+python examples/yam_scripted.py calls.json out/   # writes replies.txt and camera PNGs
+python examples/yam_llm.py claude-sonnet-4-6      # one LLM episode on HUD, needs HUD_API_KEY
 ```
 
-`pytest -m e2e` runs the lerobot dataset tests. They skip when lerobot is not installed.
+A call that would break a joint limit or move too fast is vetoed with the reason, and nothing moves. On a machine with no display, set `MUJOCO_GL=egl`. See the [direct control guide](https://docs.rua.hud.ai/guides/direct-control) for spaces, units and settings.
 
-## Release
+> **Known limitation: the image horizon is Claude only.**
+> `create_direct_agent` keeps only the camera images of the most recent turns (`image_turns`, 10 by default).
+> OpenAI agents keep context server-side, so today they do NOT get the image memory limit and behave differently; fixing that needs a hud-python change.
+> `create_direct_agent` raises `ValueError` for any other agent type unless `image_turns=None`, so the difference is never silent.
 
-`.github/workflows/release.yml` builds and uploads to PyPI with trusted publishing when a `v*` tag is pushed or a GitHub release is published, never on a push to `main`. It checks that the tag matches `rua.__version__` and refuses to upload while any dependency is a direct URL.
+## Documentation
 
-To release: bump `__version__` in `src/rua/__init__.py`, merge to `main`, then push the tag (`git tag v0.2.0 && git push origin v0.2.0`). PyPI needs a trusted publisher for `hud-evals/rua`, workflow `release.yml`, environment `pypi`; the repo needs a GitHub environment named `pypi`.
+The full docs live at **[docs.rua.hud.ai](https://docs.rua.hud.ai)**, with their source in [`docs/`](https://github.com/hud-evals/rua/tree/main/docs):
+
+- [Concepts](https://docs.rua.hud.ai/start/concepts): the sim process, the wire, and the agent loop.
+- [Guides](https://docs.rua.hud.ai/guides/serving-a-gym-env): serving a gym env, writing a bridge, running a policy, direct and code control, recording traces, the rua-bench interface.
+- [Reference](https://docs.rua.hud.ai/reference/interface): every public class, function and wire format.
+- [Embodiment catalog](https://docs.rua.hud.ai/catalog): robot classes and the parts each one exposes.
+
+rua is in alpha (version 0.2). Interfaces may still change between minor versions.
+
+## Contributing
+
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](https://github.com/hud-evals/rua/blob/main/CONTRIBUTING.md) for the dev setup, and [SECURITY.md](https://github.com/hud-evals/rua/blob/main/SECURITY.md) to report a vulnerability privately.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](https://github.com/hud-evals/rua/blob/main/LICENSE).

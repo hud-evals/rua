@@ -37,6 +37,7 @@ yam = ["mujoco>=3.2,<5"]
 [project.urls]
 Homepage = "https://github.com/hud-evals/rua"
 Repository = "https://github.com/hud-evals/rua"
+Documentation = "https://docs.rua.hud.ai"
 Issues = "https://github.com/hud-evals/rua/issues"
 
 [dependency-groups]
