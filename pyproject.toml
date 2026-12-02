@@ -95,10 +95,8 @@ lint.select = [
 ]
 lint.ignore = [
     "ANN401",
-    "W293",
     "S101",
     "S603",
-    "E731",
 ]
 
 [tool.ruff.lint.isort]

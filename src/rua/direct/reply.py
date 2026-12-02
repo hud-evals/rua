@@ -7,7 +7,7 @@ import io
 import json
 import math
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from mcp.types import ImageContent, TextContent
@@ -26,8 +26,6 @@ if TYPE_CHECKING:
     from rua.telemetry.steps import RequestStatus
 
 Content = list[TextContent | ImageContent]
-
-Status = Literal["completed", "cut_short", "refused", "vetoed", "ended", "observe_failed"]
 
 _VALUES: dict[SpaceKind, str] = {
     "ee_abs": "pose",
