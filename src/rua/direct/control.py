@@ -37,7 +37,7 @@ from rua.direct.keyframes import Refusal, parse
 from rua.direct.recording import Recording, Tick
 from rua.direct.reply import Content, Outcome, render
 from rua.direct.settings import Settings
-from rua.direct.settle import STOP_S, Settle, Verdict, at_rest
+from rua.direct.settle import Settle, Verdict, at_rest
 from rua.direct.tools import (
     DONE_DESCRIPTION,
     HINDSIGHT_DESCRIPTION,
@@ -341,16 +341,6 @@ class DirectControl:
                         verdict = watch.hold(flat())
                         if obs["terminated"]:
                             break
-                velocity = self._spec.velocity
-                if len(rows) and velocity.any() and played >= len(rows):
-                    limit = min(self._max_ticks, played + math.ceil(STOP_S * self._rate))
-                    while (
-                        played < limit
-                        and not obs["terminated"]
-                        and (verdict is not None or watch is None)
-                        and not at_rest(self._spec, flat())[velocity].all()
-                    ):
-                        await send(rows[-1])
             finally:
                 await client.close()
         ended = obs["terminated"]
@@ -464,7 +454,6 @@ class DirectControl:
         held = start.copy()
         for name, command in self._episode.commands.items():
             held[spec.slices[name]] = command
-        held[spec.velocity] = 0.0
         call = parse(
             keyframes,
             note,

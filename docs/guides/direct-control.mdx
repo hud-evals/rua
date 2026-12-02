@@ -23,7 +23,7 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` serves an e
 
   env = Environment(name="arm")
   sim = RobotEndpoint(PointArm).attach(env)
-  speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
+  speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
   embodiment = ContractEmbodiment(CONTRACT, gripper=(0.0, 1.0), max_speed=speeds)
   DirectControl(embodiment).attach(sim)
 
@@ -129,7 +129,7 @@ from rua.sim import RobotEndpoint
 from sim import CONTRACT, TwoArms
 
 sim = RobotEndpoint(TwoArms).attach(env)
-robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5})
+robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5, "grip": 2.0})
 DirectControl(robot).attach(sim)
 ```
 

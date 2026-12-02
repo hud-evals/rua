@@ -23,7 +23,7 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
 
   env = Environment(name="arm")
   sim = RobotEndpoint(PointArm).attach(env)
-  speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
+  speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
   embodiment = ContractEmbodiment(CONTRACT, gripper=(0.0, 1.0), max_speed=speeds)
   control = CodeControl(embodiment).attach(sim)
 

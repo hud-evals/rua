@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 LATENCY_S = 0.5  # one way, so a call fails when sent between 5 - 2 * LATENCY_S and 5 s idle
 PAUSE_S = 4.5
-SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi}
+SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
 
 
 @asynccontextmanager

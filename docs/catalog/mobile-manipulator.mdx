@@ -34,6 +34,6 @@ Each part's state, the base pose and the hand pose in the odom frame, and the ca
 
 ## Limits
 
-- Vetoes a hand path that would hit the wheeled base or the torso column, and the usual speed and acceleration limits. The base ramps to zero after the last keyframe.
+- Vetoes a hand path that would hit the wheeled base or the torso column, and the usual speed and acceleration limits. The base holds its last commanded velocity after the call until a later call changes it.
 - Limits are what the controllers track, below the hardware's rating.
 - Needs a GPU.

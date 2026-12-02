@@ -224,25 +224,32 @@ def test_a_velocity_part_ramps_linearly_between_keyframes():
         np.interp(curve.times[during], [0.0, 2.0, 4.0], [0, 0, math.radians(1.0)])
     )
     assert curve.duration == call.times[-1]
-    assert curve.poses[-1].tolist() == [0.0, 0.0]
+    assert curve.poses[-1].tolist() == [0.0, math.radians(1.0)]
     assert too_fast(curve, spec) is None
 
 
-def test_a_velocity_part_ramps_down_to_zero_at_its_limit_after_the_last_keyframe():
+def test_a_velocity_part_holds_the_last_keyframes_velocity_to_the_end_of_the_call():
     spec = base_spec()
-    _, curve = curve_of(spec, np.zeros(2), [{"t": 1.0, "base": {"vx": 0.5}}])
+    call, curve = curve_of(spec, np.zeros(2), [{"t": 1.0, "base": {"vx": 0.5}}])
 
-    after = curve.times > 1.0
-    assert curve.poses[after, 0] == pytest.approx(np.maximum(0.5 - (curve.times[after] - 1), 0))
-    assert curve.times[-1] == pytest.approx(23 / 15)  # the tick on or after 1.5 s
+    assert curve.times[-1] == pytest.approx(call.times[-1])
+    assert curve.poses[-1, 0] == 0.5
+    assert curve.poses[:, 0] == pytest.approx(np.minimum(curve.times, 1.0) * 0.5)
+
+
+def test_a_velocity_left_out_holds_where_it_started():
+    spec = base_spec()
+    _, curve = curve_of(spec, np.array([0.4, 0.0]), [{"t": 2.0, "base": {"wz": 1.0}}])
+
+    assert curve.poses[:, 0] == pytest.approx(0.4)
+    assert too_fast(curve, spec) is None
+
+
+def test_a_velocity_part_set_to_zero_stops_at_its_limit_by_that_keyframe():
+    spec = base_spec()
+    _, curve = curve_of(spec, np.array([0.5, 0.0]), [{"t": 0.5, "base": {"vx": 0.0}}])
+
     assert curve.poses[-1, 0] == 0.0
-
-
-def test_a_velocity_left_out_brakes_from_where_it_is_at_its_limit():
-    spec = base_spec()
-    _, curve = curve_of(spec, np.array([0.4, 0.0]), [{"t": 2.0, "base": {"wz": 10}}])
-
-    assert curve.poses[:, 0] == pytest.approx(np.maximum(0.4 - curve.times, 0))
     assert too_fast(curve, spec) is None
 
 

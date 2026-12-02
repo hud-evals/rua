@@ -22,7 +22,7 @@ MEANING: dict[SpaceKind, str] = {
     "ee_delta": "the hand offset from its pose at the call start, not from the previous keyframe",
     "joint_abs": "the joint values to be at at time t",
     "grip": "a bare number, the closure to be at at time t, 0 open to 1 closed",
-    "base_vel": "the velocity to be at at time t, ramping linearly between keyframes",
+    "base_vel": "the velocity to be at at time t, ramping between keyframes, held after the last",
     "base_abs": "the base pose to be at at time t, in the odom frame",
 }
 
@@ -116,12 +116,12 @@ def motion_text(spec: RobotSpec, step: str = "keyframe") -> str:
     if velocity:
         names = ", ".join(sorted(velocity))
         lines.append(
-            f"A velocity part ({names}) ramps linearly to each {step}'s velocity and, after "
-            f"its last {step}, ramps down to zero as fast as it is allowed to. The call runs on "
-            f"until the base has stopped, or 1 s more at most. A dimension a {step} leaves out "
-            f"or sets to null keeps the previous {step}'s velocity, so to stop by a time, give "
-            "zero at that time. A velocity part or dimension the whole call leaves out ramps "
-            "down to zero."
+            f"A velocity part ({names}) ramps linearly to each {step}'s velocity and holds its "
+            f"last {step}'s velocity after the call ends, so the robot keeps moving at it until "
+            "a later call changes it. The velocity is not reset between calls: to stop, command "
+            f"0 in a {step}. A dimension a {step} leaves out or sets to null keeps the previous "
+            f"{step}'s velocity, and a velocity part or dimension the whole call leaves out keeps "
+            "the velocity it was last commanded."
         )
     return " ".join(lines)
 

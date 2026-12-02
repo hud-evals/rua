@@ -43,7 +43,6 @@ KINDS: dict[str, tuple[SpaceKind, bool]] = {
 }
 _TYPE_KINDS = {"ee_abs": "EE_ABS_POSE", "joint_pos": "JOINT_ABS_POS", "ee_del": "EE_DEL_POSE"}
 
-GRIP_SPEED_PER_S = 2.0
 # A delta-only contract states no workspace, so absolute calls to it stay within this reach.
 DELTA_REACH_M = 1.0
 _AXES = ("x", "y", "z")
@@ -63,8 +62,9 @@ class ContractEmbodiment:
       base frame. ``None`` means they are the same.
     - ``gripper`` - the controller's ``(open, closed)`` values of the grip column. Required
       when the action has one.
-    - ``max_speed`` - starting values of the speed limits, by quantity: ``position`` (m/s),
-      ``rotation`` and ``joint`` (rad/s), and optionally ``grip`` (per second).
+    - ``max_speed`` - the speed limits by quantity: ``position`` (m/s), ``rotation`` and
+      ``joint`` (rad/s), and ``grip`` (per second) when the action has a grip column. Each is
+      the fastest speed the sim's controller can follow, else the robot's rated joint speed.
     - ``space`` - the arm's space: ``ee_abs`` or ``ee_delta`` for an end-effector contract and
       ``joint_abs`` for a joint contract. By default ``ee_abs`` and ``joint_abs`` by the action
       kind.
@@ -199,7 +199,7 @@ class ContractEmbodiment:
                 f"the action has a grip column {self._names[self._grip]!r}: "
                 "pass gripper=(open, closed)"
             )
-        speed = float(self._max_speed.get("grip", GRIP_SPEED_PER_S))
+        (speed,) = self._speeds("grip")
         return [Dim("grip", "1", 0.0, 1.0, speed)]
 
     def _speeds(self, *quantities: str) -> list[float]:
