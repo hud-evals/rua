@@ -98,7 +98,7 @@ rua serves every robot class the same way, as tools. Each clip is a camera view 
     </td>
     <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/robolab-wrist.webp" alt="A single arm's wrist camera stacking bowls in RoboLab" width="100%"><br>
-      <sub><a href="https://docs.rua.hud.ai/catalog/single-arm"><b>Single arm, Code Control</b></a><br>Stacks bowls in RoboLab, from the wrist camera.</sub>
+      <sub><a href="https://docs.rua.hud.ai/catalog/single-arm"><b>Single arm</b></a>, <a href="https://docs.rua.hud.ai/interfaces/code-as-policy"><b>Code Control</b></a><br>Stacks bowls in RoboLab, from the wrist camera.</sub>
     </td>
     <td align="center" valign="middle" width="25%">
       <sub><a href="https://docs.rua.hud.ai/catalog"><b>All embodiments</b></a><br>Every robot class and the parts it exposes.</sub>
