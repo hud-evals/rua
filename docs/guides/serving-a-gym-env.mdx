@@ -169,9 +169,9 @@ Extra keyword arguments to `sim.result(...)` are merged in.
 ## Drive it with Direct Control
 
 `attach_gym` on its own serves only the `robot` wire. To let an LLM move the env with the `move` tool, add
-[`DirectControl`](/interfaces/direct-control) and a [`ContractEmbodiment`](/reference/contract) built from a contract
-that says what the action means. The derived contract does not, so write it yourself: the action needs a `type`
-(`ee_abs`, `ee_del` or `joint_pos`), axis names such as `x`, and `stats` with the limits.
+[`DirectControl`](/interfaces/direct-control). It needs to know what the env's action means, and a gym
+`action_space` gives only a shape and bounds. That meaning lives in the contract, and the contract `attach_gym`
+derives leaves it out, so you write the file yourself. This one is complete for the `Reach` env above:
 
 ```json contract.json
 {
@@ -188,9 +188,34 @@ that says what the action means. The derived contract does not, so write it your
 }
 ```
 
-`ContractEmbodiment` reads the robot's pose from the one observation as wide as the action. Here the observation
-also carries `goal`, so `state=` picks out the pose. `max_speed` is the fastest the env can follow, in metres per
-second for `position`.
+An existing `contract.json` always wins over the probe, so `attach_gym` serves it as written.
+
+### The contract's fields
+
+| Field | What it says | Why direct control needs it |
+|-------|--------------|-----------------------------|
+| `control_rate` | Control ticks per second. Use the rate the env is stepped at. | Paces each `move` and times the trace. |
+| `features.obs` | The observation, named as the sim names it: `obs` for a non-dict observation, the leaf's name for a dict. `names` labels each value. | Tells `state=` (below) which arrays exist. |
+| `action.type` | What an action value is: `ee_abs` for the absolute position of the end effector, `ee_del` for a change in it per step, or `joint_pos` for joint positions. | A `move` is a path of poses. Direct control turns it into rows of actions, and only the type says how. Without it, `ContractEmbodiment` raises `a contract embodiment serves the action kinds [...], not None`. |
+| `action.names` | One name per action column, in order. `x`, `y` and `z` are the hand's position, `roll`, `pitch` and `yaw` its rotation, and a name containing `grip` the gripper. | These become the dimensions an agent names in a `move`: the arm's `x` here, so `{"arm": {"x": 0.5}}`. A name that is none of these, such as the derived `act_0`, raises `no standard dimension`. Positions are metres in the robot's base frame, so the env's action should be in metres. |
+| `action.stats` | `min` and `max`, one value per action column. | Sets each dimension's range. A call that names a value outside it, such as `"x": 2.0` here, is refused with the maximum, and nothing moves. Without `stats` (or `limits`, which wins when both are given), `ContractEmbodiment` raises `KeyError: 'stats'`. |
+
+Speed limits are not in the contract. You give them to `ContractEmbodiment` as `max_speed`, by quantity:
+`position` in metres per second, plus `rotation` and `grip` when the action has those columns and `joint` for a
+`joint_pos` action. Set each to the fastest the env's controller can follow. A call that would move faster is
+vetoed with the time it needs, and a missing quantity raises `max_speed needs ['position']`. `Reach` jumps to
+whatever it is told, so `0.5` here only bounds how fast the agent may move.
+
+### The `state=` mapping
+
+Each tick, `ContractEmbodiment` needs the robot's current pose, in the same layout as the action: here one value,
+`x`. By default it takes the one observation that is as wide as the action. `Reach` observes `[x, goal]`, two
+values for a one-value action, so none qualifies and it raises
+`no single observation is as wide as the action (1): pass state=...`. Pass `state=` a function from the
+observation dict (arrays by feature name, from the contract) to that pose. Here `lambda obs: obs["obs"][:1]`
+keeps `x` and drops `goal`.
+
+### The environment and the call
 
 ```python env.py
 import json
@@ -210,7 +235,7 @@ sim = attach_gym(env, make_env, contract=str(contract))
 embodiment = ContractEmbodiment(
     json.loads(contract.read_text()),
     state=lambda obs: obs["obs"][:1],
-    max_speed={"position": 0.5, "rotation": math.pi, "joint": math.pi},
+    max_speed={"position": 0.5},
 )
 DirectControl(embodiment).attach(sim)
 
@@ -257,8 +282,9 @@ asyncio.run(main())
 reward: 1.0
 ```
 
-A call that moves too fast, such as `"t": 1.0` here, is vetoed with the time it needs, and nothing moves. Direct
-control holds one connection without a token, so it drives a single env, not a [vectorized](#vectorized-envs) one.
+The `Reach` env ends the episode within 0.05 of the goal, so the move stops at `0.4696`. A call that moves too
+fast, such as `"t": 1.0` here, is vetoed with the time it needs. Direct control holds one connection without a
+token, so it drives a single env, not a [vectorized](#vectorized-envs) one.
 
 ## Vectorized envs
 
