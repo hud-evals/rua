@@ -23,7 +23,7 @@ Each call runs one cell. The reply has what the cell printed, its error if it ra
 
 Names, imports, threads and files in the working directory carry over from one cell to the next, so the agent can set up a helper once and use it for the rest of the episode. A new episode gets a new kernel and an empty working directory. Nothing carries over between episodes.
 
-Three names are ready in every cell: `robot`, `np` (numpy) and `show`. The agent may import anything installed in the env. A `MANUAL.md` file in the working directory documents every call, and the system prompt gives the robot's parts and ranges.
+Three names are ready in every cell: `robot`, `np` (numpy) and `show`. The agent may import anything installed in the env. The system prompt documents every call the settings serve and gives the robot's parts and ranges. The same manual is in a `MANUAL.md` file in the working directory.
 
 ## What the code can call
 
@@ -192,7 +192,7 @@ if len(found):
     centre = (xs.mean(), ys.mean())
 ```
 
-`segment` returns masks, boxes, scores and labels in the order the model ranks them, and `len(found)` is the number of objects. A helper whose service is not configured is not in the kernel and not in `MANUAL.md`. A service that is down or too slow raises `robot.ServiceError`. The robot and the kernel are not affected, so the cell can carry on without it. A model's answer is an estimate, so the agent should check a mask by eye with `show` before it relies on it.
+`segment` returns masks, boxes, scores and labels in the order the model ranks them, and `len(found)` is the number of objects. A helper whose service is not configured is not in the kernel, not in the system prompt and not in `MANUAL.md`. A service that is down or too slow raises `robot.ServiceError`. The robot and the kernel are not affected, so the cell can carry on without it. A model's answer is an estimate, so the agent should check a mask by eye with `show` before it relies on it.
 
 ## Limitations
 
