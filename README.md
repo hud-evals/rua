@@ -122,6 +122,8 @@ pip install rua
 
 rua needs Python 3.11 or 3.12. `pip install "rua[sim]"` adds MuJoCo for the built-in YAM arm sim.
 
+To have a coding agent (Cursor, Claude Code, Codex) turn a Gym env into a rua environment, install the [`/rua` skill](https://github.com/hud-evals/rua/blob/main/skills/rua/SKILL.md) with `npx skills add hud-evals/rua --skill rua`.
+
 ## Example
 
 A toy gripper, a HUD environment that serves it with direct control, and a scripted agent that calls the tools as an LLM would. It runs on a CPU with no API key.
