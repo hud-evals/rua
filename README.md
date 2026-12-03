@@ -56,47 +56,52 @@ rua serves every robot class the same way, as tools. Each clip is a camera view 
 
 <table>
   <tr>
-    <td align="center" valign="top" width="20%">
-      <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/drone.webp" alt="A chase camera following a drone as it flies down a street to a skateboard" width="100%"><br>
-      <sub><a href="https://docs.rua.hud.ai/catalog/drone"><b>Drone</b></a><br>Flies down a street to find a skateboard.</sub>
+    <td align="center" valign="top" width="50%" colspan="2">
+      <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/drone.webp" alt="Chase camera and drone camera side by side as a drone flies down a street to a parked SUV" width="100%"><br>
+      <sub><a href="https://docs.rua.hud.ai/catalog/drone"><b>Drone</b></a><br>Flies down a street to a parked SUV.</sub>
     </td>
-    <td align="center" valign="top" width="20%">
+    <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/car.webp" alt="A car's front camera driving through a CARLA town" width="100%"><br>
       <sub><a href="https://docs.rua.hud.ai/catalog/mobile-base"><b>Car</b></a><br>Drives a route in CARLA.</sub>
     </td>
-    <td align="center" valign="top" width="20%">
+    <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/single-arm-robodojo.webp" alt="A single arm's head camera over a conveyor in RoboDojo" width="100%"><br>
       <sub><a href="https://docs.rua.hud.ai/catalog/single-arm"><b>Single arm</b></a><br>Reaches in to pick from a conveyor in RoboDojo.</sub>
     </td>
-    <td align="center" valign="top" width="20%">
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/humanoid-g1.webp" alt="A Unitree G1 humanoid walking to a box" width="100%"><br>
       <sub><a href="https://docs.rua.hud.ai/catalog/humanoid"><b>Humanoid</b></a><br>A Unitree G1 walks to a box and presses the button.</sub>
     </td>
-    <td align="center" valign="top" width="20%">
+    <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/bimanual-aloha.webp" alt="Overhead and wrist cameras of an ALOHA bimanual robot inserting a peg" width="100%"><br>
       <sub><a href="https://docs.rua.hud.ai/catalog/bimanual"><b>Bimanual</b></a><br>ALOHA's two arms insert a peg.</sub>
     </td>
-  </tr>
-  <tr>
-    <td align="center" valign="top" width="20%">
+    <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/dexterous-hand.webp" alt="A Panda arm with an Allegro hand lifting an object" width="100%"><br>
       <sub><a href="https://docs.rua.hud.ai/catalog/dexterous-hand"><b>Dexterous hand</b></a><br>A Panda arm with an Allegro hand lifts an object.</sub>
     </td>
-    <td align="center" valign="top" width="20%">
+    <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/mobile-manipulator.webp" alt="A RoboCasa mobile manipulator moving an item from a counter to a cabinet" width="100%"><br>
       <sub><a href="https://docs.rua.hud.ai/catalog/mobile-manipulator"><b>Mobile manipulator</b></a><br>A RoboCasa robot moves an item from counter to cabinet.</sub>
     </td>
-    <td align="center" valign="top" width="20%">
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/legged-go2.webp" alt="A Unitree Go2 quadruped walking to a red marker" width="100%"><br>
       <sub><a href="https://docs.rua.hud.ai/catalog/legged"><b>Legged</b></a><br>A Unitree Go2 walks to a red marker.</sub>
     </td>
-    <td align="center" valign="top" width="20%">
+    <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/upper-body-g2.webp" alt="An AgiBot G2 upper body straightening an object" width="100%"><br>
       <sub><a href="https://docs.rua.hud.ai/catalog/upper-body"><b>Upper body</b></a><br>An AgiBot G2 straightens an object.</sub>
     </td>
-    <td align="center" valign="top" width="20%">
+    <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/robolab-wrist.webp" alt="A single arm's wrist camera stacking bowls in RoboLab" width="100%"><br>
       <sub><a href="https://docs.rua.hud.ai/catalog/single-arm"><b>Single arm, Code Control</b></a><br>Stacks bowls in RoboLab, from the wrist camera.</sub>
+    </td>
+    <td align="center" valign="middle" width="25%">
+      <sub><a href="https://docs.rua.hud.ai/catalog"><b>All embodiments</b></a><br>Every robot class and the parts it exposes.</sub>
     </td>
   </tr>
 </table>
