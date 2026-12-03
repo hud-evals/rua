@@ -290,16 +290,22 @@ token, so it drives a single env, not a [vectorized](#vectorized-envs) one.
 ## Vectorized envs
 
 An env that exposes `num_envs` (or is a gymnasium `VectorEnv`) is **batched**: every array carries a leading
-`[N]` dimension, and the sim serves one slot per env. Pass `num_envs` as a default:
+`[N]` dimension, and the sim serves one slot per env. Add a factory to `sim.py` with a `num_envs` parameter that
+returns a `VectorEnv`, and pass `num_envs` as a default:
+
+```python sim.py
+def make_vec_env(goal: float = 0.5, num_envs: int = 1):
+    return gym.vector.SyncVectorEnv([lambda: Reach(goal) for _ in range(num_envs)])
+```
 
 ```python env.py
 from hud import Environment
 
 from rua.sim import attach_gym
-from sim import make_env
+from sim import make_vec_env
 
 env = Environment(name="reach-vec")
-sim = attach_gym(env, make_env, num_envs=2)
+sim = attach_gym(env, make_vec_env, num_envs=2)
 
 
 @env.template()
