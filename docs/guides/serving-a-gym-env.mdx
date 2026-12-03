@@ -1,12 +1,13 @@
 ---
 title: "Serving a Gym Env"
-description: "Serve any gym-style simulator as a HUD robot environment with attach_gym: targets, build and episodic args, contract files, grading, and vectorized envs."
+description: "Serve any gym-style simulator as a HUD robot environment with attach_gym: targets, build and episodic args, contract files, grading, Direct Control, and vectorized envs."
 icon: "cube"
 ---
 
 `attach_gym` turns any gym-style env into a HUD environment's `robot` capability. It needs nothing from the
 env beyond `reset`, `step` and `close`: rua probes the observation and action shapes, derives a contract, runs
 the env in its own sim process, and grades each episode from what the env reports.
+To let an LLM drive the env with the `move` tool, see [Drive it with Direct Control](#drive-it-with-direct-control).
 
 ```python sim.py
 import gymnasium as gym

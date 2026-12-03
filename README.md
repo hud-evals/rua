@@ -20,9 +20,7 @@
   <a href="https://hud.ai"><b>HUD</b></a>
 </p>
 
-**Turn any Gym environment into a rua environment, and let an LLM drive it with Direct Control.**
-
-`attach_gym` serves a Gymnasium-style env as a [HUD](https://hud.ai) environment. Direct Control gives the agent one `move` tool that checks every call before it plays, and rua records every run so you can see what happened.
+**rua lets AI agents control robots in simulation, and records every run so you can see what happened.**
 
 A robot-use agent (RUA) is a model that acts in the physical world through a robot: it looks at camera frames and joint state, and answers with motor commands. rua serves a robot as tools, so a frontier LLM can drive it by calling a tool or by writing code.
 

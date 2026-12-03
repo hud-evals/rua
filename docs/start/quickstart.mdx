@@ -4,11 +4,10 @@ description: "Install rua, serve a tiny arm as a HUD environment with direct con
 icon: "bolt"
 ---
 
-rua turns any Gym environment into a HUD environment that an LLM drives with [direct control](/interfaces/direct-control).
-This page builds the smallest complete robot rollout with a hand-written simulator, so every piece is visible: a
-simulated gripper, a HUD environment that serves it with direct control, and a scripted agent that moves it to a
-reward. Everything runs locally, with no API key and no GPU. To start from a Gym env instead, see
-[serving a gym env](/guides/serving-a-gym-env).
+This page builds the smallest complete robot rollout: a simulated gripper written as a bridge, a HUD environment that
+serves it with [direct control](/interfaces/direct-control), and a scripted agent that moves it to a reward.
+Everything runs locally, with no API key and no GPU. If you already have a Gym env, you can skip the bridge:
+[serving a gym env](/guides/serving-a-gym-env) serves it and adds direct control.
 
 ## 1. Install
 
@@ -81,7 +80,7 @@ class PointArm(RobotBridge):
 ```
 
 A bridge gives you control over grading and the contract, and the [bridge guide](/guides/writing-a-bridge) covers
-it. A Gym env needs no bridge: [`attach_gym`](/guides/serving-a-gym-env) serves it as is.
+it. A Gym env needs no bridge: [`attach_gym`](/guides/serving-a-gym-env) serves it, and direct control needs only a short contract.
 
 ## 3. Declare the environment
 
