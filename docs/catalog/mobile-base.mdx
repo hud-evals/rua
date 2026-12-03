@@ -18,13 +18,76 @@ The agent never sets a position. It sets velocities, and the base ramps between 
 | Car | `drive` | `base_vel` | `vx` ±3.3 m/s |
 | Car | `steering` | `joint_abs` | `steer` ±33 deg |
 
-```python
-# Speed up to 0.2 m/s, turn left while driving, then stop.
-move(keyframes=[
+## Example spec
+
+The differential drive, then the car:
+
+```python Spec
+import math
+
+from rua.direct import Dim, Part, RobotSpec
+
+DEG = math.pi / 180
+
+DIFF_DRIVE = RobotSpec(
+    "simple_mobile_base",
+    "base_vel",
+    (
+        Part(
+            "base",
+            "base_vel",
+            (
+                Dim("vx", "m/s", -0.22, 0.22, max_accel=2.5),
+                Dim("wz", "rad/s", -2.84, 2.84, max_accel=680 * DEG),
+            ),
+        ),
+    ),
+)
+
+CAR = RobotSpec(
+    "simple_mobile_base",
+    "drive + steering",
+    (
+        Part("drive", "base_vel", (Dim("vx", "m/s", -3.3, 3.3, max_accel=3.0),)),
+        Part(
+            "steering",
+            "joint_abs",
+            (Dim("steer", "rad", -33 * DEG, 33 * DEG, max_speed=360 * DEG),),
+        ),
+    ),
+)
+
+SPEC = DIFF_DRIVE
+```
+
+## Example calls
+
+Differential drive: speed up to 0.2 m/s, hold, then stop.
+
+```json move
+{
+  "keyframes": [
     {"t": 1.0, "base": {"vx": 0.2}},
-    {"t": 3.0, "base": {"vx": 0.2, "wz": 45}},
-    {"t": 4.0, "base": {"vx": 0.0, "wz": 0}},
-])
+    {"t": 2.0, "base": {"vx": 0.2}},
+    {"t": 2.2, "base": {"vx": 0.0}}
+  ]
+}
+```
+
+Car: steer and drive in one keyframe, then stop. This is a call for the `CAR` spec.
+
+```json move car
+{
+  "keyframes": [
+    {"t": 0.4, "drive": {"vx": 0.3}, "steering": {"steer": 30}},
+    {"t": 2.4, "drive": {"vx": 0.3}, "steering": {"steer": 30}},
+    {"t": 2.6, "drive": {"vx": 0.0}}
+  ]
+}
+```
+
+```json done
+{"reason": "The base is parked on the target."}
 ```
 
 ## What comes back

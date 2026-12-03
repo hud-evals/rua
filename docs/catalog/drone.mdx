@@ -16,14 +16,51 @@ One part, `base`, in `base_vel`. A controller in the sim turns velocity keyframe
 |------|-------|----------------------|
 | `base` | `base_vel` | `vx`, `vy` ±2 m/s, `vz` ±1 m/s, `wz` ±90 deg/s, in the heading frame |
 
-```python
-# Climb, then fly forward while turning.
-move(keyframes=[
+## Example spec
+
+```python Spec
+import math
+
+from rua.direct import Dim, Part, RobotSpec
+
+LINEAR_ACCEL = 4.0
+
+SPEC = RobotSpec(
+    "drone",
+    "base_vel",
+    (
+        Part(
+            "base",
+            "base_vel",
+            (
+                Dim("vx", "m/s", -2.0, 2.0, max_accel=LINEAR_ACCEL),
+                Dim("vy", "m/s", -2.0, 2.0, max_accel=LINEAR_ACCEL),
+                Dim("vz", "m/s", -1.0, 1.0, max_accel=LINEAR_ACCEL),
+                Dim("wz", "rad/s", -math.radians(90), math.radians(90), max_accel=math.radians(2800)),
+            ),
+        ),
+    ),
+)
+```
+
+## Example calls
+
+Climb, then fly forward while turning:
+
+```json move
+{
+  "keyframes": [
     {"t": 1.0, "base": {"vz": 0.5}},
     {"t": 2.0, "base": {"vz": 0.0}},
     {"t": 5.0, "base": {"vx": 1.0, "wz": 30}},
-    {"t": 6.0, "base": {"vx": 0.0, "wz": 0}},
-])
+    {"t": 6.0, "base": {"vx": 0.0, "wz": 0}}
+  ],
+  "note": "Climb, then fly forward while turning left."
+}
+```
+
+```json done
+{"reason": "The drone is on the landing pad."}
 ```
 
 ## What comes back
@@ -32,5 +69,5 @@ The measured velocity, the pose in the odom frame (height included), and the fir
 
 ## Limits
 
-- Vetoes acceleration. `vx`, `vy` and `vz` share one limit on their combined size.
+- Vetoes acceleration: 4 m/s² on `vx`, `vy` and `vz` together, which share one limit on their combined size.
 - No collision check. A tilt past 80 degrees, leaving the arena, or touching the gate is decided by the sim and can end the episode.

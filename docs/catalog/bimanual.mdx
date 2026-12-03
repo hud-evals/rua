@@ -19,11 +19,50 @@ Two arms in one shared base frame. Each arm keeps its own embodiment, and `Compo
 
 Arms can differ: one in joints and one in hand pose is allowed.
 
-```python
-move(keyframes=[
+## Example spec
+
+Two YAM arms 60 cm apart, served as one robot by `yam_arms`. Its spec has the four parts above.
+
+```python Spec
+import numpy as np
+
+from rua.embodiments.yam import yam_arms
+
+
+def mount(y: float) -> np.ndarray:
+    transform = np.eye(4)
+    transform[1, 3] = y
+    return transform
+
+
+ROBOT = yam_arms(
+    {"left": mount(0.3), "right": mount(-0.3)},
+    state_keys={"left": "observation/left", "right": "observation/right"},
+)
+SPEC = ROBOT.spec()
+```
+
+## Example calls
+
+One arm, from a peg-insertion run: name only the arm that moves and the other holds.
+
+```json move
+{"keyframes": [{"t": 1.7, "right_arm": {"x": -0.0075, "y": 0.009, "z": 0.129, "roll": -0.5, "pitch": 9, "yaw": 89.9}}]}
+```
+
+Both arms and both hands in one call:
+
+```json move
+{
+  "keyframes": [
     {"t": 2.0, "left_arm": {"x": 0.4, "z": 0.3}, "right_arm": {"x": 0.5, "y": -0.3}},
-    {"t": 3.0, "left_hand": 1.0, "right_hand": 0.5},
-])
+    {"t": 3.0, "left_hand": 1.0, "right_hand": 0.5}
+  ]
+}
+```
+
+```json done
+{"reason": "The peg is well inside the socket."}
 ```
 
 ## What comes back

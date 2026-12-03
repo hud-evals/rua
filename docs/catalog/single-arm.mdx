@@ -18,11 +18,59 @@ One arm and a gripper on a table. The run fixes how the arm is commanded, and th
 | `arm` (alternative) | `joint_abs` | `j1` to `jN` in degrees, base to wrist (the YAM has six, the Panda seven) |
 | `gripper` | `grip` | a bare number, 0 open to 1 closed |
 
+## Example spec
+
+The spec `YamEmbodiment("ee_abs")` publishes. Angles are radians in a spec and degrees in a call.
+
+```python Spec
+import math
+
+from rua.direct import Dim, Part, RobotSpec
+
+SPEC = RobotSpec(
+    "single_arm",
+    "ee_abs",
+    (
+        Part(
+            "arm",
+            "ee_abs",
+            (
+                Dim("x", "m", -0.6, 0.6, max_speed=0.5),
+                Dim("y", "m", -0.6, 0.6, max_speed=0.5),
+                Dim("z", "m", 0.0, 0.8, max_speed=0.5),
+                Dim("roll", "rad", -math.pi, math.pi, max_speed=math.pi, wraps=True),
+                Dim("pitch", "rad", -math.pi, math.pi, max_speed=math.pi, wraps=True),
+                Dim("yaw", "rad", -math.pi, math.pi, max_speed=math.pi, wraps=True),
+            ),
+        ),
+        Part("gripper", "grip", (Dim("grip", "1", 0.0, 1.0, max_speed=2.0),)),
+    ),
+)
+```
+
+Serve it with the 0.2.4 settings API:
+
 ```python
-move(keyframes=[
+from rua.direct import DirectControl, read_settings
+from rua.embodiments.yam import YamEmbodiment
+
+control = DirectControl(YamEmbodiment("ee_abs"), settings=read_settings({"notes": True}))
+```
+
+## Example calls
+
+```json move
+{
+  "keyframes": [
     {"t": 2.0, "arm": {"x": 0.45, "z": 0.20, "yaw": 90}},
-    {"t": 3.0, "arm": {"z": 0.12}, "gripper": 1.0},
-])
+    {"t": 3.0, "arm": {"z": 0.12}, "gripper": 1.0}
+  ],
+  "note": "Move over the cube, then lower and close."
+}
+```
+
+```json done
+{"reason": "The cube is in the box."}
 ```
 
 ## What comes back

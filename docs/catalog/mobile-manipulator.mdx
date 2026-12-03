@@ -19,11 +19,64 @@ The agent drives, lifts and reaches in one keyframe. The arm's targets are in th
 | `arm` | `ee_abs` | `x`, `y`, `z` up to 0.6 m/s, `roll`, `pitch`, `yaw` up to 60 deg/s, in the base frame |
 | `gripper` | `grip` | a bare number, 0 open to 1 closed |
 
-```python
-move(keyframes=[
-    {"t": 3.0, "base": {"vx": 0.3}, "torso": {"lift": 0.30}, "arm": {"x": 0.35, "z": 0.5}},
-    {"t": 4.0, "base": {"vx": 0.0}, "arm": {"x": 0.5}, "gripper": 1.0},
-])
+## Example spec
+
+The full reference, `base_vel + ee_abs`:
+
+```python Spec
+import math
+
+from rua.direct import Dim, Part, RobotSpec
+
+DEG = math.pi / 180
+
+SPEC = RobotSpec(
+    "mobile_manipulator",
+    "base_vel + ee_abs",
+    (
+        Part(
+            "base",
+            "base_vel",
+            (
+                Dim("vx", "m/s", -0.75, 0.75, max_accel=2.0),
+                Dim("vy", "m/s", -0.75, 0.75, max_accel=2.0),
+                Dim("wz", "rad/s", -76 * DEG, 76 * DEG, max_accel=240 * DEG),
+            ),
+        ),
+        Part("torso", "joint_abs", (Dim("lift", "m", 0.0, 0.34, max_speed=0.6),)),
+        Part(
+            "arm",
+            "ee_abs",
+            (
+                Dim("x", "m", 0.1, 1.2, max_speed=0.6),
+                Dim("y", "m", -0.9, 0.9, max_speed=0.6),
+                Dim("z", "m", 0.4, 1.9, max_speed=0.6),
+                *(
+                    Dim(axis, "rad", -math.pi, math.pi, max_speed=60 * DEG, wraps=True)
+                    for axis in ("roll", "pitch", "yaw")
+                ),
+            ),
+        ),
+        Part("gripper", "grip", (Dim("grip", "1", 0.0, 1.0, max_speed=2.0),)),
+    ),
+)
+```
+
+## Example calls
+
+One keyframe names all four parts: drive 0.3 m forward, lift, move the hand and close. Then stop the base.
+
+```json move
+{
+  "keyframes": [
+    {"t": 2.0, "base": {"vx": 0.15}, "torso": {"lift": 0.15}, "arm": {"x": 0.5, "y": 0.0, "z": 1.25}, "gripper": 1.0},
+    {"t": 4.0, "base": {"vx": 0.0}}
+  ]
+}
+```
+
+```json done
+{"reason": "The dish is in the cupboard."}
 ```
 
 The env can also serve only the `arm` and `gripper`, or only the `base`, with the rest holding.

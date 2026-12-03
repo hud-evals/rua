@@ -16,13 +16,97 @@ Two references, one per run:
 | Parts | `base`, `torso`, `left_arm`, `right_arm`, `left_hand`, `right_hand` | `left_leg`, `right_leg`, `torso`, `left_arm`, `right_arm`, `left_hand`, `right_hand` |
 | Spaces | `base_vel`; `torso` and hands `joint_abs`; arms `ee_abs` | all `joint_abs` |
 
-```python
-# wbc: walk to the table, then reach with the left arm while leaning.
-move(keyframes=[
-    {"t": 4.0, "base": {"vx": 0.4, "wz": 10}},
-    {"t": 5.0, "base": {"vx": 0.0, "wz": 0}},
-    {"t": 7.0, "left_arm": {"x": 0.35, "y": 0.20, "z": 0.20}, "torso": {"waist_pitch": 10}},
-])
+## Example spec
+
+The `wbc` reference without the two hands, which are seven Dex3 joints each in `joint_abs`:
+
+```python Spec
+import math
+
+from rua.direct import Dim, Part, RobotSpec
+
+DEG = math.pi / 180
+HAND_BOX = {"x": (-0.4, 0.6), "y": (-0.6, 0.6), "z": (-0.3, 0.8)}
+
+
+def arm(name: str) -> Part:
+    return Part(
+        name,
+        "ee_abs",
+        (
+            *(Dim(axis, "m", *HAND_BOX[axis], 1.0) for axis in "xyz"),
+            *(
+                Dim(axis, "rad", -math.pi, math.pi, 180 * DEG, wraps=True)
+                for axis in ("roll", "pitch", "yaw")
+            ),
+        ),
+    )
+
+
+SPEC = RobotSpec(
+    "humanoid",
+    "base_vel + ee_abs",
+    (
+        Part(
+            "base",
+            "base_vel",
+            (
+                Dim("vx", "m/s", -0.5, 1.0, max_accel=1.0),
+                Dim("vy", "m/s", -0.3, 0.3, max_accel=1.0),
+                Dim("wz", "rad/s", -60 * DEG, 60 * DEG, max_accel=120 * DEG),
+            ),
+        ),
+        Part(
+            "torso",
+            "joint_abs",
+            (
+                Dim("waist_yaw", "rad", -60 * DEG, 60 * DEG, 20 * DEG),
+                Dim("waist_roll", "rad", -30 * DEG, 30 * DEG, 20 * DEG),
+                Dim("waist_pitch", "rad", -30 * DEG, 30 * DEG, 20 * DEG),
+            ),
+        ),
+        arm("left_arm"),
+        arm("right_arm"),
+    ),
+)
+```
+
+## Example calls
+
+`wbc`: walk forward a little while raising the left hand.
+
+```json move
+{
+  "keyframes": [
+    {
+      "t": 3.0,
+      "base": {"vx": 0.3},
+      "torso": {"waist_yaw": 10},
+      "left_arm": {"x": 0.30, "y": 0.25, "z": 0.25, "roll": 0, "pitch": 0, "yaw": 0}
+    },
+    {"t": 4.0, "base": {"vx": 0.0}}
+  ],
+  "note": "walk forward a little while raising the left hand"
+}
+```
+
+`joints`: the arm part is named in its own joints, such as `left_shoulder_pitch`.
+
+```json move joints
+{
+  "keyframes": [
+    {
+      "t": 2.0,
+      "left_arm": {"left_shoulder_pitch": -40, "left_elbow": 30},
+      "torso": {"waist_yaw": 15}
+    }
+  ],
+  "note": "raise the left arm and turn the waist"
+}
+```
+
+```json done
+{"reason": "The box is on the table."}
 ```
 
 ## What comes back
