@@ -1,13 +1,13 @@
 [project]
 name = "rua"
 dynamic = ["version"]
-description = "HUD robotics SDK and the rua-bench eval interface: robot agents, environments and telemetry on the HUD platform."
+description = "HUD robotics SDK: robot agents, environments and telemetry on the HUD platform."
 readme = "README.md"
 requires-python = ">=3.11, <3.13"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "HUD", email = "founders@hud.ai" }]
-keywords = ["rua-bench", "hud", "benchmark", "evaluation", "robotics", "agents"]
+keywords = ["hud", "benchmark", "evaluation", "robotics", "agents"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
