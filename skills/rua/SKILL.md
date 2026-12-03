@@ -47,12 +47,16 @@ Run a few steps and write down what the env gives you. You need all of these for
 
 ```python
 import numpy as np
-from my_env import MyEnv            # the user's env or factory
+from my_env import MyEnv  # the user's env or factory
 
 env = MyEnv()
 obs, info = env.reset(seed=0)
-print("observation:", type(obs), obs if not isinstance(obs, dict) else {k: np.shape(v) for k, v in obs.items()})
-print("action space:", env.action_space)          # shape, low, high
+print(
+    "observation:",
+    type(obs),
+    obs if not isinstance(obs, dict) else {k: np.shape(v) for k, v in obs.items()},
+)
+print("action space:", env.action_space)  # shape, low, high
 print("fps:", env.metadata.get("render_fps"))
 obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 print("reward", reward, "terminated", terminated, "info", info)
