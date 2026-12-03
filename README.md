@@ -263,7 +263,7 @@ The [direct control guide](https://docs.rua.hud.ai/guides/direct-control) covers
 
 Everything is at **[docs.rua.hud.ai](https://docs.rua.hud.ai)**, with the source in [`docs/`](https://github.com/hud-evals/rua/tree/main/docs): [quickstart](https://docs.rua.hud.ai/start/quickstart), [concepts](https://docs.rua.hud.ai/start/concepts), [guides](https://docs.rua.hud.ai/guides/direct-control) and [reference](https://docs.rua.hud.ai/reference/direct-control).
 
-rua is in alpha (version 0.2): interfaces may still change between minor versions. It runs robot-use agents that drive a robot through tools or code, and does not run robot policies itself.
+rua is in alpha (version 0.2): interfaces may still change between minor versions. It runs robot-use agents that drive a robot through tools, and does not run robot policies itself.
 
 ## Contributing
 
