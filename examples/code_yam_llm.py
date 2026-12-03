@@ -21,9 +21,8 @@ With ``--hybrid`` (or ``RUA_CC_HYBRID=1``) the agent also has the direct ``move`
 then passes on one success alone, and it reports how many episodes used each tool: ``python``
 (a cell ran) and ``move`` (the tool was called).
 
-It reports the job link, the success count, and the tokens the agent used. Give ``--price-in``
-and ``--price-out`` (dollars per million tokens) for a cost estimate, and ``--max-cost`` stops
-starting episodes once that estimate is reached. The job page shows the billed cost.
+It reports the job link, the success count, and the tokens the agent used. The job page shows the
+billed cost.
 """
 
 from __future__ import annotations
@@ -111,9 +110,6 @@ async def run(
     episodes: int,
     turns: int,
     reference: Reference,
-    price_in: float | None,
-    price_out: float | None,
-    max_cost: float,
     hybrid: bool = False,
 ) -> list[dict[str, Any]]:
     """The episodes' results: ``success``, ``trace``, ``tokens``, and ``robot_calls``."""
@@ -155,13 +151,9 @@ async def run(
     await job_enter(job.id, name=job.name, group=episodes)
     print(f"job: {hud_settings.hud_web_url}/jobs/{uuid.UUID(job.id)}", flush=True)
     results: list[dict[str, Any]] = []
-    spent = 0.0
     try:
         await env.start()
         for index in range(episodes):
-            if price_in is not None and price_out is not None and spent >= max_cost:
-                print(f"stopping before episode {index + 1}: estimated cost {spent:.2f}")
-                break
             agent = create_code_agent(
                 model, spec=embodiment.spec(), settings=settings, max_turns=turns, images_kept=None
             )
@@ -172,8 +164,6 @@ async def run(
                 job_id=job.id,
             )
             prompt, completion = tokens(trace)
-            if price_in is not None and price_out is not None:
-                spent += (prompt * price_in + completion * price_out) / 1e6
             result = {
                 "episode": index + 1,
                 "success": trace.reward == 1.0,
@@ -213,9 +203,6 @@ def main() -> None:
     parser.add_argument("--turns", type=int, default=30, help="the model's turn cap per episode")
     parser.add_argument("--reference", choices=get_args(Reference), default="ee_abs")
     parser.add_argument("--hybrid", action="store_true", help="also serve the direct move tool")
-    parser.add_argument("--price-in", type=float, help="dollars per million prompt tokens")
-    parser.add_argument("--price-out", type=float, help="dollars per million completion tokens")
-    parser.add_argument("--max-cost", type=float, default=4.5, help="estimated dollars to stop at")
     args = parser.parse_args()
     args.hybrid = args.hybrid or read_code_settings()["hybrid"]
     results = asyncio.run(
@@ -224,9 +211,6 @@ def main() -> None:
             args.episodes,
             args.turns,
             args.reference,
-            args.price_in,
-            args.price_out,
-            args.max_cost,
             args.hybrid,
         )
     )
@@ -236,8 +220,6 @@ def main() -> None:
         f"success={sum(r['success'] for r in results)}/{len(results)} "
         f"prompt_tokens={prompt} completion_tokens={completion}"
     )
-    if args.price_in is not None and args.price_out is not None:
-        print(f"estimated cost ${(prompt * args.price_in + completion * args.price_out) / 1e6:.2f}")
     if args.hybrid:
         used = {
             "python": sum(r["cells"] > 0 for r in results),
