@@ -70,7 +70,7 @@ jobs:
         env:
           MUJOCO_GL: egl
       - if: steps.changes.outputs.code == 'true'
-        run: uv run pytest -n auto --durations=15 -rs
+        run: uv run pytest -n auto --durations=15
         env:
           MUJOCO_GL: egl
           RUA_TEST_SHARD: ${{ matrix.shard }}/2
