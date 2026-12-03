@@ -1,8 +1,9 @@
 """The agent side of Code Control: the system prompt and a language-model agent to match.
 
-The tool descriptions carry the interface and ``MANUAL.md`` in the workspace documents every
-call. The prompt here is the overview and the robot spec. It names no budget, no turn count and
-no time limit, because the interface hides them from the agent.
+The tool descriptions carry the interface. The prompt here is the overview, the robot spec and
+the manual of every call that is switched on, the same text as ``MANUAL.md`` in the workspace.
+It names no budget, no turn count and no time limit, because the interface hides them from the
+agent.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from hud.agents import create_agent
 from hud.types import AgentType
 
+from rua.code.control import manual_text
 from rua.code.settings import read_code_settings
 from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported
 from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
@@ -25,13 +27,14 @@ if TYPE_CHECKING:
 
 
 def overview(settings: Settings, spec: RobotSpec) -> str:
-    """The system prompt: the tools, the robot spec, what a reply shows."""
+    """The system prompt: the tools, the robot spec, what a reply shows, the manual."""
     spaces = list(dict.fromkeys(part.space for part in spec.parts))
     paragraphs = [
         "You control a robot by writing Python. The tool `python` runs a cell in a kernel that "
         "lives for this episode, so names, imports and files carry from one cell to the next. "
         "In the kernel, `robot` is the robot, `np` is numpy and `show(image)` puts an image in "
-        "the reply. The file `MANUAL.md` in the working directory documents every call.",
+        "the reply. The manual of every call follows at the end of this message, and the same text "
+        "is in the file `MANUAL.md` in the working directory.",
         "`robot.move(keyframes)` moves the robot and returns when the motion has ended. A call "
         "carries a list of keyframes. Each keyframe has a time `t`, in seconds from the start of "
         f"the call, and names the parts it moves. {motion_text(spec)} A call that is refused or "
@@ -63,6 +66,7 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
             "After the task, call `hindsight` once to report what was difficult and what did "
             "not work."
         )
+    paragraphs.append(manual_text(settings).strip())
     return "\n\n".join(paragraphs)
 
 

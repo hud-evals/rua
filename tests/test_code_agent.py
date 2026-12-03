@@ -15,6 +15,7 @@ from anthropic.types.beta import BetaTextBlock, BetaToolUseBlock
 
 from rua.code import read_code_settings
 from rua.code.agent import create_code_agent, overview
+from rua.code.control import manual_text
 from rua.direct.agent import OPENAI_LIMITATION
 from rua.embodiments.yam import YamEmbodiment
 from rua.embodiments.yam_sim import LIFT_TASK
@@ -64,6 +65,28 @@ def test_a_claude_agent_keeps_the_last_ten_images() -> None:
     assert agent.config.thinking == {"type": "adaptive"}
 
 
+def test_the_prompt_carries_the_manual_of_the_calls_that_are_on() -> None:
+    settings = read_code_settings({}, {})
+    prompt = create_code_agent(
+        "claude-test", spec=SPEC, settings={}, max_turns=5
+    ).config.system_prompt
+
+    assert prompt is not None
+    assert manual_text(settings).strip() in prompt
+    assert "robot.preview" in prompt
+    assert "robot.step" not in prompt
+    assert prompt.endswith(manual_text(settings).strip())
+
+
+def test_a_call_that_is_switched_on_has_its_manual_in_the_prompt() -> None:
+    prompt = create_code_agent(
+        "claude-test", spec=SPEC, settings={"step": True}, max_turns=5
+    ).config.system_prompt
+
+    assert prompt is not None
+    assert "robot.step(targets)" in prompt
+
+
 def test_the_image_limit_never_passes_the_claude_request_limit() -> None:
     agent = create_code_agent("claude-test", spec=SPEC, settings={}, max_turns=5, images_kept=150)
 
@@ -98,7 +121,9 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
     assert trace.reward == 1.0
     names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
     assert names == {"python", "view_image", "done"}
-    served = str(fake.requests[0]["tools"]) + str(fake.requests[0]["system"])
+    system = fake.requests[0]["system"]
+    assert manual_text(read_code_settings({}, {})).strip() in system
+    served = str(fake.requests[0]["tools"]) + system
     assert "MANUAL.md" in served
     assert not re.search(r"budget|\bturns?\b", served, re.I)
     assert fake.images_in(fake.requests[len(CELLS)]) == 1

@@ -17,7 +17,7 @@ steps the cell played. Images follow only if the cell called `show(image)`.
   `Camera` whose `.rgb` is a height x width x 3 uint8 array. `.t` is the episode seconds and
   `.step` the steps played. A `Camera` has more fields (`depth`, `K`, `pose`, `frame`) that are `None`
   until the robot gives them. See "Cameras" below.
-- `robot.move(keyframes)` takes what the `move` tool takes: a list of keyframes with a time `t`
+- `robot.move(keyframes)` takes a list of keyframes with a time `t`
   in seconds from the start of the call and the parts to move, in the units of `robot.spec`
   (angles in degrees). It returns when the motion has ended, with a `MoveResult`: `.status`,
   `.elapsed_s`, `.steps` and `.parts`, each part's measured state and, for the parts the move
