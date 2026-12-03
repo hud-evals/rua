@@ -5,7 +5,7 @@ icon: "shapes"
 mode: "wide"
 ---
 
-Every robot is served through the same [`move` tool](/interfaces/direct-control). What changes is the **spec**: the robot's named parts, the space each is commanded in, and the ranges. Pick a robot to see its spec, a real `move` call and a `done` call. A filled dot marks where [Code Control](/interfaces/code-as-policy) has run.
+Every robot is served through the same [`move` tool](/interfaces/direct-control). What changes is the **spec**: the robot's named parts, the space each is commanded in, and the ranges. Pick a robot to see its spec, a real `move` call and a `done` call.
 
 <div className="emb-grid">
   <a className="emb-card emb-single-arm" href="/catalog/single-arm">
@@ -16,7 +16,6 @@ Every robot is served through the same [`move` tool](/interfaces/direct-control)
     <span className="emb-title">Single arm</span>
     <span className="emb-class">single_arm</span>
     <span className="emb-text">One arm and a gripper, commanded in hand pose or in joints.</span>
-    <span className="emb-code emb-code-on">Code Control: LIBERO-Pro, 30/30</span>
     <span className="emb-go">Spec and calls</span>
   </a>
   <a className="emb-card emb-bimanual" href="/catalog/bimanual">
@@ -27,7 +26,6 @@ Every robot is served through the same [`move` tool](/interfaces/direct-control)
     <span className="emb-title">Bimanual</span>
     <span className="emb-class">bimanual</span>
     <span className="emb-text">Two arms on one clock, in one shared frame.</span>
-    <span className="emb-code emb-code-off">Code Control: untested</span>
     <span className="emb-go">Spec and calls</span>
   </a>
   <a className="emb-card emb-dexterous-hand" href="/catalog/dexterous-hand">
@@ -38,7 +36,6 @@ Every robot is served through the same [`move` tool](/interfaces/direct-control)
     <span className="emb-title">Dexterous hand</span>
     <span className="emb-class">dexterous_arm</span>
     <span className="emb-text">A LEAP hand on an arm: one grip number, or all 16 finger joints.</span>
-    <span className="emb-code emb-code-off">Code Control: untested</span>
     <span className="emb-go">Spec and calls</span>
   </a>
   <a className="emb-card emb-upper-body" href="/catalog/upper-body">
@@ -49,7 +46,6 @@ Every robot is served through the same [`move` tool](/interfaces/direct-control)
     <span className="emb-title">Complex upper body</span>
     <span className="emb-class">complex_upper_body</span>
     <span className="emb-text">A torso that turns, a head that looks, two arms and two grippers.</span>
-    <span className="emb-code emb-code-on">Code Control: RoboColiseum, 4/10</span>
     <span className="emb-go">Spec and calls</span>
   </a>
   <a className="emb-card emb-mobile-base" href="/catalog/mobile-base">
@@ -60,7 +56,6 @@ Every robot is served through the same [`move` tool](/interfaces/direct-control)
     <span className="emb-title">Mobile base</span>
     <span className="emb-class">simple_mobile_base</span>
     <span className="emb-text">A wheeled base driven by velocity: a differential drive or a car.</span>
-    <span className="emb-code emb-code-off">Code Control: carla_drive refuses it</span>
     <span className="emb-go">Spec and calls</span>
   </a>
   <a className="emb-card emb-legged" href="/catalog/legged">
@@ -71,7 +66,6 @@ Every robot is served through the same [`move` tool](/interfaces/direct-control)
     <span className="emb-title">Legged robot</span>
     <span className="emb-class">articulated_mobile_base</span>
     <span className="emb-text">A Go2 that walks by velocity, or has every leg joint driven.</span>
-    <span className="emb-code emb-code-off">Code Control: untested</span>
     <span className="emb-go">Spec and calls</span>
   </a>
   <a className="emb-card emb-drone" href="/catalog/drone">
@@ -82,7 +76,6 @@ Every robot is served through the same [`move` tool](/interfaces/direct-control)
     <span className="emb-title">Drone</span>
     <span className="emb-class">drone</span>
     <span className="emb-text">A Crazyflie quadrotor flown by velocity.</span>
-    <span className="emb-code emb-code-off">Code Control: dronecats has no Code path</span>
     <span className="emb-go">Spec and calls</span>
   </a>
   <a className="emb-card emb-mobile-manipulator" href="/catalog/mobile-manipulator">
@@ -93,7 +86,6 @@ Every robot is served through the same [`move` tool](/interfaces/direct-control)
     <span className="emb-title">Mobile manipulator</span>
     <span className="emb-class">mobile_manipulator</span>
     <span className="emb-text">A base, a torso lift, an arm and a gripper, moving together.</span>
-    <span className="emb-code emb-code-off">Code Control: untested</span>
     <span className="emb-go">Spec and calls</span>
   </a>
   <a className="emb-card emb-humanoid" href="/catalog/humanoid">
@@ -104,7 +96,6 @@ Every robot is served through the same [`move` tool](/interfaces/direct-control)
     <span className="emb-title">Humanoid</span>
     <span className="emb-class">humanoid</span>
     <span className="emb-text">A G1 that walks and reaches, or has every joint driven.</span>
-    <span className="emb-code emb-code-off">Code Control: untested</span>
     <span className="emb-go">Spec and calls</span>
   </a>
 </div>
