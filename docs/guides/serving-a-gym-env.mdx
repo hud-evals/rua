@@ -8,6 +8,37 @@ icon: "cube"
 env beyond `reset`, `step` and `close`: rua probes the observation and action shapes, derives a contract, runs
 the env in its own sim process, and grades each episode from what the env reports.
 
+```python sim.py
+import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
+
+
+class Reach(gym.Env):
+    metadata = {"render_fps": 10}
+
+    def __init__(self, goal: float = 0.5):
+        self.goal = goal
+        self.observation_space = spaces.Box(-1.0, 1.0, (2,), np.float32)
+        self.action_space = spaces.Box(-1.0, 1.0, (1,), np.float32)
+        self.x = 0.0
+
+    def reset(self, *, seed=None, options=None):
+        super().reset(seed=seed)
+        self.x = 0.0
+        return np.array([self.x, self.goal], np.float32), {}
+
+    def step(self, action):
+        self.x = float(np.clip(action[0], -1.0, 1.0))
+        reached = abs(self.x - self.goal) < 0.05
+        obs = np.array([self.x, self.goal], np.float32)
+        return obs, -abs(self.x - self.goal), reached, False, {"success": reached}
+
+
+def make_env(goal: float = 0.5):
+    return Reach(goal)
+```
+
 ```python env.py
 from hud import Environment
 
@@ -47,7 +78,7 @@ A lambda, a nested function, or an env that wasn't made from the registry raises
 
 Each key the template passes to `sim.reset(...)` is one of two kinds:
 
-- **Build args** are the factory's own parameters (`goal` in the quickstart). When one changes, the sim closes
+- **Build args** are the factory's own parameters (`goal` in `make_env` above). When one changes, the sim closes
   the env and builds a new one. For a registry target, the only build arg is `num_envs`.
 - **Episodic args** are everything else. `seed` goes to `env.reset(seed=...)`, and the rest go to
   `env.reset(options={...})`.
@@ -98,13 +129,14 @@ contract from a sample observation, and writes it there:
 {
   "control_rate": 10,
   "features": {
-    "state": {"role": "observation", "names": ["state_0", "state_1"]},
+    "obs": {"role": "observation", "names": ["obs_0", "obs_1"]},
     "action": {"role": "action", "names": ["act_0"]}
   }
 }
 ```
 
-Edit `names` to relabel the trace's plots; the file always wins over the probe. Pass an absolute path to keep
+Each observation feature takes its leaf's name (`obs` for a non-dict observation, or `state`, `cam/front` and so
+on for a dict). Edit `names` to relabel the trace's plots; the file always wins over the probe. Pass an absolute path to keep
 it next to your env, or `contract=None` to derive it in memory without writing.
 
 ```python
@@ -133,6 +165,100 @@ The control rate comes from `fps=` when given, then the contract's `control_rate
 
 With `max_ticks`, the dict also carries `max_ticks`, and `"ended_by": "max_ticks"` when the cap ended it.
 Extra keyword arguments to `sim.result(...)` are merged in.
+
+## Drive it with Direct Control
+
+`attach_gym` on its own serves only the `robot` wire. To let an LLM move the env with the `move` tool, add
+[`DirectControl`](/interfaces/direct-control) and a [`ContractEmbodiment`](/reference/contract) built from a contract
+that says what the action means. The derived contract does not, so write it yourself: the action needs a `type`
+(`ee_abs`, `ee_del` or `joint_pos`), axis names such as `x`, and `stats` with the limits.
+
+```json contract.json
+{
+  "control_rate": 10,
+  "features": {
+    "obs": {"role": "observation", "names": ["x", "goal"]},
+    "action": {
+      "role": "action",
+      "type": "ee_abs",
+      "names": ["x"],
+      "stats": {"min": [-1.0], "max": [1.0]}
+    }
+  }
+}
+```
+
+`ContractEmbodiment` reads the robot's pose from the one observation as wide as the action. Here the observation
+also carries `goal`, so `state=` picks out the pose. `max_speed` is the fastest the env can follow, in metres per
+second for `position`.
+
+```python env.py
+import json
+import math
+from pathlib import Path
+
+from hud import Environment
+
+from rua.direct import DirectControl
+from rua.embodiments.contract import ContractEmbodiment
+from rua.sim import attach_gym
+from sim import make_env
+
+contract = Path(__file__).parent / "contract.json"
+env = Environment(name="reach")
+sim = attach_gym(env, make_env, contract=str(contract))
+embodiment = ContractEmbodiment(
+    json.loads(contract.read_text()),
+    state=lambda obs: obs["obs"][:1],
+    max_speed={"position": 0.5, "rotation": math.pi, "joint": math.pi},
+)
+DirectControl(embodiment).attach(sim)
+
+
+@env.template()
+async def reach(goal: float = 0.5, seed: int = 0):
+    ep = await sim.reset(goal=goal, seed=seed)
+    yield {"prompt": ep["prompt"]}
+    yield await sim.result()
+```
+
+An agent opens the `control` capability and calls `move`:
+
+```python run.py
+import asyncio
+
+from hud import Task
+from hud.agents.base import Agent
+from hud.eval.run import rollout
+from hud.runtime import LocalRuntime
+
+
+class Scripted(Agent):
+    async def __call__(self, run):
+        control = await run.client.open("control")
+        move = {"keyframes": [{"t": 2.0, "arm": {"x": 0.5}}], "note": "reach the goal"}
+        result = await control.call_tool("move", move)
+        print(result.content[0].text)
+        run.trace.content = "done"
+
+
+async def main():
+    task = Task(env="reach", id="reach")
+    trace = await rollout(task, Scripted(), runtime=LocalRuntime("env.py"))
+    print("reward:", trace.reward)
+
+
+asyncio.run(main())
+```
+
+```text
+{"status": "ended", "elapsed_s": 1.7, "steps": 17, "parts": {"arm": {"frame": "base", "pose": {"x": 0.4696}, "gap": {"pos_mm": 30.4}}}}
+[env] result: success=True total_reward=-4.732
+reward: 1.0
+```
+
+A call that moves too fast, such as `"t": 1.0` here, is vetoed with the time it needs, and nothing moves. Direct
+control holds one connection without a token, so it drives a single env, not a [vectorized](#vectorized-envs) one.
 
 ## Vectorized envs
 
