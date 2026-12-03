@@ -314,9 +314,9 @@ def test_the_prompt_says_which_moments_the_cameras_show() -> None:
 
 def test_the_prompt_mentions_observe_only_when_observe_is_on() -> None:
     assert "observe" not in overview(SETTINGS, SPEC)
-    assert "observe set to true adds a snapshot of every camera at its t" in overview(
-        read_settings(dict(observe=True)), SPEC
-    )
+    prompt = overview(read_settings(dict(observe=True)), SPEC)
+    assert "observe set to true adds a snapshot of every camera at its t" in prompt
+    assert "to time an action to something that moves on its own" in prompt
 
 
 def test_the_prompt_follows_the_path_density() -> None:

@@ -159,7 +159,8 @@ def _reply(settings: Settings) -> str:
         "measured state, then choose the next call from where the robot is."
         + (
             " A keyframe with observe set to true adds a snapshot of every camera at its t, "
-            "captioned with that t."
+            "captioned with that t. Use it to watch the scene during a move and to time an action "
+            "to something that moves on its own."
             if settings["observe"]
             else ""
         )
