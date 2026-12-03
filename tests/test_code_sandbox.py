@@ -111,7 +111,7 @@ async def test_a_cell_cannot_read_env_code_a_grader_or_the_controls_processes(
     grader = tmp_path / "grader.py"
     grader.write_text("SECRET = 1")
     control = Path(sandbox.__file__)
-    repo = control.parents[4] / "pyproject.toml"
+    repo = control.parents[3] / "pyproject.toml"
     cells = (
         f"import os\n"
         f"print([os.path.exists(p) for p in ({str(grader)!r}, {str(control)!r}, {str(repo)!r})])\n"

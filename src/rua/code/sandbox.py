@@ -151,6 +151,9 @@ def _system() -> list[str]:
         if not any(prefix.is_relative_to(root) for root in bound):
             args += ["--ro-bind", str(prefix), str(prefix)]
             bound.append(prefix)
+    for link in _links(Path(sys.executable)):
+        if not any(link.is_relative_to(root) for root in bound):
+            args += ["--symlink", os.readlink(link), str(link)]
     for hidden in _env_code():
         if any(hidden.is_relative_to(root) for root in bound):
             args += ["--tmpfs", str(hidden)]
@@ -163,6 +166,15 @@ def _prefixes() -> list[Path]:
     found.add(Path(sys.executable).resolve().parent.parent)
     ordered = sorted(found, key=lambda path: len(path.parts))
     return [p for i, p in enumerate(ordered) if not any(p.is_relative_to(q) for q in ordered[:i])]
+
+
+def _links(path: Path) -> list[Path]:
+    """Every symlink on the way from ``path`` to its real file, outermost first."""
+    for link in (*reversed(path.parents), path):
+        if link.is_symlink():
+            target = Path(os.path.normpath(link.parent / os.readlink(link)))
+            return [link, *_links(target / path.relative_to(link))]
+    return []
 
 
 def _env_code() -> list[Path]:
