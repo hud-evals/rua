@@ -98,7 +98,7 @@ rua serves every robot class the same way, as tools. Each clip is a camera view 
     </td>
     <td align="center" valign="top" width="25%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/robolab-wrist.webp" alt="A single arm's wrist camera stacking bowls in RoboLab" width="100%"><br>
-      <sub><a href="https://docs.rua.hud.ai/catalog/single-arm"><b>Single arm</b></a>, <a href="https://docs.rua.hud.ai/interfaces/code-as-policy"><b>Code Control</b></a><br>Stacks bowls in RoboLab, from the wrist camera.</sub>
+      <sub><a href="https://docs.rua.hud.ai/catalog/single-arm"><b>Single arm</b></a><br>Stacks bowls in RoboLab, from the wrist camera.</sub>
     </td>
     <td align="center" valign="middle" width="25%">
       <sub><a href="https://docs.rua.hud.ai/catalog"><b>All embodiments</b></a><br>Every robot class and the parts it exposes.</sub>
@@ -255,7 +255,6 @@ The [direct control guide](https://docs.rua.hud.ai/guides/direct-control) covers
 
 ## Also in rua
 
-- **[Code Control](https://docs.rua.hud.ai/guides/code-control).** The same checked moves for an LLM that writes Python.
 - **[Embodiments](https://docs.rua.hud.ai/catalog).** The YAM arm with a MuJoCo sim, `ContractEmbodiment` for any robot described by its contract, and `Composite` for robots with several arms.
 - **[Any simulator](https://docs.rua.hud.ai/guides/serving-a-gym-env).** `attach_gym` serves a gym-style env as a HUD environment, and [`RobotBridge`](https://docs.rua.hud.ai/guides/writing-a-bridge) is the base class for a custom sim.
 - **[Telemetry](https://docs.rua.hud.ai/guides/recording-traces).** With `HUD_API_KEY` set, every run lands on its HUD trace: numeric state, every `move` request and per-camera video.
