@@ -62,7 +62,7 @@ jobs:
           path: ~/.cache/rua/menagerie
           key: menagerie-79a68d43c43bf2a2b281495be4c0fe7759506db2
       - if: steps.changes.outputs.code == 'true'
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri bubblewrap
       - if: steps.changes.outputs.code == 'true'
         run: uv sync --locked
       - if: steps.changes.outputs.code == 'true'
