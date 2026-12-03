@@ -1,9 +1,13 @@
 ---
 title: "Introduction"
-description: "Introduction to rua: serve a robot simulator as a HUD environment, let an LLM drive it with checked moves, and record every tick onto a replayable trace."
+description: "Introduction to rua: turn any Gym environment into a HUD environment, let an LLM drive it with Direct Control, and record every tick onto a replayable trace."
 icon: "book"
 mode: "wide"
 ---
+
+rua turns any Gym environment into a rua environment. `attach_gym` serves the env as a [HUD](https://hud.ai)
+environment, and Direct Control gives an LLM one `move` tool to drive it, with every call checked before it plays.
+The [gym guide](/guides/serving-a-gym-env) shows how to serve one.
 
 ## Motivation
 
