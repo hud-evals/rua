@@ -28,7 +28,7 @@ Work in that directory and run every command from it.
 rua needs Python 3.11 or 3.12. Use a fresh virtual environment.
 
 ```bash
-uv venv -p 3.12 && uv pip install -p .venv/bin/python rua        # with uv
+uv venv -p 3.12 && uv pip install -p .venv/bin/python rua        # with uv (or "rua==0.2.4")
 python3.12 -m venv .venv && .venv/bin/pip install rua             # without uv
 .venv/bin/python -c "import rua.sim, rua.direct; print('ok')"
 uv pip show -p .venv/bin/python rua                               # or: .venv/bin/pip show rua
@@ -106,7 +106,7 @@ each action to the env's `action_space.shape`.
 
 The prompt the agent sees is the env's `cfg.task_description`, `cfg.instruction`, `task_description` or
 `instruction` (a non-empty string, first found). Otherwise it is a list of the task args, or `run the task`.
-If the agent needs to know the goal and the env has no such attribute, do not edit the env: subclass it in a
+A docstring is not used. If the agent needs to know the goal and the env has no such attribute, do not edit the env: subclass it in a
 file of its own next to it (the sim process imports the factory by path, so it cannot live in `env.py`) and
 serve the subclass:
 
@@ -167,6 +167,20 @@ For a `joint_pos` action, use `"type": "joint_pos"`, any `names` (`q1`, `q2`), a
            "stats": {"min": [-2.0, -2.5], "max": [2.0, 2.5]}}
 ```
 
+For a full pose action `[x, y, z, roll, pitch, yaw]`, name the rotation columns as an euler block, in the order
+roll, pitch, yaw, with radian `stats`; bare `roll`, `pitch`, `yaw` are not recognised. The agent then sets
+`roll`, `pitch` and `yaw` in `move`, in degrees:
+
+```json
+"action": {"role": "action", "type": "ee_abs",
+           "names": ["x", "y", "z", "ee_euler.x", "ee_euler.y", "ee_euler.z"],
+           "stats": {"min": [-0.6, -0.6, 0.0, -3.14, -1.5, -3.14], "max": [0.6, 0.6, 0.6, 3.14, 1.5, 3.14]}}
+```
+
+With a rotation, `max_speed` also needs `rotation` in rad/s, for example `{"position": 0.5, "rotation": 1.0}`; a
+turn of 0.8 rad in 3 s peaks near 0.4 rad/s. The `<stem>` (`ee` here) is free but must be the same in all three
+names.
+
 A non-dict observation is one feature named `obs`, so its contract key is `obs`, as in
 `"obs": {"role": "observation", "names": ["x", "y", "grip", "vx", "vy"]}`.
 
@@ -185,7 +199,7 @@ leaf name for a dict). The action feature can have any key; exactly one feature 
 | `role` | `"observation"` or `"action"` on every feature. | A feature without `role` is a `KeyError: 'role'`; with no action feature the embodiment raises `StopIteration`. |
 | `type` (action) | What an action value is: `ee_abs` (absolute end-effector position), `ee_del` (change in it per step), `joint_pos` (absolute joint positions, radians). | `ValueError: a contract embodiment serves the action kinds ['EE_ABS_POS', 'EE_ABS_POSE', 'EE_DEL_POS', 'EE_DEL_POSE', 'JOINT_ABS_POS'], not None`. A derived contract has no `type`, so it raises this. |
 | `state_type` (action) | The exact kind: `EE_ABS_POSE`, `EE_ABS_POS`, `EE_DEL_POSE`, `EE_DEL_POS`, `JOINT_ABS_POS`. Wins over `type`. Optional. | Any other value raises the same `ValueError`. |
-| `names` (action) | One name per action column, in order. `x`, `y`, `z` (also with a prefix or a `d`: `dx`, `ee.x`) are the hand position. A name containing `grip` is the gripper. A rotation is a quaternion block `<stem>.qx`, `.qy`, `.qz`, `.qw` (four in a row), or three in a row named `<stem>_euler.x/.y/.z`, `<stem>_rotvec.rx/.ry/.rz` or `<stem>_axis_angle.rx/.ry/.rz`. For `joint_pos`, any names; the joints become `j1`, `j2`, and so on. | A name that is none of these, such as the derived `act_0`, or a bare `roll`, `pitch`, `yaw`, raises `ValueError: the action has columns [...] with no standard dimension: pass dims=... to name the ones a call may set`. |
+| `names` (action) | One name per action column, in order. `x`, `y`, `z` (also with a prefix or a `d`: `dx`, `ee.x`) are the hand position. A name containing `grip` is the gripper. A rotation is a quaternion block `<stem>.qx`, `.qy`, `.qz`, `.qw` (four in a row), or three in a row named `<stem>_euler.x/.y/.z` (roll, pitch, yaw in that order), `<stem>_rotvec.rx/.ry/.rz` or `<stem>_axis_angle.rx/.ry/.rz`. For `joint_pos`, any names; the joints become `j1`, `j2`, and so on. | A name that is none of these, such as the derived `act_0`, or a bare `roll`, `pitch`, `yaw`, raises `ValueError: the action has columns [...] with no standard dimension: pass dims=... to name the ones a call may set`. |
 | `stats` or `limits` (action) | `{"min": [...], "max": [...]}`, one value per action column: the range the controller accepts. `limits` wins over `stats`. For `ee_del`, a position column's range is the per-step limit, and a `grip` column's range is still the grip's absolute range. | `KeyError: 'stats'` when both are absent. A `move` that names a value outside the range is refused with the maximum, and nothing moves. |
 | `names` (observation) | Labels for each value, for the trace's plots. | Cosmetic. Use the action's names for the pose, so the trace lines up. |
 | `type` (observation) | `rgb`, `bgr`, `gray` or `depth` marks a camera. | Only `rgb` cameras are returned to the agent as images. |
@@ -364,7 +378,7 @@ How to read it:
   negative reward even though the `move`s worked).
 - Other statuses: `refused` (bad call, nothing played), `vetoed` (too fast or outside the limits, nothing
   played), `cut_short` (the call hit `max_call_s`, 10 s by default).
-- A `RuntimeWarning: 'rua.sim.gym' found in sys.modules...` line from the sim process, a `HudDeprecationWarning`,
+- A `RuntimeWarning: 'rua.sim.gym' found in sys.modules...` line from the sim process, a `HudDeprecationWarning`, `step.emit` lines,
   and a `CancelledError` traceback from uvicorn at shutdown, are harmless noise.
 - A tool error such as `Error calling tool 'move': ...` prints in the log and the run still ends with
   `reward: 0.0`. Search the output for `Error calling tool` and `rollout failed before launch` before you
