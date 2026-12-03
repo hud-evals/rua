@@ -57,8 +57,8 @@ rua serves every robot class the same way, as tools. Each clip is a camera view 
 <table>
   <tr>
     <td align="center" valign="top" width="20%">
-      <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/drone.webp" alt="A drone's front camera as it flies down a street toward an SUV" width="100%"><br>
-      <sub><a href="https://docs.rua.hud.ai/catalog/drone"><b>Drone</b></a><br>Approaches an SUV. This run stopped 5.5 m short.</sub>
+      <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/drone.webp" alt="A chase camera following a drone as it flies down a street to a skateboard" width="100%"><br>
+      <sub><a href="https://docs.rua.hud.ai/catalog/drone"><b>Drone</b></a><br>Flies to a skateboard and stops beside it.</sub>
     </td>
     <td align="center" valign="top" width="20%">
       <img src="https://raw.githubusercontent.com/hud-evals/rua/main/.github/assets/demos/car.webp" alt="A car's front camera driving through a CARLA town" width="100%"><br>
