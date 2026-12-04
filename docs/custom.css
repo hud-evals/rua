@@ -208,7 +208,7 @@ body::after {
   }
 }
 
-/* Embodiment gallery: one card per robot type. --accent is the type's hue at the hub's series
+/* Embodiment catalogue: one card per robot type. --accent is the type's hue at the hub's series
    lightness and chroma (light 0.56, dark 0.72); single arm uses the brand pink. */
 .emb-grid {
   display: grid;

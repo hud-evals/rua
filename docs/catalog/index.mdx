@@ -1,0 +1,101 @@
+---
+title: "Embodiment catalogue"
+description: "The nine kinds of robot rua serves through one tool, with a page for each: its parts, ranges and example calls."
+icon: "shapes"
+mode: "wide"
+---
+
+Every robot is served through the same [`move` tool](/interfaces/direct-control). What changes is the **spec**: the robot's named parts, the space each is commanded in, and the ranges. Pick a robot to see its spec and example calls.
+
+<div className="emb-grid">
+  <a className="emb-card emb-bimanual" href="/catalog/bimanual">
+    <span className="emb-tile">
+      <img className="emb-icon emb-light" src="/images/embodiments/bimanual.svg" alt="" />
+      <img className="emb-icon emb-dark" src="/images/embodiments/bimanual-dark.svg" alt="" />
+    </span>
+    <span className="emb-title">Bimanual</span>
+    <span className="emb-class">bimanual</span>
+    <span className="emb-text">Two arms on one clock, in one shared frame.</span>
+    <span className="emb-go">Spec and calls</span>
+  </a>
+  <a className="emb-card emb-upper-body" href="/catalog/upper-body">
+    <span className="emb-tile">
+      <img className="emb-icon emb-light" src="/images/embodiments/upper-body.svg" alt="" />
+      <img className="emb-icon emb-dark" src="/images/embodiments/upper-body-dark.svg" alt="" />
+    </span>
+    <span className="emb-title">Complex upper body</span>
+    <span className="emb-class">complex_upper_body</span>
+    <span className="emb-text">A torso that turns, a head that looks, two arms and two grippers.</span>
+    <span className="emb-go">Spec and calls</span>
+  </a>
+  <a className="emb-card emb-dexterous-hand" href="/catalog/dexterous-hand">
+    <span className="emb-tile">
+      <img className="emb-icon emb-light" src="/images/embodiments/dexterous-hand.svg" alt="" />
+      <img className="emb-icon emb-dark" src="/images/embodiments/dexterous-hand-dark.svg" alt="" />
+    </span>
+    <span className="emb-title">Dexterous hand</span>
+    <span className="emb-class">dexterous_arm</span>
+    <span className="emb-text">A LEAP hand on an arm: one grip number, or all 16 finger joints.</span>
+    <span className="emb-go">Spec and calls</span>
+  </a>
+  <a className="emb-card emb-drone" href="/catalog/drone">
+    <span className="emb-tile">
+      <img className="emb-icon emb-light" src="/images/embodiments/drone.svg" alt="" />
+      <img className="emb-icon emb-dark" src="/images/embodiments/drone-dark.svg" alt="" />
+    </span>
+    <span className="emb-title">Drone</span>
+    <span className="emb-class">drone</span>
+    <span className="emb-text">A Crazyflie quadrotor flown by velocity.</span>
+    <span className="emb-go">Spec and calls</span>
+  </a>
+  <a className="emb-card emb-humanoid" href="/catalog/humanoid">
+    <span className="emb-tile">
+      <img className="emb-icon emb-light" src="/images/embodiments/humanoid.svg" alt="" />
+      <img className="emb-icon emb-dark" src="/images/embodiments/humanoid-dark.svg" alt="" />
+    </span>
+    <span className="emb-title">Humanoid</span>
+    <span className="emb-class">humanoid</span>
+    <span className="emb-text">A G1 that walks and reaches, or has every joint driven.</span>
+    <span className="emb-go">Spec and calls</span>
+  </a>
+  <a className="emb-card emb-legged" href="/catalog/legged">
+    <span className="emb-tile">
+      <img className="emb-icon emb-light" src="/images/embodiments/legged.svg" alt="" />
+      <img className="emb-icon emb-dark" src="/images/embodiments/legged-dark.svg" alt="" />
+    </span>
+    <span className="emb-title">Legged robot</span>
+    <span className="emb-class">articulated_mobile_base</span>
+    <span className="emb-text">A Go2 that walks by velocity, or has every leg joint driven.</span>
+    <span className="emb-go">Spec and calls</span>
+  </a>
+  <a className="emb-card emb-mobile-base" href="/catalog/mobile-base">
+    <span className="emb-tile">
+      <img className="emb-icon emb-light" src="/images/embodiments/mobile-base.svg" alt="" />
+      <img className="emb-icon emb-dark" src="/images/embodiments/mobile-base-dark.svg" alt="" />
+    </span>
+    <span className="emb-title">Mobile base</span>
+    <span className="emb-class">simple_mobile_base</span>
+    <span className="emb-text">A wheeled base driven by velocity: a differential drive or a car.</span>
+    <span className="emb-go">Spec and calls</span>
+  </a>
+  <a className="emb-card emb-mobile-manipulator" href="/catalog/mobile-manipulator">
+    <span className="emb-tile">
+      <img className="emb-icon emb-light" src="/images/embodiments/mobile-manipulator.svg" alt="" />
+      <img className="emb-icon emb-dark" src="/images/embodiments/mobile-manipulator-dark.svg" alt="" />
+    </span>
+    <span className="emb-title">Mobile manipulator</span>
+    <span className="emb-class">mobile_manipulator</span>
+    <span className="emb-text">A base, a torso lift, an arm and a gripper, moving together.</span>
+    <span className="emb-go">Spec and calls</span>
+  </a>
+  <a className="emb-card emb-single-arm" href="/catalog/single-arm">
+    <span className="emb-tile">
+      <img className="emb-icon emb-light" src="/images/embodiments/single-arm.svg" alt="" />
+      <img className="emb-icon emb-dark" src="/images/embodiments/single-arm-dark.svg" alt="" />
+    </span>
+    <span className="emb-title">Single arm</span>
+    <span className="emb-class">single_arm</span>
+    <span className="emb-text">One arm and a gripper, commanded in hand pose or in joints.</span>
+    <span className="emb-go">Spec and calls</span>
+  </a>
+</div>

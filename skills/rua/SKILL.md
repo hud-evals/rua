@@ -519,5 +519,5 @@ Defaults suit most runs. Tune with `DirectControl(embodiment, settings={...})` o
 - Writing a bridge: https://docs.rua.hud.ai/guides/writing-a-bridge
 - Sim and contract reference: https://docs.rua.hud.ai/reference/sim, https://docs.rua.hud.ai/reference/contract
 - Recording traces: https://docs.rua.hud.ai/guides/recording-traces, https://docs.rua.hud.ai/reference/telemetry
-- Robot types: https://docs.rua.hud.ai/catalog/single-arm and the rest of the embodiment gallery
+- Embodiment catalogue (every robot type): https://docs.rua.hud.ai/catalog
 - FAQ: https://docs.rua.hud.ai/more/faq
