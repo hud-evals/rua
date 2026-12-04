@@ -4,7 +4,7 @@ description: "Let an agent control a robot by writing Python: one kernel per epi
 icon: "code"
 ---
 
-In code control, the agent writes Python. Each piece of code runs as a **cell** in a kernel that lives for the whole episode, and the code moves the robot with `robot.move`. That call takes the same keyframes as the `move` tool of [Direct Control](/interfaces/direct-control) and runs the same checks. Between moves the code can loop, branch, compute and look at images. No trained robot policy sits in between. The examples use one YAM arm on a table.
+In code control, the agent writes Python. Each piece of code runs as a **cell** in a kernel that lives for the whole episode, and the code moves the robot with `robot.move`. That call takes the same keyframes as the `move` tool of [Direct Control](/interfaces/direct-control) and runs the same checks. Between moves the code can loop, branch, compute and look at images. No trained robot policy sits in between. The examples use one arm on a table.
 
 ## One cell, then a look
 
@@ -84,7 +84,7 @@ The first preview was vetoed, because 0.05 s is too fast for a 0.3 m rise. The s
 
 ## An example
 
-The agent below lifts a cube in three cells, as a scripted run does on the YAM sim. The first looks, the second moves above the cube, and the third lowers the hand, closes the gripper and lifts.
+The agent below lifts a cube in three cells, as a scripted run does on a sim. The first looks, the second moves above the cube, and the third lowers the hand, closes the gripper and lifts.
 
 ```python
 # cell 1
