@@ -22,7 +22,7 @@
 
 **rua lets AI agents control robots in simulation, and records every run so you can see what happened.**
 
-A robot-use agent (RUA) is a model that acts in the physical world through a robot: it looks at camera frames and joint state, and answers with motor commands. rua serves a robot as tools, so a frontier LLM can drive it by calling a tool or by writing code.
+A robot-use agent (RUA) is a model that acts in the physical world through a robot: it looks at camera frames and joint state, and answers with motor commands. rua serves a robot as tools, so a frontier LLM can drive it by calling a tool.
 
 To measure and improve one, you need a world it can act in, reset and be graded in. For robots, that world is a simulator. rua is the layer between the simulator and the agent: it serves a robot sim as a [HUD](https://hud.ai) environment, lets an LLM drive it, checks every move before it plays, and streams state, requests and camera video onto a replayable HUD trace.
 
