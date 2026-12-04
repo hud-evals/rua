@@ -70,7 +70,7 @@
             "reference/sim",
             "reference/contract",
             "reference/telemetry",
-            { "group": "Embodiment gallery", "expanded": false, "pages": ["catalog/single-arm", "catalog/bimanual", "catalog/dexterous-hand", "catalog/upper-body", "catalog/mobile-base", "catalog/legged", "catalog/drone", "catalog/mobile-manipulator", "catalog/humanoid"] }
+            { "group": "Embodiment catalogue", "root": "catalog/index", "expanded": false, "pages": ["catalog/bimanual", "catalog/upper-body", "catalog/dexterous-hand", "catalog/drone", "catalog/humanoid", "catalog/legged", "catalog/mobile-base", "catalog/mobile-manipulator", "catalog/single-arm"] }
           ] },
           { "group": "More", "pages": ["more/faq"] }
         ]
