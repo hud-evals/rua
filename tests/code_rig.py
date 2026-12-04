@@ -184,7 +184,10 @@ async def code_env(
         cameras=cameras,
         workspace_root=tmp_path / "workspaces",
     )
-    async with sim_env(cube_sim(tmp_path, make), "arm", control=control) as (env, endpoint):  # type: ignore[arg-type]
+    async with sim_env(cube_sim(tmp_path, make, reference=reference), "arm", control=control) as (
+        env,
+        endpoint,
+    ):  # type: ignore[arg-type]
 
         @env.template()
         async def reach(cube_xy: list[float] | None = None) -> Any:
