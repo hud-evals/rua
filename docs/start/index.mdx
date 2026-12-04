@@ -14,6 +14,17 @@ rua is the layer between the two. It serves a simulator as a [HUD](https://hud.a
   <img className="hidden dark:block" src="/images/sketch/figures/rollout-overview-dark.svg" alt="The LLM sends tool calls to Direct control, which passes checked moves to the simulator over the robot wire; observations flow back, and Direct control records the run on a HUD trace." />
 </Frame>
 
+## Use rua with a coding agent
+
+Paste this into Claude Code, Cursor, Codex or any coding agent. The [skill file](https://github.com/hud-evals/rua/blob/main/skills/rua/SKILL.md) holds what an agent needs: install, concepts, serving an env, running it and reading traces.
+
+```text Paste this into your agent
+Clone hud-evals/rua and read skills/rua/SKILL.md
+to learn how to use rua.
+```
+
+Every page here is also Markdown: add `.md` to its URL, or use the menu at the top of the page. [`/llms.txt`](/llms.txt) lists all pages.
+
 ## Where to go
 
 <CardGroup cols={2}>
