@@ -57,22 +57,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - if: steps.changes.outputs.code == 'true'
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/rua/menagerie
-          key: menagerie-79a68d43c43bf2a2b281495be4c0fe7759506db2
-      - if: steps.changes.outputs.code == 'true'
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri bubblewrap
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - if: steps.changes.outputs.code == 'true'
         run: uv sync --locked
       - if: steps.changes.outputs.code == 'true'
-        run: uv run python -c "from rua.embodiments.yam_sim import YamReach; YamReach().reset()"
-        env:
-          MUJOCO_GL: egl
-      - if: steps.changes.outputs.code == 'true'
         run: uv run pytest -n auto --durations=15
         env:
-          MUJOCO_GL: egl
           RUA_TEST_SHARD: ${{ matrix.shard }}/2
 
   build:

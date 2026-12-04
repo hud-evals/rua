@@ -48,7 +48,7 @@ flowchart LR
 
 ## rua
 
-`rua` is a Python package with five parts:
+`rua` is a Python package with four parts:
 
 - **Sim** (`rua.sim`) serves a simulator as a HUD environment. `attach_gym` serves any gym-style env;
   `RobotBridge` is the base class for a custom one. The sim runs in its own process, and the HUD environment
@@ -57,8 +57,6 @@ flowchart LR
   simulator with timed keyframes. `create_direct_agent` builds an agent for it.
 - **Code control** (`rua.code`) serves it to an LLM that writes Python cells in a kernel, with the same checked
   moves. `create_code_agent` builds an agent for it.
-- **Embodiments** (`rua.embodiments`) describe robots: the YAM arm with a MuJoCo sim, any robot from its
-  contract, and robots with several arms.
 - **Telemetry** (`rua.telemetry`) records each run onto its HUD trace: numeric state, every request, and
   per-camera H.264 video.
 

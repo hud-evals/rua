@@ -48,7 +48,7 @@ class Composite:
       Together they cover every column exactly once.
     - ``robot_class`` - the class the robot's spec shows.
     - ``clash`` - checks the members against each other on the planned path, such as
-      ``ModelClash`` or ``HandClearance``. A clash vetoes the whole call. ``None``, the default,
+      ``HandClearance``. A clash vetoes the whole call. ``None``, the default,
       checks nothing between members. A check that raises is logged and the call plays.
     """
 

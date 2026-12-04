@@ -120,7 +120,7 @@ rua serves every robot class the same way, as tools. Each clip is a camera view 
 pip install rua
 ```
 
-rua needs Python 3.11 or 3.12. `pip install "rua[sim]"` adds MuJoCo for the built-in YAM arm sim.
+rua needs Python 3.11 or 3.12. It installs no simulator; a runnable MuJoCo example of a YAM arm is in [`examples/yam`](examples/yam).
 
 To have a coding agent (Cursor, Claude Code, Codex) turn a Gym env into a rua environment, install the [`/rua` skill](https://github.com/hud-evals/rua/blob/main/skills/rua/SKILL.md) with `npx skills add hud-evals/rua --skill rua`.
 
@@ -249,15 +249,15 @@ The second reply is `ended` because the task succeeded while that move played.
 | `done` | `reason` | Ends the agent's moves: a later `move` is refused. |
 
 - **A reply** opens with JSON: the call's `status`, and each part's measured state and its gap to the target. A camera frame follows for each camera.
-- **A veto** comes back as the reply, with the reason, and nothing moves. Every call is checked against the robot's speed limits before it plays. `YamEmbodiment` also checks reach, joint limits and self-collision.
+- **A veto** comes back as the reply, with the reason, and nothing moves. Every call is checked against the robot's speed limits before it plays, and an embodiment that models its robot can check more.
 - **Settings** are the tunable factors of the interface, such as `max_call_s`, `notes` and `frame_history`. `rua.direct.SETTINGS` holds the defaults, and each is set by the `settings=` argument of `DirectControl` or by a `RUA_DC_<NAME>` variable. `read_settings` resolves them and raises on a name or value it does not know.
-- **A real LLM** drives the same tools through `create_direct_agent`, which takes a model from the HUD gateway and needs `HUD_API_KEY`. `examples/yam_llm.py` runs one episode on the YAM arm.
+- **A real LLM** drives the same tools through `create_direct_agent`, which takes a model from the HUD gateway and needs `HUD_API_KEY`.
 
 The [direct control guide](https://docs.rua.hud.ai/guides/direct-control) covers spaces, units and settings, and the [reference](https://docs.rua.hud.ai/reference/direct-control) every reply and veto.
 
 ## Also in rua
 
-- **[Embodiments](https://docs.rua.hud.ai/catalog).** The YAM arm with a MuJoCo sim, `ContractEmbodiment` for any robot described by its contract, and `Composite` for robots with several arms.
+- **[Embodiments](https://docs.rua.hud.ai/catalog).** `ContractEmbodiment` for any robot described by its contract, and `Composite` for robots with several arms.
 - **[Any simulator](https://docs.rua.hud.ai/guides/serving-a-gym-env).** `attach_gym` serves a gym-style env as a HUD environment, and [`RobotBridge`](https://docs.rua.hud.ai/guides/writing-a-bridge) is the base class for a custom sim.
 - **[Telemetry](https://docs.rua.hud.ai/guides/recording-traces).** With `HUD_API_KEY` set, every run lands on its HUD trace: numeric state, every `move` request and per-camera video.
 

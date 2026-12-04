@@ -4,7 +4,7 @@ description: "Let an agent move a robot with tool calls: it names where each par
 icon: "hand-pointer"
 ---
 
-In direct control, the agent is the policy. It looks at the camera images and moves the robot with one tool call at a time. No trained robot policy sits in between. The examples use one YAM arm on a table, and [the same tool serves every kind of robot](#every-robot-one-tool), from two arms to a drone.
+In direct control, the agent is the policy. It looks at the camera images and moves the robot with one tool call at a time. No trained robot policy sits in between. The examples use one arm on a table, and [the same tool serves every kind of robot](#every-robot-one-tool), from two arms to a drone.
 
 ## One call, then a look
 
@@ -139,7 +139,7 @@ move(keyframes=[
 
 </CodeGroup>
 
-rua ships embodiments for the YAM arm, for any arm known by its contract, and for several of those joined as one robot. Any other robot plugs in by implementing the embodiment protocol. Both are in the [reference](/reference/direct-control#embodiments), and each robot class has a page in the [embodiment gallery](/catalog).
+rua ships embodiments for any robot known by its contract and for several of those joined as one robot. Any other robot plugs in by implementing the embodiment protocol. Both are in the [reference](/reference/direct-control#embodiments), and each robot class has a page in the [embodiment gallery](/catalog).
 
 ## What comes back
 

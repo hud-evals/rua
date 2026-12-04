@@ -47,7 +47,7 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` serves an e
       yield await sim.result()
   ```
 
-  `ContractEmbodiment` builds the arm and gripper parts from the contract alone, with the arm in the contract's own space (`space=` picks `ee_delta` for a hand-pose contract), so it has no model of the arm's reach or collisions. It checks the contract's limits and the speeds you give it. A robot with its own embodiment, such as `YamEmbodiment`, can veto more. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
+  `ContractEmbodiment` builds the arm and gripper parts from the contract alone, with the arm in the contract's own space (`space=` picks `ee_delta` for a hand-pose contract), so it has no model of the arm's reach or collisions. It checks the contract's limits and the speeds you give it. A robot with its own embodiment can veto more. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
 </Step>
 <Step title="Point a tool-calling agent at it">
   Any agent that opens `control` and calls its tools works:

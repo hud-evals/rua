@@ -1,6 +1,7 @@
 """Play a JSON list of direct-control calls on the YAM sim and keep what happened.
 
-    uv run python examples/yam_scripted.py calls.json out/ [ee_abs|ee_delta|joint_abs]
+    uv run --with "mujoco>=3.2,<5" examples/yam/scripted.py \\
+        calls.json out/ [ee_abs|ee_delta|joint_abs]
 
 ``calls.json`` is a list of ``move`` calls, each with its ``keyframes`` and a ``note``. A part or
 dimension a keyframe leaves out goes in as null. The arm's space is the optional third argument
@@ -21,10 +22,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple, get_args
 
 import numpy as np
 from fastmcp import Client
+from yam import Reference, YamEmbodiment
+from yam_sim import YamReach, yam_contract
 
 from rua.direct import DirectControl, read_settings
-from rua.embodiments.yam import Reference, YamEmbodiment
-from rua.embodiments.yam_sim import YamReach, yam_contract
 from rua.sim import GymBridge, RobotEndpoint
 
 if TYPE_CHECKING:

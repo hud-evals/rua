@@ -196,7 +196,7 @@ Each camera's dict may hold `K`, `pose`, `frame`, `depth` and `depth_source`. `p
 
 A source that names a camera the robot does not have, a field that is not one of these, or a value of the wrong shape or kind makes `robot.observe()` raise a `ValueError` that names the camera.
 
-`rua.code.yam_cameras.YamCameras(sim, depth=False)` is the source for the YAM reference sim. `sim` is the `YamReach`, or a function that returns it. It reads the sim in the same process and writes nothing to it, and renders depth only when `depth=True`. It needs `mujoco`, the `sim` extra, so `rua.code` does not import it. An env whose sim runs in a spawned process needs another source.
+[`examples/yam/cameras.py`](https://github.com/hud-evals/rua/blob/main/examples/yam/cameras.py) is a worked source for one in-process MuJoCo sim. A sim that runs in a spawned process needs a source of its own.
 
 ### `preview`
 
@@ -362,8 +362,8 @@ Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Code Control's syste
 
 `images_kept` works with Claude agents only today. Any other agent type raises a `ValueError` unless `images_kept` is `None`. `rua.code.agent.overview(settings, spec)` takes the resolved settings and returns the prompt alone: the overview of the tools, the robot's parts and ranges, and the manual of every call the settings serve.
 
-`examples/code_yam_llm.py` runs language-model episodes on the YAM sim and checks the result:
+[`examples/yam/code_llm.py`](https://github.com/hud-evals/rua/blob/main/examples/yam/code_llm.py) runs language-model episodes on the YAM example sim and checks the result:
 
 ```bash
-HUD_API_KEY=... uv run python examples/code_yam_llm.py claude-sonnet-4-6 --episodes 5 --turns 30
+HUD_API_KEY=... uv run --with "mujoco>=3.2,<5" examples/yam/code_llm.py claude-sonnet-4-6 --episodes 5 --turns 30
 ```

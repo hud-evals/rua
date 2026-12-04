@@ -1,7 +1,7 @@
 """Run one language-model episode on the YAM reference sim and grade it from its recording.
 
-    HUD_API_KEY=... uv run python examples/yam_llm.py claude-sonnet-4-6 --turns 12 \\
-        --reference ee_delta
+    HUD_API_KEY=... uv run --with "mujoco>=3.2,<5" examples/yam/llm.py \\
+        claude-sonnet-4-6 --turns 12 --reference ee_delta
 
 The model comes from the HUD gateway. The agent gets ``overview`` as its prompt. A Claude agent
 keeps the images of its 10 most recent turns by default; other agents keep every image. Set
@@ -21,10 +21,10 @@ from hud import Environment
 from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
+from yam import Reference, YamEmbodiment
+from yam_sim import LIFT_TASK, YamReach, yam_contract
 
 from rua.direct import DirectControl, create_direct_agent, grade, supports_image_turns
-from rua.embodiments.yam import Reference, YamEmbodiment
-from rua.embodiments.yam_sim import LIFT_TASK, YamReach, yam_contract
 from rua.sim import GymBridge, RobotEndpoint
 
 CAMERAS = 2

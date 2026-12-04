@@ -5,7 +5,7 @@ and renderer on the sim's model. Each call poses that data from the observation'
 the pose matches the frame the cell holds, and takes the cube's pose from the sim. It renders depth
 only when asked, only for ``depth=True``, and never touches the sim's own renderer or data.
 
-It needs ``mujoco``, the ``sim`` extra, and so is not imported by ``rua.code``.
+It needs ``mujoco``.
 """
 
 from __future__ import annotations
@@ -16,15 +16,13 @@ from typing import TYPE_CHECKING, Any
 
 import mujoco
 import numpy as np
-
-from rua.embodiments.yam import ARM_JOINTS, STATE_KEY
+from yam import ARM_JOINTS, STATE_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from numpy.typing import NDArray
-
-    from rua.embodiments.yam_sim import YamReach
+    from yam_sim import YamReach
 
 FRAME = "base"
 CAMERAS = ("front", "wrist")

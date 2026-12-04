@@ -5,7 +5,7 @@ icon: "robot"
 ---
 
 <Info>
-**Class** `single_arm` · **Parts** `arm`, `gripper` · **Ships in rua** `YamEmbodiment`, `ContractEmbodiment` · **Env** `libero` (Franka Panda)
+**Class** `single_arm` · **Parts** `arm`, `gripper` · **Ships in rua** `ContractEmbodiment` · **Env** `libero` (Franka Panda)
 </Info>
 
 One arm and a gripper on a table. The run fixes how the arm is commanded, and the agent never switches: hand pose (`ee_abs`, or `ee_delta`) or joints (`joint_abs`). The gripper is always `grip`.
@@ -15,12 +15,12 @@ One arm and a gripper on a table. The run fixes how the arm is commanded, and th
 | Part | Space | Dimensions |
 |------|-------|------------|
 | `arm` | `ee_abs` | `x`, `y`, `z` in metres, `roll`, `pitch`, `yaw` in degrees, in the base frame |
-| `arm` (alternative) | `joint_abs` | `j1` to `jN` in degrees, base to wrist (the YAM has six, the Panda seven) |
+| `arm` (alternative) | `joint_abs` | `j1` to `jN` in degrees, base to wrist (six or seven, as the arm has) |
 | `gripper` | `grip` | a bare number, 0 open to 1 closed |
 
 ## Example spec
 
-The spec `YamEmbodiment("ee_abs")` publishes. Angles are radians in a spec and degrees in a call.
+The spec of one arm in hand pose. Angles are radians in a spec and degrees in a call.
 
 ```python Spec
 import math
@@ -48,13 +48,16 @@ SPEC = RobotSpec(
 )
 ```
 
-Serve it with the 0.2.4 settings API:
+Serve an arm from its contract, with the interface settings you want:
 
 ```python
 from rua.direct import DirectControl, read_settings
-from rua.embodiments.yam import YamEmbodiment
+from rua.embodiments.contract import ContractEmbodiment
 
-control = DirectControl(YamEmbodiment("ee_abs"), settings=read_settings({"notes": True}))
+embodiment = ContractEmbodiment(
+    CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5, "rotation": 3.0, "grip": 2.0}
+)
+control = DirectControl(embodiment, settings=read_settings({"notes": True}))
 ```
 
 ## Example calls
@@ -80,13 +83,13 @@ The measured `arm` pose and joints, the `gripper` value, the gap to the target f
 ## Limits
 
 <Columns cols={2}>
-  <Card title="YAM, modelled in full" icon="shield-check">
-    Vetoes an unreachable pose, a joint past its limit (`j1` -150 to 175, `j2` and `j3` 0 to 210, `j4` and `j5` ±90, `j6` ±120 degrees), a self-collision anywhere on the curve, and joint speed. Hand box: x and y ±0.6 m, z 0 to 0.8 m, up to 0.5 m/s.
-  </Card>
   <Card title="Any arm from a contract" icon="file-contract">
     Checks only the controller's bounds and the speeds you give it. It cannot veto an unreachable pose or a self-collision. One end effector only.
+  </Card>
+  <Card title="An arm with a model" icon="shield-check">
+    An env that has a model of its arm can write its own embodiment, and veto an unreachable pose, a joint past its limit or a self-collision. [`examples/yam`](https://github.com/hud-evals/rua/tree/main/examples/yam) does this for one MuJoCo arm.
   </Card>
 </Columns>
 
 - A hand pose does not fix the elbow. Use `joint_abs` to set posture.
-- Neither embodiment checks the table or objects. The simulator decides contact.
+- Neither checks the table or objects. The simulator decides contact.

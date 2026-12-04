@@ -114,9 +114,12 @@ An embodiment is the one object that knows a robot. Hand it to `DirectControl`, 
 
 ```python
 from rua.direct import DirectControl, read_settings
-from rua.embodiments.yam import YamEmbodiment
+from rua.embodiments.contract import ContractEmbodiment
 
-control = DirectControl(YamEmbodiment("ee_abs"), settings=read_settings({"hindsight": True}))
+embodiment = ContractEmbodiment(
+    CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5, "rotation": 3.0, "grip": 2.0}
+)
+control = DirectControl(embodiment, settings=read_settings({"hindsight": True}))
 ```
 
 ## What is checked, by robot
@@ -125,7 +128,6 @@ Every robot gets the shared speed and acceleration check on the whole curve. Bey
 
 | Robot | Reach | Joint limits | Self-collision | Also |
 |-------|:-----:|:------------:|:--------------:|------|
-| YAM arm | yes | yes | yes | |
 | Arm from a contract | no | controller bounds | no | One end effector |
 | Bimanual | per arm | per arm | per arm | Arm against arm only when the env opts in |
 | Dexterous hand on a Panda | yes | yes | yes | Finger against finger |
