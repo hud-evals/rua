@@ -1,6 +1,6 @@
 """The direct-control agent: its prompt, its config, and what it sends a Claude model.
 
-A fake Anthropic client plays a fixed script of tool calls against the YAM reference sim, so the
+A fake Anthropic client plays a fixed script of tool calls against the cube sim, so the
 requests the agent builds are the real ones and no model is called.
 """
 
@@ -26,17 +26,14 @@ from rua.direct import (
     read_settings,
 )
 from rua.direct.agent import OPENAI_LIMITATION
-from rua.embodiments.yam import YamEmbodiment
-from rua.embodiments.yam_sim import LIFT_TASK
 
-from .sims import arm_env, filled, yam_sim
+from .cube_sim import LIFT_TASK, cube_embodiment
+from .sims import arm_env, cube_sim, filled
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.yam
-
-SPEC = YamEmbodiment().spec()
+SPEC = cube_embodiment().spec()
 CAMERAS = 2
 PLAYED = '{"status"'
 TURNS = 15
@@ -140,7 +137,7 @@ async def play(
 ) -> FakeAnthropic:
     settings = settings or SETTINGS
     fake = FakeAnthropic()
-    embodiment = YamEmbodiment("joint_abs")
+    embodiment = cube_embodiment("joint_abs")
     agent = create_direct_agent(
         "claude-test",
         spec=embodiment.spec(),
@@ -151,7 +148,7 @@ async def play(
         model_client=fake,
     )
     control = DirectControl(embodiment, settings=settings)
-    async with arm_env(yam_sim(tmp_path), control, LIFT_TASK) as env:
+    async with arm_env(cube_sim(tmp_path, reference="joint_abs"), control, LIFT_TASK) as env:
         await rollout(HudTask(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
     return fake
 
@@ -229,7 +226,7 @@ def test_the_variables_reach_the_agent_and_the_control_alike(
     monkeypatch.setenv("RUA_DC_HINDSIGHT", "1")
 
     agent = create_direct_agent("claude-test", spec=SPEC, cameras=CAMERAS, max_turns=5)
-    control = DirectControl(YamEmbodiment("joint_abs"))
+    control = DirectControl(cube_embodiment("joint_abs"))
 
     assert agent.config.max_tool_result_images == 60
     assert "recent moments" in agent.config.system_prompt

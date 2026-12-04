@@ -12,9 +12,9 @@ import pytest
 from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings
 from rua.code.services import add_learned_depth
 from rua.code.settings import served_services
-from rua.embodiments.yam import YamEmbodiment
 
 from .code_rig import CodeWorld, cell, code_env, replies
+from .cube_sim import cube_embodiment
 from .fake_services import Behaviour, FakeServices, expected_depth
 from .test_code_cells import REACH
 
@@ -103,7 +103,6 @@ def test_services_come_from_rua_cc_variables_and_a_setting_without_its_url_is_re
         read_code_settings({}, {"RUA_CC_SERVICE_RETRIES": "-1"})
 
 
-@pytest.mark.yam
 async def test_with_no_url_the_helpers_are_not_in_the_namespace_and_depth_stays_none(
     world: CodeWorld, tmp_path: Path
 ) -> None:
@@ -119,7 +118,6 @@ async def test_with_no_url_the_helpers_are_not_in_the_namespace_and_depth_stays_
     assert replies(agent)[0].text == "False False\nNone None\nMANUAL False"
 
 
-@pytest.mark.yam
 async def test_segment_returns_the_stubs_masks_at_the_cameras_size(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -150,7 +148,6 @@ async def test_segment_returns_the_stubs_masks_at_the_cameras_size(
     assert sent["image"]["format"] == "png"
 
 
-@pytest.mark.yam
 async def test_segment_takes_points_or_a_box_and_names_a_bad_call(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -181,7 +178,6 @@ async def test_segment_takes_points_or_a_box_and_names_a_bad_call(
     assert fake.count("segment") == 2
 
 
-@pytest.mark.yam
 async def test_track_follows_points_through_frames(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -206,7 +202,6 @@ async def test_track_follows_points_through_frames(
     assert fake.requests("track")[0]["query_frame"] == 1
 
 
-@pytest.mark.yam
 async def test_learned_depth_fills_a_camera_with_none_and_marks_it_learned(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -235,7 +230,6 @@ async def test_learned_depth_fills_a_camera_with_none_and_marks_it_learned(
     assert second.text == f"Out: {cameras}"
 
 
-@pytest.mark.yam
 async def test_learned_depth_keeps_the_sims_sensor_depth_and_sends_calibration(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -266,7 +260,6 @@ async def test_learned_depth_keeps_the_sims_sensor_depth_and_sends_calibration(
     assert sent and all(np.asarray(item["K"]).shape == (3, 3) for item in sent)
 
 
-@pytest.mark.yam
 async def test_a_url_with_learned_depth_off_leaves_depth_none_and_asks_nothing(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -277,7 +270,6 @@ async def test_a_url_with_learned_depth_off_leaves_depth_none_and_asks_nothing(
     assert fake.count("depth") == 0
 
 
-@pytest.mark.yam
 async def test_a_new_frame_asks_again_and_a_new_episode_forgets(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -294,7 +286,7 @@ async def test_a_new_frame_asks_again_and_a_new_episode_forgets(
 
 
 async def test_sensor_depth_is_never_overwritten(fake: FakeServices) -> None:
-    control = CodeControl(YamEmbodiment(), settings=configured(fake, learned_depth=True))
+    control = CodeControl(cube_embodiment(), settings=configured(fake, learned_depth=True))
     rgb = np.zeros((8, 6, 3), dtype=np.uint8)
     sensor = np.full((8, 6), 2.0, dtype=np.float32)
     cameras = {
@@ -312,7 +304,6 @@ async def test_sensor_depth_is_never_overwritten(fake: FakeServices) -> None:
     assert fake.count("depth") == 2  # front and side, and wrist had sensor depth
 
 
-@pytest.mark.yam
 async def test_a_service_that_is_down_raises_after_its_tries_and_the_kernel_survives(
     world: CodeWorld, tmp_path: Path
 ) -> None:
@@ -346,7 +337,6 @@ async def test_a_service_that_is_down_raises_after_its_tries_and_the_kernel_surv
     assert moved.body["steps"] > 0
 
 
-@pytest.mark.yam
 async def test_a_service_that_hangs_raises_at_the_deadline(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -367,7 +357,6 @@ async def test_a_service_that_hangs_raises_at_the_deadline(
     assert fake.count("segment") == 1
 
 
-@pytest.mark.yam
 async def test_a_busy_service_is_retried_and_a_refusal_is_not(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -387,7 +376,6 @@ async def test_a_busy_service_is_retried_and_a_refusal_is_not(
     assert fake.count("track") == 1
 
 
-@pytest.mark.yam
 async def test_an_answer_that_does_not_match_raises_and_names_what_was_expected(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:
@@ -406,7 +394,6 @@ async def test_an_answer_that_does_not_match_raises_and_names_what_was_expected(
     assert "the segment service sent an answer that does not match" in replies(agent)[0].text
 
 
-@pytest.mark.yam
 async def test_the_kernel_opens_no_network_connection_and_the_control_does(
     world: CodeWorld, tmp_path: Path, fake: FakeServices
 ) -> None:

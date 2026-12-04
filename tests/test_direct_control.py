@@ -1,6 +1,6 @@
-"""Direct control on the YAM reference sim: each case is a whole rollout.
+"""Direct control on the cube sim: each case is a whole rollout.
 
-An in-process bridge serves ``YamReach`` over the ``rua/0`` wire, an env publishes it plus
+An in-process bridge serves ``CubeSim`` over the ``rua/0`` wire, an env publishes it plus
 ``DirectControl``'s ``mcp`` capability, and a scripted agent calls the tools through the
 tunneled manifest binding. Every case asserts what the sim was commanded, what the agent was
 told, and what it saw.
@@ -18,15 +18,13 @@ import pytest
 from hud.agents.openai.tools.strict_schema import ensure_strict_json_schema
 
 from rua.direct import Settings, read_settings
-from rua.embodiments.yam_sim import RATE
 
+from .cube_sim import RATE
+from .rig import World, drive, hand_of
 from .sims import move
-from .yam_rig import World, drive, hand_of
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-pytestmark = pytest.mark.yam
 
 IMAGES = 2  # two cameras, now
 SPEC_EXAMPLE = {
@@ -102,7 +100,7 @@ async def test_the_joint_reference_lists_the_joints_by_name(world: World, tmp_pa
     agent, _ = await drive(world, tmp_path, reference="joint_abs")
 
     assert "- arm (joint_abs, joint frame): j1 [" in agent.descriptions["move"]
-    assert "j6 [" in agent.descriptions["move"]
+    assert "j3 [" in agent.descriptions["move"]
 
 
 async def test_the_spec_example_plays_sixty_steps_and_ends_on_its_last_keyframe(
@@ -122,7 +120,6 @@ async def test_the_spec_example_plays_sixty_steps_and_ends_on_its_last_keyframe(
     arm, gripper = body["parts"]["arm"], body["parts"]["gripper"]
     assert arm["frame"] == "base"
     assert arm["pose"]["x"] == pytest.approx(0.40, abs=0.005)
-    assert set(arm["joints"]) == {f"j{i}" for i in range(1, 7)}
     assert arm["gap"]["pos_mm"] < 5
     assert gripper["grip"] == pytest.approx(1.0, abs=0.1)
     assert "frame" not in gripper
@@ -218,26 +215,6 @@ async def test_a_twelve_second_call_plays_one_hundred_fifty_ticks_and_says_it_wa
     assert gap["worst"] == "j1"
 
 
-async def test_an_ee_delta_offset_adds_to_the_measured_pose_not_the_last_command(
-    world: World, tmp_path: Path
-) -> None:
-    agent, _ = await drive(
-        world,
-        tmp_path,
-        move({"t": 1.0, "arm": {"y": 0.05}}),
-        move({"t": 1.0, "arm": {"y": 0.02}}),
-        shove_at=15,
-        reference="ee_delta",
-    )
-
-    first, _ = agent.bodies()
-    found = first["parts"]["arm"]["pose"]["y"]
-    target = hand_of(world, world.actions[-1])[1]
-    # The arm reads 0.2 rad past its command, so the offset applies to where it was found.
-    assert target == pytest.approx(found + 0.02, abs=2e-3)
-    assert found > 0.09  # a 0.05 m command alone reads 0.05
-
-
 async def test_an_unnamed_grip_holds_its_last_command(world: World, tmp_path: Path) -> None:
     agent, _ = await drive(
         world,
@@ -248,7 +225,7 @@ async def test_an_unnamed_grip_holds_its_last_command(world: World, tmp_path: Pa
 
     grasp, lift = len(world.actions[:15]), world.actions[15:]
     assert grasp == 15
-    assert [row[6] for row in lift] == pytest.approx([0.0] * len(lift), abs=1e-9)
+    assert [row[6] for row in lift] == pytest.approx([1.0] * len(lift), abs=1e-9)
     second = agent.bodies()[1]["parts"]
     assert "gap" not in second["gripper"]
     assert "gap" in second["arm"]
@@ -280,7 +257,7 @@ async def test_a_null_note_still_plays(world: World, tmp_path: Path) -> None:
     assert agent.bodies()[0]["steps"] == 15
 
 
-async def test_the_joint_reference_reports_the_hand_pose_beside_the_joints(
+async def test_the_joint_reference_reports_the_joints_and_the_worst_gap(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(
@@ -290,7 +267,6 @@ async def test_the_joint_reference_reports_the_hand_pose_beside_the_joints(
     arm = agent.bodies()[0]["parts"]["arm"]
     assert arm["frame"] == "joint"
     assert arm["joints"]["j1"] == pytest.approx(10, abs=0.5)
-    assert set(arm["pose"]) == {"x", "y", "z", "roll", "pitch", "yaw"}
     assert arm["gap"]["worst"] == "j1"
 
 

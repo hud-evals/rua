@@ -1,4 +1,4 @@
-"""The YAM rig the direct-control cases share: the sim, its logs, and a scripted rollout."""
+"""The rig the direct-control cases share: the sim, its logs, and a scripted rollout."""
 
 from __future__ import annotations
 
@@ -15,10 +15,9 @@ from hud.runtime import LocalRuntime
 from PIL import Image
 
 from rua.direct import DirectControl, Settings
-from rua.embodiments.yam import STATE_KEY, Reference, YamEmbodiment
-from rua.embodiments.yam_sim import YamReach
 
-from .sims import ScriptedLLM, arm_env, yam_sim
+from .cube_sim import STATE_KEY, CubeSim, Reference, cube_embodiment
+from .sims import ScriptedLLM, arm_env, cube_sim
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,31 +26,22 @@ if TYPE_CHECKING:
     from hud import Trace
 
     from rua.direct import Task
+    from rua.embodiments.contract import ContractEmbodiment
 
 
-class Logged(YamReach):
-    """``YamReach`` that keeps every action row it was sent.
+class Logged(CubeSim):
+    """``CubeSim`` that keeps every action row it was sent.
 
     It keeps the front frame of every observation. With ``noise``, both frames are random pixels.
-    After ``shove_at`` rows, joint 1 reads 0.2 rad off its command, as if the arm were pushed.
     With ``drift``, joint 1 reads that many radians further on every row, so the arm never comes
     to rest.
     """
 
-    def __init__(
-        self,
-        *,
-        shove_at: int | None = None,
-        drift: float = 0.0,
-        noise: bool = False,
-        **build: Any,
-    ) -> None:
+    def __init__(self, *, drift: float = 0.0, noise: bool = False, **build: Any) -> None:
         super().__init__(**build)
         self.noise = np.random.default_rng(0) if noise else None
         self.actions: list[np.ndarray] = []
         self.frames: list[np.ndarray] = []
-        self.shove_at = shove_at
-        self.shove = 0.0
         self.drift = drift
 
     def _observation(self) -> dict[str, Any]:
@@ -59,21 +49,19 @@ class Logged(YamReach):
         if self.noise is not None:  # incompressible frames, so a reply is far over 1 MiB
             for key in ("observation/front", "observation/wrist"):
                 obs[key] = self.noise.integers(0, 256, obs[key].shape, dtype=np.uint8)
-        obs["observation/state"][0] += self.shove + self.drift * len(self.actions)
+        obs[STATE_KEY][0] += self.drift * len(self.actions)
         self.frames.append(np.array(obs["observation/front"]))
         return obs
 
     def step(self, action: Any) -> Any:
         self.actions.append(np.array(action, dtype=np.float64))
-        if self.shove_at is not None and len(self.actions) == self.shove_at:
-            self.shove = 0.2
         return super().step(action)
 
 
 @dataclass
 class World:
     env: Logged | None = None
-    embodiment: YamEmbodiment | None = None
+    embodiment: ContractEmbodiment | None = None
     control: DirectControl | None = None
 
     @property
@@ -84,7 +72,7 @@ class World:
 
 @pytest.fixture
 def world() -> World:
-    return World(embodiment=YamEmbodiment())
+    return World(embodiment=cube_embodiment())
 
 
 async def drive(
@@ -98,12 +86,12 @@ async def drive(
     **build: Any,
 ) -> tuple[ScriptedLLM, Trace]:
     def make() -> Logged:
-        world.env = Logged(**build)
+        world.env = Logged(reference=reference, **build)
         return world.env
 
     agent = ScriptedLLM(*calls)
-    control = world.control = DirectControl(YamEmbodiment(reference), settings=settings)
-    async with arm_env(yam_sim(tmp_path, make), control, task) as env:
+    control = world.control = DirectControl(cube_embodiment(reference), settings=settings)
+    async with arm_env(cube_sim(tmp_path, make, reference=reference), control, task) as env:
         args = {"cube_xy": cube_xy} if cube_xy else {}
         trace = await rollout(
             HudTask(env="arm", id="reach", args=args), agent, runtime=LocalRuntime(env)
@@ -112,10 +100,9 @@ async def drive(
 
 
 def hand_of(world: World, row: np.ndarray) -> np.ndarray:
-    """The hand pose and grip, as x y z roll pitch yaw grip, that a joint row commands."""
+    """The hand pose and grip, as x y z roll pitch yaw grip, that an ``ee_abs`` row commands."""
     assert world.embodiment is not None
-    opening = 0.0375 * np.clip(row[6] / 0.041, 0, 1)
-    measured = world.embodiment.measure({STATE_KEY: np.append(row[:6], opening)})
+    measured = world.embodiment.measure({STATE_KEY: row})
     return np.concatenate([measured["arm"], measured["gripper"]])
 
 

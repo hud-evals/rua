@@ -1,6 +1,6 @@
 """The Code Control agent: its prompt, its image limit, and what a Claude model is sent.
 
-A fake Anthropic client plays a fixed script of ``python`` cells against the YAM reference sim,
+A fake Anthropic client plays a fixed script of ``python`` cells against the cube sim,
 so the requests the agent builds are the real ones and no model is called.
 """
 
@@ -17,18 +17,15 @@ from rua.code import read_code_settings
 from rua.code.agent import create_code_agent, overview
 from rua.code.control import manual_text
 from rua.direct.agent import OPENAI_LIMITATION
-from rua.embodiments.yam import YamEmbodiment
-from rua.embodiments.yam_sim import LIFT_TASK
 
 from .code_rig import CodeWorld, code_env
+from .cube_sim import LIFT_TASK, cube_embodiment
 from .test_direct_agent import FakeAnthropic, Stream, gateway  # noqa: F401
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.yam
-
-SPEC = YamEmbodiment().spec()
+SPEC = cube_embodiment().spec()
 CELLS = [
     "front = robot.observe().cameras['front']\nshow(front, 'start')",
     "robot.move([{'t': 3.0, 'arm': {'x': 0.35, 'y': 0.0, 'z': 0.15, 'roll': 180, 'pitch': 0, "
