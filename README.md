@@ -120,7 +120,7 @@ rua serves every robot class the same way, as tools. Each clip is a camera view 
 pip install rua
 ```
 
-rua needs Python 3.11 or 3.12. It installs no simulator; a runnable MuJoCo example of a YAM arm is in [`examples/yam`](examples/yam).
+rua needs Python 3.11 or 3.12. It installs no simulator. [`examples/`](examples) has runnable Direct Control examples on PyBullet's Panda, a MuJoCo arm and a MuJoCo YAM arm.
 
 To have a coding agent (Cursor, Claude Code, Codex) turn a Gym env into a rua environment, install the [`/rua` skill](https://github.com/hud-evals/rua/blob/main/skills/rua/SKILL.md) with `npx skills add hud-evals/rua --skill rua`.
 
