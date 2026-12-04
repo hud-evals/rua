@@ -208,45 +208,6 @@ body::after {
   }
 }
 
-/* Mermaid: render labels in the font mermaid measures with, so no box clips its text. */
-#content .mermaid,
-#content .mermaid .nodeLabel,
-#content .mermaid .edgeLabel,
-#content .mermaid .cluster-label,
-#content .mermaid span,
-#content .mermaid p,
-#content .mermaid div,
-#content .mermaid text {
-  font-family: "trebuchet ms", verdana, arial, sans-serif !important;
-}
-/* Edge labels take the page background, so they mask the line without showing a box. */
-#content .mermaid .edgeLabel,
-#content .mermaid .edgeLabel p,
-#content .mermaid .edgeLabel span,
-#content .mermaid .edgeLabel foreignObject div {
-  background: #fefcf9 !important;
-  background-color: #fefcf9 !important;
-}
-#content .mermaid .edgeLabel rect {
-  fill: #fefcf9 !important;
-}
-.dark #content .mermaid .edgeLabel,
-.dark #content .mermaid .edgeLabel p,
-.dark #content .mermaid .edgeLabel span,
-.dark #content .mermaid .edgeLabel foreignObject div {
-  background: #120c13 !important;
-  background-color: #120c13 !important;
-}
-.dark #content .mermaid .edgeLabel rect {
-  fill: #120c13 !important;
-}
-#content .mermaid .cluster-label,
-#content .mermaid .cluster-label p,
-#content .mermaid .cluster-label div {
-  text-align: center !important;
-  width: 100% !important;
-}
-
 /* Embodiment gallery: one card per robot type. --accent is the type's hue at the hub's series
    lightness and chroma (light 0.56, dark 0.72); single arm uses the brand pink. */
 .emb-grid {

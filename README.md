@@ -94,7 +94,10 @@ rua serves every robot class the same way, as tools. Each clip is a camera view 
 **Direct control serves a robot as one `move` tool: the agent says where each body part should be and when, rua checks the move, plays it, and replies with what the robot did.**
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/hud-evals/rua/main/docs/images/interfaces/direct-control-keyframes.svg" alt="A side view of the hand following one smooth curve through three keyframes: lift, carry over the plate, lower and close." width="640">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hud-evals/rua/main/docs/images/sketch/figures/direct-control-keyframes-dark.svg">
+    <img src="https://raw.githubusercontent.com/hud-evals/rua/main/docs/images/sketch/figures/direct-control-keyframes-light.svg" alt="A side view of the hand following one smooth curve through three keyframes: lift, carry over the plate, lower and close." width="640">
+  </picture>
 </p>
 
 ## Install
