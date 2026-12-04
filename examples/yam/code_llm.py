@@ -1,6 +1,7 @@
 """Run language-model episodes of Code Control on the YAM reference sim, and check the pass bar.
 
-    HUD_API_KEY=... uv run python examples/code_yam_llm.py gpt-6.2-sol --episodes 5 --turns 30
+    HUD_API_KEY=... uv run --with "mujoco>=3.2,<5" examples/yam/code_llm.py \\
+        gpt-6.2-sol --episodes 5 --turns 30
 
 The model comes from the HUD gateway and writes Python cells against ``robot``. Episodes run one
 after another under one HUD job, and each is graded by the sim: the cube must end above where
@@ -44,12 +45,12 @@ from hud.eval.job import Job, job_enter
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from hud.settings import settings as hud_settings
+from yam import Reference, YamEmbodiment
+from yam_sim import LIFT_TASK, YamReach, yam_contract
 
 from rua.code import CodeControl, read_code_settings
 from rua.code.agent import create_code_agent
 from rua.direct import grade
-from rua.embodiments.yam import Reference, YamEmbodiment
-from rua.embodiments.yam_sim import LIFT_TASK, YamReach, yam_contract
 from rua.sim import GymBridge, RobotEndpoint
 
 

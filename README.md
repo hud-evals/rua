@@ -120,7 +120,7 @@ rua serves every robot class the same way, as tools. Each clip is a camera view 
 pip install rua
 ```
 
-rua needs Python 3.11 or 3.12. `pip install "rua[sim]"` adds MuJoCo, which rua's bundled reference sims need.
+rua needs Python 3.11 or 3.12. It installs no simulator; a runnable MuJoCo example of a YAM arm is in [`examples/yam`](examples/yam).
 
 To have a coding agent (Cursor, Claude Code, Codex) turn a Gym env into a rua environment, install the [`/rua` skill](https://github.com/hud-evals/rua/blob/main/skills/rua/SKILL.md) with `npx skills add hud-evals/rua --skill rua`.
 
@@ -257,6 +257,7 @@ The [direct control guide](https://docs.rua.hud.ai/guides/direct-control) covers
 
 ## Also in rua
 
+- **[Embodiments](https://docs.rua.hud.ai/catalog).** `ContractEmbodiment` for any robot described by its contract, and `Composite` for robots with several arms.
 - **[Any simulator](https://docs.rua.hud.ai/guides/serving-a-gym-env).** `attach_gym` serves a gym-style env as a HUD environment, and [`RobotBridge`](https://docs.rua.hud.ai/guides/writing-a-bridge) is the base class for a custom sim.
 - **[Telemetry](https://docs.rua.hud.ai/guides/recording-traces).** With `HUD_API_KEY` set, every run lands on its HUD trace: numeric state, every `move` request and per-camera video.
 

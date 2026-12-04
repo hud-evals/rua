@@ -2,8 +2,8 @@
 
 A member checks itself (its reach, joint limits and self-collision). A ``ClashCheck`` sees every
 member's planned path at once, so it can veto one arm hitting the other. It runs after every
-member has realized its rows, on the same ticks. ``rua.embodiments.mujoco_clash.ModelClash``
-checks the arms' full collision geometry; ``HandClearance`` needs no model.
+member has realized its rows, on the same ticks. ``HandClearance`` needs no model, and any
+callable of that shape works.
 """
 
 from __future__ import annotations

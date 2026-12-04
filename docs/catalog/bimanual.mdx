@@ -5,7 +5,7 @@ icon: "hands"
 ---
 
 <Info>
-**Class** `bimanual` · **Parts** `left_arm`, `left_hand`, `right_arm`, `right_hand` · **Ships in rua** `Composite`, `contract_arms`, `yam_arms` · **Env** synthetic handover task
+**Class** `bimanual` · **Parts** `left_arm`, `left_hand`, `right_arm`, `right_hand` · **Ships in rua** `Composite`, `contract_arms` · **Env** synthetic handover task
 </Info>
 
 Two arms in one shared base frame. Each arm keeps its own embodiment, and `Composite` renames the parts `<member>_<part>`, with a single arm's `gripper` becoming `hand`. One keyframe can move all four parts, so both arms arrive together.
@@ -21,23 +21,13 @@ Arms can differ: one in joints and one in hand pose is allowed.
 
 ## Example spec
 
-Two YAM arms 60 cm apart, served as one robot by `yam_arms`. Its spec has the four parts above.
+Two arms from one contract whose action columns are named `left.<column>` and `right.<column>`, served as one robot by `contract_arms`. Its spec has the four parts above.
 
 ```python Spec
-import numpy as np
+from rua.embodiments.composite import contract_arms
 
-from rua.embodiments.yam import yam_arms
-
-
-def mount(y: float) -> np.ndarray:
-    transform = np.eye(4)
-    transform[1, 3] = y
-    return transform
-
-
-ROBOT = yam_arms(
-    {"left": mount(0.3), "right": mount(-0.3)},
-    state_keys={"left": "observation/left", "right": "observation/right"},
+ROBOT = contract_arms(
+    CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5, "rotation": 3.0, "grip": 2.0}
 )
 SPEC = ROBOT.spec()
 ```
@@ -72,8 +62,8 @@ Every part's measured state under its own name, and the gap for each part the ca
 ## Limits
 
 <Warning>
-**No arm against arm check by default.** Arms that touch play, and the sim decides what happens. An env can opt in: `yam_arms(..., clash=True)` poses both YAM arms in one MuJoCo model at every tick of the planned path and vetoes a call on which one arm would touch the other. `contract_arms(..., hand_clearance=0.08)` vetoes a call on which the hands come closer than 8 cm, but cannot see elbows. Both fail open: an error logs a warning and the call plays. Without either, the task prompt should say the arms can collide.
+**No arm against arm check by default.** Arms that touch play, and the sim decides what happens. An env can opt in. `contract_arms(..., hand_clearance=0.08)` vetoes a call on which the hands come closer than 8 cm, but cannot see elbows. `Composite(..., clash=...)` takes any check of the arms' planned paths, such as one that poses both arms in the env's own model. A check fails open: an error logs a warning and the call plays. Without one, the task prompt should say the arms can collide.
 </Warning>
 
 - The first arm to fail a check vetoes the call for both, and the reason names that part.
-- Each arm's own limits apply: controller bounds and speeds for contract arms, the full set for a modelled arm.
+- Each arm's own limits apply: controller bounds and speeds for contract arms, and whatever an env's own embodiment checks for a modelled arm.

@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import gymnasium
 import mujoco
 import numpy as np
+from assets import menagerie
 from gymnasium import spaces
+from yam import ARM_JOINTS, GRIPPER_CTRL_OPEN, GRIPPER_OPEN_M
 
 from rua.direct import Task, look_at_pose
 from rua.direct.recording import last_above_first
-from rua.embodiments.assets import menagerie
-from rua.embodiments.yam import ARM_JOINTS, GRIPPER_CTRL_OPEN, GRIPPER_OPEN_M
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray

@@ -32,7 +32,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-sim = ["mujoco>=3.2,<5"]
 perception = []
 
 [project.urls]
@@ -47,7 +46,6 @@ dev = [
     "pytest>=8.1.1",
     "pytest-asyncio",
     "pytest-timeout",
-    "mujoco>=3.2,<5",
     "pytest-xdist>=3.6",
 ]
 
@@ -122,6 +120,5 @@ testpaths = ["tests"]
 addopts = "-m 'not slow'"
 timeout = 120
 markers = [
-    "yam: needs mujoco and the pinned Menagerie assets",
     "slow: takes minutes; runs only when selected with -m slow",
 ]
