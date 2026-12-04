@@ -1,0 +1,6 @@
+node_modules/
+*.png
+# <name>.svg follows the OS theme; docs use the -light/-dark pair
+figures/*.svg
+!figures/*-light.svg
+!figures/*-dark.svg

@@ -26,29 +26,12 @@ A robot-use agent (RUA) is a model that acts in the physical world through a rob
 
 To measure and improve one, you need a world it can act in, reset and be graded in. For robots, that world is a simulator. rua is the layer between the simulator and the agent: it serves a robot sim as a [HUD](https://hud.ai) environment, lets an LLM drive it, checks every move before it plays, and streams state, requests and camera video onto a replayable HUD trace.
 
-```mermaid
-flowchart LR
-    subgraph AG["<b>agent</b>"]
-        L["<b>LLM</b><br/>tool calls or code"]
-    end
-
-    subgraph EN["<b>robot environment</b>"]
-        direction TB
-        DC["<b>DirectControl / CodeControl</b><br/>checked moves"]
-        S["<b>simulator</b><br/>RobotBridge / attach_gym"]
-        DC -->|"rua/0 wire"| S
-    end
-
-    L <-->|"mcp"| DC
-    EN -->|"state, requests, video"| TR["<b>HUD trace</b>"]
-
-    classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
-    classDef sim fill:#f7e3ee,stroke:#1a1511,stroke-width:1px,color:#1a1511;
-    class L,DC,TR node;
-    class S sim;
-    style AG fill:transparent,stroke:#a89a8c,stroke-width:1px;
-    style EN fill:transparent,stroke:#a89a8c,stroke-width:1px;
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hud-evals/rua/main/docs/images/sketch/figures/rollout-overview-dark.svg">
+    <img src="https://raw.githubusercontent.com/hud-evals/rua/main/docs/images/sketch/figures/rollout-overview-light.svg" alt="The LLM sends tool calls to Direct control, which passes checked moves to the simulator over the robot wire. Observations flow back to the LLM, and Direct control records the run on a HUD trace." width="100%">
+  </picture>
+</p>
 
 ## Control any embodiment
 

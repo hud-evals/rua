@@ -7,40 +7,10 @@ mode: "wide"
 
 A rua rollout has two sides. The **environment side** runs the simulator, serves the robot to the agent as tools, and grades the episode. The **agent side** is a language model that calls those tools. HUD's rollout engine sits above both: it starts the environment, runs a task, and records the reward.
 
-```mermaid
-flowchart LR
-    subgraph ENV["<b>HUD environment</b>"]
-        direction TB
-        T["<b>task template</b><br/>sim.reset / sim.result"]
-        E["<b>RobotEndpoint</b>"]
-        C["<b>DirectControl</b><br/>checked moves"]
-        T --> E
-        E --- C
-    end
-
-    subgraph SIM["<b>sim process</b>"]
-        direction TB
-        B["<b>RobotBridge</b>"]
-        G["<b>your simulator</b>"]
-        B --> G
-    end
-
-    subgraph AG["<b>agent</b>"]
-        A["<b>LLM</b><br/>tool calls"]
-    end
-
-    E -->|"control channel"| B
-    C <-->|"robot wire"| B
-    A <-->|"mcp"| C
-
-    classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
-    classDef sim fill:#f7e3ee,stroke:#1a1511,stroke-width:1px,color:#1a1511;
-    class T,E,C,A node;
-    class B,G sim;
-    style ENV fill:transparent,stroke:#a89a8c,stroke-width:1px;
-    style SIM fill:transparent,stroke:#a89a8c,stroke-width:1px;
-    style AG fill:transparent,stroke:#a89a8c,stroke-width:1px;
-```
+<Frame>
+  <img className="block dark:hidden" src="/images/sketch/figures/rollout-parts-light.svg" alt="The agent's LLM talks to DirectControl over mcp. DirectControl, RobotEndpoint and the task template run in the HUD environment; RobotEndpoint reaches the RobotBridge in the sim process over a control channel, and DirectControl reaches it over the robot wire." />
+  <img className="hidden dark:block" src="/images/sketch/figures/rollout-parts-dark.svg" alt="The agent's LLM talks to DirectControl over mcp. DirectControl, RobotEndpoint and the task template run in the HUD environment; RobotEndpoint reaches the RobotBridge in the sim process over a control channel, and DirectControl reaches it over the robot wire." />
+</Frame>
 
 <AccordionGroup>
   <Accordion title="The sim process and its bridge" defaultOpen>
