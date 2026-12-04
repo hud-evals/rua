@@ -232,7 +232,7 @@ class GymBridge(RobotBridge):
         path = Path(self._contract_path)
         if path.exists():
             self.contract = json.loads(path.read_text())
-            self._fps = self._fps or int(self.contract.get("control_rate") or 15)
+            self._fps = self._fps or int(self.contract.get("control_rate") or 10)
 
     def _ensure_contract_from_env(self) -> None:
         """Derive/load contract from a sample observation once the env exists."""
