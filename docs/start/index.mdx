@@ -9,17 +9,10 @@ A **robot-use agent** is a language model that acts in the physical world throug
 
 rua is the layer between the two. It serves a simulator as a [HUD](https://hud.ai) environment, gives the model one `move` tool, checks every move before it plays, and records the run on a trace.
 
-```mermaid
-flowchart LR
-    L["<b>LLM</b><br/>tool calls"] <-->|"mcp"| DC["<b>Direct control</b><br/>checked moves"]
-    DC <-->|"rua/0 wire"| S["<b>simulator</b>"]
-    DC --> TR["<b>HUD trace</b>"]
-
-    classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
-    classDef sim fill:#f7e3ee,stroke:#1a1511,stroke-width:1px,color:#1a1511;
-    class L,DC,TR node;
-    class S sim;
-```
+<Frame>
+  <img className="block dark:hidden" src="/images/sketch/figures/rollout-overview-light.svg" alt="The LLM sends tool calls to Direct control, which passes checked moves to the simulator over the robot wire; observations flow back, and Direct control records the run on a HUD trace." />
+  <img className="hidden dark:block" src="/images/sketch/figures/rollout-overview-dark.svg" alt="The LLM sends tool calls to Direct control, which passes checked moves to the simulator over the robot wire; observations flow back, and Direct control records the run on a HUD trace." />
+</Frame>
 
 ## Where to go
 

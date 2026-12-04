@@ -1,0 +1,9 @@
+{
+  "name": "rua-sketch",
+  "private": true,
+  "description": "Hand-drawn, light/dark-aware SVG diagrams in the RUA site's style",
+  "dependencies": {
+    "puppeteer-core": "^23.11.1",
+    "roughjs": "^4.6.6"
+  }
+}
