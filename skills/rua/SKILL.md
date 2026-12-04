@@ -1,19 +1,80 @@
 ---
 name: rua
-description: Turn a Gymnasium (gym-style) simulator env into a rua robot environment and let an LLM drive it with Direct Control, the `move` tool. Use when the user wants to serve a gym env with rua, write a rua `contract.json`, use `attach_gym`, `DirectControl` or `ContractEmbodiment`, run and check a robot episode, record rua traces on HUD, or fix a rua error.
+description: Learn and use rua, the SDK that serves a robot simulator as a HUD environment so an LLM can drive it with the `move` tool. Use when the user wants to install rua, understand how it works, serve a Gym env or a custom simulator with rua, write a rua `contract.json`, use `attach_gym`, `RobotBridge`, `DirectControl` or `ContractEmbodiment`, run an episode, read a rua trace, or fix a rua error.
 ---
 
-# rua: serve a gym env and drive it with Direct Control
+# rua
 
-rua serves a robot simulator as a HUD environment, and Direct Control gives an LLM one tool, `move`: the agent
-says where each body part should be and when, rua checks the move against the robot's limits, plays it on the
-sim, and replies with what the robot did. This guide takes a plain gym env to a working `move` call.
+rua serves a robot simulator as a [HUD](https://hud.ai) environment. A language model drives the robot through one
+tool, `move`; rua checks every move against the robot's limits, plays it on the sim, replies with what the robot
+did, and records the run on a replayable HUD trace. Docs: https://docs.rua.hud.ai. Source: https://github.com/hud-evals/rua.
+Every docs page is also Markdown (add `.md` to its URL); https://docs.rua.hud.ai/llms.txt lists them all.
 
-This guide matches rua 0.2.4 and later. Docs: https://docs.rua.hud.ai. Source: https://github.com/hud-evals/rua.
+rua is in alpha and has no preferred robot or simulator. This file matches rua 0.3.0.
 
-## What you build
+## Install
 
-Next to the user's env file, in one directory, you add three files. You do not change the env itself.
+rua needs Python 3.11 or 3.12. Use a fresh virtual environment.
+
+```bash
+uv venv -p 3.12 && uv pip install rua                             # with uv
+python3.12 -m venv .venv && .venv/bin/pip install rua             # without uv
+.venv/bin/python -c "import rua.sim, rua.direct; print('ok')"
+```
+
+Use `.venv/bin/python` for every command, or activate the venv. If `pip show rua` says 0.0.1, that is an old,
+unrelated release: install `rua>=0.3`. `pip install rua` brings `hud` and `gymnasium`. No GPU, API key or MuJoCo is
+needed. If `python -m venv` fails with `ensurepip is not available`, use `uv`.
+
+## Concepts
+
+A rollout has an **agent side** (the LLM, which calls tools) and an **environment side** (runs the sim, serves the
+robot as tools, grades the episode). HUD's rollout engine starts the environment and runs a task.
+
+| Part | What it is |
+|------|------------|
+| Simulator and **bridge** | The sim runs in its own **sim process**, wrapped in a `RobotBridge`: `reset(**task_args) -> str` (returns the task prompt), `step(action)`, `get_observation()`. A Gym env needs no bridge: `attach_gym` wraps it in a `GymBridge`. |
+| **Contract** | A `contract.json` that describes the robot's observations and its action: names, ranges, rate. |
+| **Robot wire** | The WebSocket (`rua/0`) between the sim process and the interface. |
+| `RobotEndpoint` | The environment's handle on a sim process: `await sim.reset(...)` starts an episode, `await sim.result()` grades it. `attach_gym` returns one. |
+| **Interface** | How the model controls the robot. Today: `DirectControl`. |
+| **Embodiment** | The object that knows a robot's parts and limits. `ContractEmbodiment` builds an arm and gripper from the contract alone. |
+| **Trace** | The recording of a run on hud.ai: state per tick, every request, one video per camera. Needs `HUD_API_KEY`. |
+
+An environment file declares a HUD `Environment`, attaches the sim and the interface, and defines a task template:
+`ep = await sim.reset()`, then `yield {"prompt": ep["prompt"]}`, then `yield await sim.result()`.
+
+## Interfaces
+
+- **Direct Control** (shipped): the agent is the policy. It calls `move` with a few timed keyframes, for example
+  `{"keyframes": [{"t": 2.0, "arm": {"x": 0.5}}, {"t": 3.0, "gripper": 1.0}]}`. rua draws one smooth curve through
+  them, checks it, plays it, and replies with the camera images, each part's state and its gap to the target.
+  Positions are metres in the robot's base frame (x forward, y left, z up), angles are degrees, `gripper` runs from
+  0 (open) to 1 (closed). A part left out keeps its last command.
+- **Code Control** and **Hierarchical Control**: coming soon. Do not use them yet.
+
+## Serve an env
+
+| You have | Use | Guide |
+|----------|-----|-------|
+| A Gymnasium env | `attach_gym(env, target, contract=...)` | The step-by-step below, and https://docs.rua.hud.ai/guides/serving-a-gym-env |
+| Any other simulator | A `RobotBridge` subclass, served with `RobotEndpoint(Bridge).attach(env)` | https://docs.rua.hud.ai/guides/writing-a-bridge |
+
+Examples of real sims are in the repo's `examples/` (`pybullet_panda`, `mujoco_arm`, `yam`). To drive a served robot
+with a model, use `create_direct_agent` from `rua.direct` (needs `HUD_API_KEY`); a scripted agent that calls `move`
+needs no key. The Gym walkthrough below shows both.
+
+## Run, read, record
+
+Run an environment with a script like step 5 below: `rollout(Task(env=..., id=...), agent, runtime=LocalRuntime("env.py"))`
+returns a trace whose `reward` is the grade. Read each `move` reply: `status` is `completed`, `ended` (the episode
+ended during the move), `refused` (bad call), `vetoed` (too fast or past a limit) or `cut_short`. With `HUD_API_KEY`
+set, the run also streams to a trace on hud.ai; without it everything runs offline (step 6).
+
+## Serving a Gym env, step by step
+
+You add three files next to the user's env and do not change the env itself. Work in that directory and run
+every command from it.
 
 | File | What it is |
 |------|------------|
@@ -21,27 +82,7 @@ Next to the user's env file, in one directory, you add three files. You do not c
 | `env.py` | The HUD environment: `attach_gym`, `ContractEmbodiment`, `DirectControl`, and a task template. |
 | `run.py` | A scripted agent that calls `move`, so you can check the whole path with no model and no API key. |
 
-Work in that directory and run every command from it.
-
-## 1. Install
-
-rua needs Python 3.11 or 3.12. Use a fresh virtual environment.
-
-```bash
-uv venv -p 3.12 && uv pip install -p .venv/bin/python rua        # with uv (or "rua==0.2.4")
-python3.12 -m venv .venv && .venv/bin/pip install rua             # without uv
-.venv/bin/python -c "import rua.sim, rua.direct; print('ok')"
-uv pip show -p .venv/bin/python rua                               # or: .venv/bin/pip show rua
-```
-
-The version must be 0.2.4 or later; to pin it, install `rua==0.2.4`. If `python -m venv` fails with
-`ensurepip is not available`, use `uv`. Use `.venv/bin/python` for every command below, or activate the venv
-with `source .venv/bin/activate`.
-
-The `rua` 0.0.1 release on PyPI is an old eval-interface package without any of this: if `pip show` says 0.0.1,
-install `rua>=0.2.4`. `pip install rua` brings `hud` and `gymnasium`. No GPU, API key or MuJoCo is needed.
-
-## 2. Look at the env before you write anything
+## 1. Look at the env before you write anything
 
 Run a few steps and write down what the env gives you. You need all of these for the contract:
 
@@ -80,7 +121,7 @@ there. Answer these:
 5. **Is there a gripper?** A gripper is a column whose name contains `grip`, and you need its open and closed
    values.
 
-## 3. Serve it with `attach_gym`
+## 2. Serve it with `attach_gym`
 
 `attach_gym(env, target)` runs the gym env in its own sim process and publishes it as the environment's
 `robot` capability. It needs only `reset`, `step` and `close` from the env.
@@ -119,19 +160,19 @@ class MyEnvWithPrompt(MyEnv):
     task_description = "Move the gripper to the target, then close it."
 ```
 
-## 4. Write `contract.json`
+## 3. Write `contract.json`
 
 `attach_gym` loads `contract.json` (resolved against the sim process's working directory, so pass an absolute
 path) and skips its own probe. If the file does not exist, the sim builds the env once, derives a minimal
 contract and **writes** it there. The derived contract names features and columns but cannot say what the action
 means, so Direct Control rejects it. If you are unsure which observation keys the sim sees, derive one first:
-serve the wire-only `env.py` from section 5 (no `contract.json` yet) and run `run.py` with an agent that does
+serve the wire-only `env.py` from step 4 (no `contract.json` yet) and run `run.py` with an agent that does
 nothing (`async def __call__(self, run): run.trace.content = "done"`). The sim prints
 `[env] wrote .../contract.json`, and the file lists every observation feature and action column. Then rewrite it.
 
 An existing `contract.json` always wins. If a derived file is in the way, overwrite it.
 
-To fill it in from the env you inspected in section 2:
+To fill it in from the env you inspected in step 1:
 
 - `control_rate`: the env's step rate in Hz.
 - Observation features: one per observation leaf, keyed by its flattened name. `names` has one entry per value,
@@ -139,7 +180,7 @@ To fill it in from the env you inspected in section 2:
 - Action `names`: one per column of `action_space`, in order, named for what the column is (`x`, `y`, `z`,
   `grip`, ...).
 - Action `stats`: `min` is `action_space.low` and `max` is `action_space.high`, as lists with one value per column.
-- Action `type`: from question 1 in section 2.
+- Action `type`: from question 1 in step 1.
 
 A complete contract for an env with the dict observation `{"hand": (3,), "goal": (3,)}` and an absolute hand
 position action `[x, y, z]` in metres:
@@ -161,7 +202,7 @@ position action `[x, y, z]` in metres:
 ```
 
 With a gripper the action has one more column, for example `"names": ["x", "y", "grip"]` with `0.0` and `1.0`
-as the grip's `min` and `max`; then `ContractEmbodiment` also needs `gripper=` and a `grip` speed (section 5).
+as the grip's `min` and `max`; then `ContractEmbodiment` also needs `gripper=` and a `grip` speed (step 4).
 `gripper=(open, closed)` are the grip column's values for open and closed, normally its `min` and `max`.
 
 For a `joint_pos` action, use `"type": "joint_pos"`, any `names` (`q1`, `q2`), and `stats` in radians:
@@ -217,7 +258,7 @@ Some columns the agent should not set (a column named `aux`, a rotation you do n
 and hold them with `ContractEmbodiment(..., dims=["x", "y"])`. A column left out of `dims` holds its measured
 value.
 
-## 5. Write `env.py`
+## 4. Write `env.py`
 
 Wire only (no Direct Control), useful once to derive a contract:
 
@@ -312,7 +353,7 @@ The names you gave the action columns do not appear to the agent: `dx` is still 
 order whatever the contract named them, the joint values are degrees although the contract is in radians, and
 a reply reports `"frame": "joint"` with `"joints"` and a `"gap"` in degrees instead of a `pose`.
 
-## 6. Run an episode and check it
+## 5. Run an episode and check it
 
 `run.py` is the scripted agent. It opens the `control` capability and calls `move` the way an LLM would:
 
@@ -351,7 +392,7 @@ asyncio.run(main())
 To see the prompt the agent gets, print `ep["prompt"]` in the template after `sim.reset()`.
 
 `Task(env=..., id=...)`: `env` must equal the `name` of the `Environment`, and `id` the template's function
-name. Edit `MOVES` to a path that solves the user's env, using the dimension names from section 5 (`arm` with
+name. Edit `MOVES` to a path that solves the user's env, using the dimension names from step 4 (`arm` with
 `x`, `y`, `z`; `gripper` with a number from 0 to 1). Parts named in one keyframe arrive together, so
 `{"t": 3.0, "arm": {"x": 0.2, "y": 0.2}, "gripper": 1.0}` moves and closes in one call; a task that needs both
 at once (at the target, closed) needs them in the same keyframe or in consecutive ones. Run it:
@@ -422,7 +463,7 @@ greater than 0`).
 The agent's system prompt covers the `move` tool, the parts and their ranges. Put the task's goal in the env's
 `task_description` so the prompt carries it. Direct Control drives one env at a time, not a vectorized one.
 
-## 7. Record traces
+## 6. Record traces
 
 With `HUD_API_KEY` set in the process that runs the environment, every run streams to its HUD trace: numeric
 state per tick (labelled by the contract's `names`), every `move` request and how it ended, and one video per
@@ -469,9 +510,14 @@ Defaults suit most runs. Tune with `DirectControl(embodiment, settings={...})` o
 `frame_history` (camera frames shown in a reply), `settle`, `path_density`, `observe`, `hindsight`,
 `describe_cameras`. A name rua does not know raises `ValueError`.
 
-## References
+## Docs
 
-- Serving a gym env: https://docs.rua.hud.ai/guides/serving-a-gym-env
-- Direct Control guide and reference: https://docs.rua.hud.ai/guides/direct-control, https://docs.rua.hud.ai/reference/direct-control
-- Contract reference: https://docs.rua.hud.ai/reference/contract
-- Recording traces: https://docs.rua.hud.ai/guides/recording-traces
+- Introduction and quickstart: https://docs.rua.hud.ai/start/index, https://docs.rua.hud.ai/start/quickstart
+- Concepts: https://docs.rua.hud.ai/start/concepts
+- Direct Control: https://docs.rua.hud.ai/interfaces/direct-control, https://docs.rua.hud.ai/guides/direct-control, https://docs.rua.hud.ai/reference/direct-control
+- Serving a Gym env: https://docs.rua.hud.ai/guides/serving-a-gym-env
+- Writing a bridge: https://docs.rua.hud.ai/guides/writing-a-bridge
+- Sim and contract reference: https://docs.rua.hud.ai/reference/sim, https://docs.rua.hud.ai/reference/contract
+- Recording traces: https://docs.rua.hud.ai/guides/recording-traces, https://docs.rua.hud.ai/reference/telemetry
+- Robot types: https://docs.rua.hud.ai/catalog/single-arm and the rest of the embodiment gallery
+- FAQ: https://docs.rua.hud.ai/more/faq

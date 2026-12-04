@@ -6,24 +6,15 @@ icon: "bolt"
 
 This page builds the smallest complete rollout: a simulated gripper, a HUD environment that serves it with [direct control](/interfaces/direct-control), and a scripted agent that moves it to a reward. It runs locally, with no API key and no GPU.
 
-## Set up with your coding agent
-
-Paste this into your coding agent to do all of the steps below. Or follow them by hand.
+## Use a coding agent
 
 ```text Paste this into your agent
-Set up rua and get a first run going. No API key or GPU needed.
-
-1. In an empty directory, create a virtual environment on Python 3.11 or 3.12 and install rua:
-   uv venv -p 3.12 && uv pip install rua
-2. Read https://docs.rua.hud.ai/start/quickstart.md and create sim.py, env.py and run.py exactly as shown.
-3. Run: .venv/bin/python -W ignore run.py
-   It should end with "reward: 1.0".
-4. Tell me what you ran and the reward. If something fails, find the right page through https://docs.rua.hud.ai/llms.txt before changing anything.
+Clone hud-evals/rua and read skills/rua/SKILL.md to learn how to use rua.
 ```
 
-To keep rua in your agent for later work, such as turning a Gym env into a rua environment, install the skill: `npx skills add hud-evals/rua --skill rua`.
+Install the skill instead with `npx skills add hud-evals/rua --skill rua`.
 
-## Set up by hand
+## Run the example
 
 <Steps>
 <Step title="Install rua">

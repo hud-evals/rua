@@ -1,64 +1,9 @@
 ---
 title: "Code Control"
-description: "Coming soon: the agent controls a robot by writing Python, with one kernel per episode and the same checked moves as direct control."
+description: "Coming soon: the agent controls a robot by writing Python."
 icon: "code"
 ---
 
-<Note>Coming soon, in the next couple of days. This page describes the interface as it will ship.</Note>
+<Note>Coming soon, in the next couple of days.</Note>
 
-In code control, the agent writes Python. Each piece of code runs as a **cell** in a kernel that lives for the whole episode, and the code moves the robot with `robot.move`. That call takes the same keyframes as the `move` tool of [Direct Control](/interfaces/direct-control) and runs the same checks. Between moves the code can loop, branch, compute and look at images. No trained robot policy sits in between.
-
-## One cell, then a look
-
-Each call runs one cell. The reply has what the cell printed, its error if it raised, the value of its last expression, and the state of every part. Images come back only when the cell asks for one with `show`. The agent reads the reply, then writes the next cell.
-
-```python
-view = robot.observe()
-show(view.cameras["front"], "before")
-
-result = robot.move([{"t": 3.0, "arm": {"x": 0.35, "z": 0.15}}])
-print(result.arm["gap"])
-```
-
-## Two tools
-
-| Tool | What it does |
-|------|--------------|
-| `python(code, note)` | Runs one cell in the episode's kernel. |
-| `view_image(path)` | Shows an image the kernel saved, by its path. |
-
-<AccordionGroup>
-  <Accordion title="What lasts between cells?">
-    Names, imports, threads and files in the working directory carry over from one cell to the next, so the agent can set up a helper once and use it for the rest of the episode. A new episode gets a new kernel and an empty working directory.
-
-    Three names are ready in every cell: `robot`, `np` (numpy) and `show`.
-  </Accordion>
-
-  <Accordion title="What can the code call?">
-    | Call | What it does |
-    |------|--------------|
-    | `robot.spec` | The robot's parts with their ranges, units and frames. |
-    | `robot.observe()` | The robot's state and every camera, now. It plays nothing. |
-    | `robot.move(keyframes)` | Moves the robot and returns when the motion has ended. |
-    | `robot.preview(keyframes)` | Checks keyframes as `robot.move` would and moves nothing. |
-    | `show(image)` | Puts an image in the reply and saves it. |
-  </Accordion>
-
-  <Accordion title="What happens when a move is refused or vetoed?">
-    A move that is malformed or asks for something the robot cannot do raises, and the robot does not move. `robot.Refused` means the call is outside what the spec allows. `robot.Vetoed` means the robot cannot do the motion as asked, and its `min_duration_s` is the least time the call needs. The code can catch the error and try again, or let it end the cell for the agent to read.
-
-    ```python
-    try:
-        robot.move([{"t": 0.05, "arm": {"z": 0.15}}])
-    except robot.Vetoed as veto:
-        print(veto.reason)
-        robot.move([{"t": veto.min_duration_s * 1.5, "arm": {"z": 0.15}}])
-    ```
-  </Accordion>
-
-  <Accordion title="What are the limits of code control?">
-    - **A move blocks.** `robot.move` returns when the motion has ended, so the code cannot react to a change in the scene mid-move.
-    - **Long cells.** A cell that runs past `cell_timeout_s`, 300 s by default, is interrupted.
-    - **Same open limits as direct control.** The agent is told no budget, turn count or time limit.
-  </Accordion>
-</AccordionGroup>
+In code control, the agent writes Python instead of making one tool call at a time. The code moves the robot with the same checked moves as [Direct Control](/interfaces/direct-control), and can loop, branch and compute between moves.
