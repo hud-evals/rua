@@ -4,7 +4,7 @@ description: "Install rua, serve a tiny simulated robot with direct control, and
 icon: "bolt"
 ---
 
-This page builds the smallest complete rollout: a simulated gripper, a HUD environment that serves it with [direct control](/interfaces/direct-control), and a scripted agent that moves it to a reward. It runs locally, with no API key and no GPU.
+A simulated gripper, served as a [HUD](https://hud.ai) environment with [direct control](/interfaces/direct-control), and a scripted agent that moves it to a reward. It runs locally, with no API key and no GPU.
 
 ## Use a coding agent
 
@@ -33,8 +33,8 @@ Install the skill instead with `npx skills add hud-evals/rua --skill rua`.
 
   </CodeGroup>
 </Step>
-<Step title="Write a simulator">
-  A simulator is a `RobotBridge`: three hooks and a contract that describes the robot's action and observations. This one is a gripper that tracks its commanded `(x, y)` exactly. It succeeds once `x` reaches 0.5 with the gripper closed. Save it as `sim.py`:
+<Step title="Write the simulator">
+  A `RobotBridge` is three hooks plus a contract describing the robot's action and observations. Save it as `sim.py`:
 
   ```python sim.py
   import numpy as np
@@ -80,11 +80,9 @@ Install the skill instead with `npx skills add hud-evals/rua --skill rua`.
           }
           return data, np.array([self.success])
   ```
-
-  Already have a Gym env? Skip the bridge: [serve it directly](/guides/serving-a-gym-env).
 </Step>
 <Step title="Declare the environment">
-  `RobotEndpoint` runs the bridge in its own process, and `DirectControl` serves the robot as one MCP `move` tool. The task template resets the sim, gives the agent the sim's instruction as its prompt, and returns the sim's grade. Save it as `env.py`:
+  Save it as `env.py`:
 
   ```python env.py
   import math
@@ -122,8 +120,8 @@ Install the skill instead with `npx skills add hud-evals/rua --skill rua`.
       yield await sim.result()
   ```
 </Step>
-<Step title="Move the robot">
-  An agent is anything that opens the `control` capability and calls its tools. This one plays two fixed `move` calls, each a list of timed keyframes. Save it as `run.py`:
+<Step title="Write an agent">
+  This one plays two fixed `move` calls. Save it as `run.py`:
 
   ```python run.py
   import asyncio
@@ -162,43 +160,14 @@ Install the skill instead with `npx skills add hud-evals/rua --skill rua`.
   ```
 
   ```text
-  [env] robot listening on ws://127.0.0.1:43991
-  {"status": "completed", "elapsed_s": 2.0, "steps": 20, "parts": {"arm": {"frame": "base", "pose": {"x": 0.5, "y": 0.0}, "gap": {"pos_mm": 0.0}}, "gripper": {"grip": 0.0}}}
-  {"status": "ended", "elapsed_s": 0.9, "steps": 9, "parts": {"arm": {"frame": "base", "pose": {"x": 0.5, "y": 0.0}}, "gripper": {"grip": 0.97, "gap": 0.03}}}
+  ...
   [env] result: success=True total_reward=0.000
   reward: 1.0
   ```
 
-  The second reply says `ended` because the task succeeded while that move played.
+  `reward: 1.0` means the robot reached the goal. With `HUD_API_KEY` set, the run also appears as a trace on [hud.ai](https://hud.ai).
 </Step>
 </Steps>
-
-<AccordionGroup>
-  <Accordion title="What just happened?">
-    1. `LocalRuntime` loaded `env.py`. `RobotEndpoint` started the bridge in its own process, and `DirectControl` served a `control` capability.
-    2. The `reach` template called `sim.reset(...)`, which returned the sim's instruction as the prompt.
-    3. The agent called `move`. Each call was checked against the contract's limits and the speeds you gave `ContractEmbodiment`, then played tick by tick.
-    4. The template returned `sim.result()`, a score of `1.0`, which became the reward.
-  </Accordion>
-
-  <Accordion title="What if a move is too fast?">
-    Try `"t": 0.5` for the arm. The reply is `vetoed` and says how long the move needs. Nothing moves.
-  </Accordion>
-
-  <Accordion title="How do I let a language model drive it?">
-    Replace `Scripted()` in `run.py` with an agent from the HUD gateway. It needs `HUD_API_KEY`:
-
-    ```python
-    from env import embodiment
-
-    from rua.direct import create_direct_agent
-
-    agent = create_direct_agent("claude-sonnet-4-6", spec=embodiment.spec(), cameras=1, max_turns=12)
-    ```
-
-    With a key set, the run also streams every tick, every `move` and the camera video to a trace on [hud.ai](https://hud.ai).
-  </Accordion>
-</AccordionGroup>
 
 ## Next steps
 
