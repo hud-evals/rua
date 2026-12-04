@@ -1,30 +1,39 @@
 ---
-title: "Direct Control"
-description: "Let an LLM drive a robot: attach DirectControl to an endpoint so the agent gets the `move` tool, then point a tool-calling agent at it."
+title: "Driving with Direct Control"
+description: "Let an LLM drive a robot: attach DirectControl to an endpoint so the agent gets the move tool, then point a tool-calling agent at it."
 icon: "hand-pointer"
 ---
 
-This guide outlines how to let an LLM drive a robot. `DirectControl` serves an embodiment's parts as one MCP `move` tool, following [Direct Control](/interfaces/direct-control). The steps serve one arm, and a [later section](#two-arms) serves two.
+This guide lets an LLM drive a robot. `DirectControl` serves an embodiment's parts as one MCP `move` tool, following [Direct Control](/interfaces/direct-control). It starts from the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bridge). A Gym env works too, as in [Serving a Gym env](/guides/serving-a-gym-env).
 
 <Steps>
-<Step title="Write a single-env bridge">
-  Direct control drives single-env sims. The action needs a control kind, `names`, and bounds, as the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bridge#a-bridge) has.
-</Step>
-<Step title="Attach DirectControl to the endpoint">
-  ```python env.py
+<Step title="Build an embodiment">
+  An **embodiment** is the one object that knows a robot. `ContractEmbodiment` builds an arm and gripper from the contract alone. It checks the contract's limits and the speeds you give it. Set each speed to the fastest the controller can follow:
+
+  ```python
   import math
 
+  from rua.embodiments.contract import ContractEmbodiment
+  from sim import CONTRACT
+
+  speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
+  embodiment = ContractEmbodiment(CONTRACT, gripper=(0.0, 1.0), max_speed=speeds)
+  ```
+
+  It has no model of the arm's reach or collisions, so it cannot veto an unreachable pose. A robot with its own embodiment can veto more.
+</Step>
+<Step title="Attach DirectControl to the endpoint">
+  In `env.py`, attach `DirectControl` to the `RobotEndpoint`. `sim.capabilities()` then also returns `control`, an `mcp` capability with the `move` tool:
+
+  ```python env.py
   from hud import Environment
 
   from rua.direct import DirectControl
-  from rua.embodiments.contract import ContractEmbodiment
   from rua.sim import RobotEndpoint
-  from sim import CONTRACT, PointArm
+  from sim import PointArm
 
   env = Environment(name="arm")
   sim = RobotEndpoint(PointArm).attach(env)
-  speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
-  embodiment = ContractEmbodiment(CONTRACT, gripper=(0.0, 1.0), max_speed=speeds)
   DirectControl(embodiment).attach(sim)
 
 
@@ -46,10 +55,8 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` serves an e
       yield {"prompt": ep["prompt"]}
       yield await sim.result()
   ```
-
-  `ContractEmbodiment` builds the arm and gripper parts from the contract alone, with the arm in the contract's own space (`space=` picks `ee_delta` for a hand-pose contract), so it has no model of the arm's reach or collisions. It checks the contract's limits and the speeds you give it. A robot with its own embodiment can veto more. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability.
 </Step>
-<Step title="Point a tool-calling agent at it">
+<Step title="Point an agent at it">
   Any agent that opens `control` and calls its tools works:
 
   ```python
@@ -64,92 +71,58 @@ This guide outlines how to let an LLM drive a robot. `DirectControl` serves an e
   )
   ```
 </Step>
+<Step title="Or use a language-model agent">
+  `create_direct_agent` builds a HUD gateway agent with the Direct Control prompt. It needs `HUD_API_KEY`:
+
+  ```python
+  from rua.direct import create_direct_agent
+
+  agent = create_direct_agent(
+      "claude-sonnet-4-6", spec=embodiment.spec(), cameras=1, max_turns=30
+  )
+  ```
+</Step>
 </Steps>
 
-## Two arms
+The agent now has `move` and replies as described in the [reference](/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set.
 
-A robot with several arms is served the same way. `contract_arms` builds one `ContractEmbodiment` per arm from a contract whose action columns are named `<arm>.<column>`, and `Composite` joins them into one robot with the parts `left_arm`, `left_hand`, `right_arm` and `right_hand`. Save the bridge as `sim.py`:
+<AccordionGroup>
+  <Accordion title="How do I serve two arms?">
+    `contract_arms` builds one `ContractEmbodiment` per arm from a contract whose action columns are named `<arm>.<column>`, such as `left.x` and `right.grip`. `Composite` joins them into one robot with the parts `left_arm`, `left_hand`, `right_arm` and `right_hand`. Only the embodiment changes in `env.py`:
 
-```python sim.py
-import numpy as np
+    ```python
+    from rua.embodiments.composite import contract_arms
 
-from rua.sim import RobotBridge
+    robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5, "grip": 2.0})
+    DirectControl(robot).attach(sim)
+    ```
 
-NAMES = ["left.x", "left.y", "left.grip", "right.x", "right.y", "right.grip"]
+    One keyframe can then move both arms, and every part shares its clock:
 
-CONTRACT = {
-    "control_rate": 10,
-    "features": {
-        "observation/image": {"role": "observation", "type": "rgb"},
-        "observation/state": {"role": "observation", "names": NAMES},
-        "action": {
-            "role": "action",
-            "type": "ee_abs",
-            "names": NAMES,
-            "stats": {"min": [-1.0, -1.0, 0.0] * 2, "max": [1.0, 1.0, 1.0] * 2},
+    ```python
+    result = await control.call_tool(
+        "move",
+        {
+            "keyframes": [
+                {"t": 2.0, "left_arm": {"x": 0.5}, "right_arm": {"x": 0.5}},
+                {"t": 3.0, "left_hand": 1.0, "right_hand": 1.0},
+            ],
+            "note": "both grippers reach x = 0.5, then close",
         },
-    },
-}
+    )
+    ```
 
-HOME = np.array([0.0, 0.3, 0.0, 0.0, -0.3, 0.0])
+    Each arm is checked on its own, so nothing vetoes one arm hitting the other. Say in the task prompt that the arms can collide, or opt in to `hand_clearance=` to keep the hands apart. See the [reference](/reference/direct-control#composite).
+  </Accordion>
 
+  <Accordion title="How do I change what the agent sees and can do?">
+    The interface settings, such as `frame_history`, `observe` and `max_call_s`, come from the `settings` argument, or from `RUA_DC_<NAME>` environment variables. Pass the same settings to `DirectControl` and `create_direct_agent` so the tool and the prompt agree:
 
-class TwoArms(RobotBridge):
-    """Two grippers that track their commands. Success is both at x >= 0.5, closed."""
+    ```python
+    DirectControl(embodiment, settings={"settle": True})
+    create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle": True})
+    ```
 
-    def __init__(self) -> None:
-        super().__init__()
-        self.contract = CONTRACT
-        self.state = HOME.copy()
-
-    def reset(self, **task_args) -> str:
-        self.state = HOME.copy()
-        self.success = False
-        return "move both grippers to x = 0.5, then close them"
-
-    def step(self, action) -> None:
-        self.state = np.asarray(action[0], dtype=np.float64)
-        arms = self.state.reshape(2, 3)
-        self.success = bool(np.all(arms[:, 0] >= 0.5) and np.all(arms[:, 2] >= 0.9))
-
-    def get_observation(self):
-        data = {
-            "observation/image": np.zeros((1, 64, 64, 3), dtype=np.uint8),
-            "observation/state": self.state[None].astype(np.float32),
-        }
-        return data, np.array([self.success])
-```
-
-In `env.py`, the embodiment is the only change. The hooks and the template are the same, with `TwoArms` in place of `PointArm`:
-
-```python env.py
-from rua.direct import DirectControl
-from rua.embodiments.composite import contract_arms
-from rua.sim import RobotEndpoint
-from sim import CONTRACT, TwoArms
-
-sim = RobotEndpoint(TwoArms).attach(env)
-robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5, "grip": 2.0})
-DirectControl(robot).attach(sim)
-```
-
-One keyframe can now move both arms, and every part shares its clock:
-
-```python
-result = await control.call_tool(
-    "move",
-    {
-        "keyframes": [
-            {"t": 2.0, "left_arm": {"x": 0.5}, "right_arm": {"x": 0.5}},
-            {"t": 3.0, "left_hand": 1.0, "right_hand": 1.0},
-        ],
-        "note": "both grippers reach x = 0.5, then close",
-    },
-)
-```
-
-The reply lists all four parts. Its status is `ended`, because the task succeeds while the second keyframe plays.
-
-`contract_arms` checks each arm on its own, so nothing vetoes one arm hitting the other. Say in the task prompt that the arms can collide. An env can opt in to `hand_clearance=` to keep the hands apart. Arms in different spaces, and the other options, are in the [reference](/reference/direct-control#composite).
-
-The agent now has `move` and replies as described in the [reference](/reference/direct-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.
+    Every setting and its default is in the [reference](/reference/direct-control#settings).
+  </Accordion>
+</AccordionGroup>

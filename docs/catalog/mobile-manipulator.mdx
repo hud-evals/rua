@@ -81,10 +81,6 @@ One keyframe names all four parts: drive 0.3 m forward, lift, move the hand and 
 
 The env can also serve only the `arm` and `gripper`, or only the `base`, with the rest holding.
 
-## What comes back
-
-Each part's state, the base pose and the hand pose in the odom frame, and the cameras.
-
 ## Limits
 
 - Vetoes a hand path that would hit the wheeled base or the torso column, and the usual speed and acceleration limits. The base holds its last commanded velocity after the call until a later call changes it.

@@ -48,18 +48,6 @@ SPEC = RobotSpec(
 )
 ```
 
-Serve an arm from its contract, with the interface settings you want:
-
-```python
-from rua.direct import DirectControl, read_settings
-from rua.embodiments.contract import ContractEmbodiment
-
-embodiment = ContractEmbodiment(
-    CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5, "rotation": 3.0, "grip": 2.0}
-)
-control = DirectControl(embodiment, settings=read_settings({"notes": True}))
-```
-
 ## Example calls
 
 ```json move
@@ -75,10 +63,6 @@ control = DirectControl(embodiment, settings=read_settings({"notes": True}))
 ```json done
 {"reason": "The cube is in the box."}
 ```
-
-## What comes back
-
-The measured `arm` pose and joints, the `gripper` value, the gap to the target for each part the call named, and every camera.
 
 ## Limits
 

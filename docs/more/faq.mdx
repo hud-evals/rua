@@ -1,42 +1,28 @@
 ---
 title: "FAQ"
-description: "Common questions about installing and running rua: versions, Python support, the HUD API key, startup warnings, and running agents."
+description: "Common questions about installing and running rua: Python support, the HUD API key, GPUs, startup warnings, and running sims remotely."
 icon: "circle-question"
 ---
 
 <AccordionGroup>
-  <Accordion title="Can I install an unreleased commit?">
-    Yes: `pip install "rua @ git+https://github.com/hud-evals/rua.git@<sha>"`. Releases come from PyPI
-    (`pip install rua`). The `rua` 0.0.1 on PyPI is an earlier release that contains only the
-    [eval interface](/guides/eval-interface); rua 0.2.0 and later depend on `hud>=0.6.24`.
+  <Accordion title="Which Python versions are supported?">
+    Python 3.11 and 3.12.
   </Accordion>
 
-  <Accordion title="Which Python versions are supported?">
-    Python 3.11 and 3.12 (`requires-python = ">=3.11, <3.13"`).
+  <Accordion title="Can I install an unreleased commit?">
+    Yes: `pip install "rua @ git+https://github.com/hud-evals/rua.git@<sha>"`. Releases come from PyPI (`pip install rua`).
   </Accordion>
 
   <Accordion title="Do I need a HUD API key?">
-    Not to run anything. Rollouts, bridges, agents and direct control all work locally without one. Traces are
-    uploaded only when HUD reporting is on: set `HUD_API_KEY` and leave `HUD_TELEMETRY_ENABLED` unset or true.
-    See [Recording traces](/guides/recording-traces).
+    Not to run anything. Rollouts, bridges, agents and direct control all work locally without one. Traces are uploaded only when `HUD_API_KEY` is set and `HUD_TELEMETRY_ENABLED` is unset or true. See [Recording traces](/guides/recording-traces).
   </Accordion>
 
   <Accordion title="Do I need a GPU?">
-    rua itself doesn't. Whether you need one depends on your simulator; the
-    [Quickstart](/start/quickstart) runs on a CPU.
+    rua itself doesn't. Whether you need one depends on your simulator. The [Quickstart](/start/quickstart) runs on a CPU.
   </Accordion>
 
   <Accordion title="Can I use a vision-language-action model (VLA)?">
-    rua does not run robot policies. It serves a robot to a language model as tools, through
-    [direct control](/guides/direct-control) or [code control](/guides/code-control). A VLA reached through its
-    provider's SDK is a tool the language model can call. rua does not wrap a provider yet, so such a tool is
-    code you write in the environment.
-  </Accordion>
-
-  <Accordion title="What perception services does Code Control have, and what do they need?">
-    `segment`, `track` and learned depth call HTTP services you run. rua ships no service and no model, and
-    turns each on only when its URL is set (`RUA_CC_SEGMENT_URL`, `RUA_CC_TRACK_URL`, `RUA_CC_DEPTH_URL`).
-    Nothing extra is installed for them. The `rua[perception]` extra is reserved and installs nothing today.
+    rua does not run robot policies. It serves a robot to a language model as tools, through [direct control](/guides/direct-control). A VLA reached through its provider's SDK is a tool the language model can call. rua does not wrap a provider yet, so such a tool is code you write in the environment.
   </Accordion>
 
   <Accordion title="What is the RuntimeWarning from runpy when a sim starts?">
@@ -44,32 +30,18 @@ icon: "circle-question"
     RuntimeWarning: 'rua.sim.bridge' found in sys.modules after import of package 'rua.sim', but prior to execution of 'rua.sim.bridge'; this may result in unpredictable behaviour
     ```
 
-    The sim programs run as `python -m rua.sim.bridge` or `python -m rua.sim.gym`, and
-    `rua.sim` already imports those modules. The warning is harmless.
+    The sim programs run as `python -m rua.sim.bridge` or `python -m rua.sim.gym`, and `rua.sim` already imports those modules. The warning is harmless, and `python -W ignore` silences it.
   </Accordion>
 
   <Accordion title="Can I run create_direct_agent with the hud eval CLI?">
-    No. `hud eval` builds only its built-in agent types, so it does not use rua's system prompt. Run the agent
-    from Python with `hud.eval.run.rollout` or `Taskset.run`, as in the
-    [quickstart](/start/quickstart#let-an-llm-drive-it).
-  </Accordion>
-
-  <Accordion title="Where does contract.json come from?">
-    `attach_gym` derives one the first time and write it to `contract.json` in the working directory,
-    with generic labels such as `act_0`. Edit the names to relabel plots; an existing file always wins. Pass an
-    absolute path as `contract=` to keep it beside your code, or `contract=None` to keep it in memory. See
-    [Contract](/reference/contract).
+    No. `hud eval` builds only its built-in agent types, so it does not use rua's system prompt. Run the agent from Python with `hud.eval.run.rollout` or `Taskset.run`, as in the [quickstart](/start/quickstart).
   </Accordion>
 
   <Accordion title="Why does my vectorized taskset run several sims?">
-    Each rollout of a plain `LocalRuntime` gets its own env server, and so its own sim. Wrap the runtime in
-    `Shared(..., width=N)` so up to `N` rollouts share one placement and claim slots of one sim, as in
-    [Serving a gym env](/guides/serving-a-gym-env#vectorized-envs).
+    Each rollout of a plain `LocalRuntime` gets its own env server, and so its own sim. Wrap the runtime in `Shared(..., width=N)` so up to `N` rollouts share one sim, as in [Serving a Gym env](/guides/serving-a-gym-env).
   </Accordion>
 
   <Accordion title="Can a sim run on another machine?">
-    Yes: run a [sim program](/reference/cli) there and attach with `RobotEndpoint.remote(host, port)`. The bridge
-    publishes its robot WebSocket as `127.0.0.1`, so the env process must reach that address, for example through an SSH
-    tunnel or by running on the same host. See [Writing a bridge](/guides/writing-a-bridge#running-it).
+    Yes: run the sim program there and attach with `RobotEndpoint.remote(host, port)`. The bridge publishes its robot WebSocket as `127.0.0.1`, so the env process must reach that address, for example through an SSH tunnel. See [Writing a bridge](/guides/writing-a-bridge).
   </Accordion>
 </AccordionGroup>

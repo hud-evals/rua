@@ -1,77 +1,43 @@
 ---
 title: "Introduction"
-description: "Introduction to rua: serve a Gym environment as a HUD environment, let an LLM drive it with Direct Control, and record every tick onto a replayable trace."
+description: "rua lets a language model drive a simulated robot through tool calls, with every move checked and every run recorded."
 icon: "book"
 mode: "wide"
 ---
 
-rua serves a Gym environment as a [HUD](https://hud.ai) environment that an LLM can drive. `attach_gym` takes any
-env with `reset`, `step` and `close`, and Direct Control gives the LLM one `move` tool, checking every call before
-it plays. Direct Control needs a short contract that says what the env's action means. The
-[gym guide](/guides/serving-a-gym-env) walks through it with a plain Gymnasium env.
+A **robot-use agent** is a language model that acts in the physical world through a robot. It reads camera frames and joint state, and answers with motor commands. To measure or improve one, you need a world it can act in, reset, and be graded in. For robots, that world is a simulator.
 
-## Motivation
-
-A **robot-use agent** is a model that acts in the physical world through a robot: it reads camera frames
-and joint state, and answers with motor commands. Measuring and improving one needs the same thing
-every agent needs: a controlled world it can act in, reset, and be graded in. For robots, that world is
-a **simulator**.
-
-A simulator speaks its own language: a gym-style `reset` / `step` loop, batched tensors, a fixed control
-rate. A language model speaks another: tool calls, text and images. rua is the layer between them, built on
-[HUD](https://hud.ai)'s environment and rollout engine. It serves the robot as tools, checks every move
-before it plays, and records the run.
+rua is the layer between the two. It serves a simulator as a [HUD](https://hud.ai) environment, gives the model one `move` tool, checks every move before it plays, and records the run on a trace.
 
 ```mermaid
 flowchart LR
-    subgraph AG["<b>agent</b>"]
-        L["<b>LLM</b><br/>tool calls or code"]
-    end
-
-    subgraph EN["<b>robot environment</b>"]
-        direction TB
-        DC["<b>DirectControl / CodeControl</b><br/>checked moves"]
-        S["<b>simulator</b><br/>RobotBridge"]
-        DC -->|"rua/0 wire"| S
-    end
-
-    L <-->|"mcp"| DC
-    EN -->|"state, requests, video"| TR["<b>HUD trace</b>"]
+    L["<b>LLM</b><br/>tool calls"] <-->|"mcp"| DC["<b>Direct control</b><br/>checked moves"]
+    DC <-->|"rua/0 wire"| S["<b>simulator</b>"]
+    DC --> TR["<b>HUD trace</b>"]
 
     classDef node fill:#f4f0e8,stroke:#1a1511,stroke-width:1px,color:#1a1511;
     classDef sim fill:#f7e3ee,stroke:#1a1511,stroke-width:1px,color:#1a1511;
     class L,DC,TR node;
     class S sim;
-    style AG fill:transparent,stroke:#a89a8c,stroke-width:1px;
-    style EN fill:transparent,stroke:#a89a8c,stroke-width:1px;
 ```
 
-## rua
+## Where to go
 
-`rua` is a Python package with four parts:
-
-- **Sim** (`rua.sim`) serves a simulator as a HUD environment. `attach_gym` serves any gym-style env;
-  `RobotBridge` is the base class for a custom one. The sim runs in its own process, and the HUD environment
-  drives it through a `RobotEndpoint`.
-- **Direct control** (`rua.direct`) serves the robot as one MCP `move` tool, so an LLM can drive the
-  simulator with timed keyframes. `create_direct_agent` builds an agent for it.
-- **Code control** (`rua.code`) serves it to an LLM that writes Python cells in a kernel, with the same checked
-  moves. `create_code_agent` builds an agent for it.
-- **Telemetry** (`rua.telemetry`) records each run onto its HUD trace: numeric state, every request, and
-  per-camera H.264 video.
-
-It also ships the small **eval interface** (`Robot`,
-`Agent`, `run`), re-exported from the top-level `rua` package.
-
-## Reading the docs
-
-- [**Quickstart**](/start/quickstart) - install rua, serve a tiny simulator with direct control, and move it with a scripted agent.
-- [**Concepts**](/start/concepts) - the pieces of a robot rollout and how they talk to each other.
-- [**Guides**](/guides/serving-a-gym-env) - one page per workflow: serving a gym env, writing a bridge, direct and code control, recording traces, and the eval interface.
-- [**Reference**](/reference/interface) - every public class, function and wire format, as the code defines it today.
-- [**FAQ**](/more/faq) - install questions and known rough edges.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="bolt" href="/start/quickstart">
+    Install rua and move a tiny simulated robot to a reward.
+  </Card>
+  <Card title="Interfaces" icon="hand-pointer" href="/interfaces/direct-control">
+    How a model controls the robot.
+  </Card>
+  <Card title="Guides" icon="list-check" href="/guides/serving-a-gym-env">
+    Step-by-step: serve your own simulator.
+  </Card>
+  <Card title="Reference" icon="book-open" href="/reference/direct-control">
+    Every class, setting and robot type.
+  </Card>
+</CardGroup>
 
 <Note>
-rua is at version `0.2.5` and in alpha. These pages describe what the code does today; where behavior is
-surprising or incomplete, the page says so.
+rua is in alpha. These pages describe what the code does today, and say so where behavior is surprising or incomplete.
 </Note>
