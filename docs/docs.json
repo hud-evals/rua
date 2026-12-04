@@ -45,7 +45,7 @@
       },
       {
         "label": "X",
-        "href": "https://x.com/hud_evals",
+        "href": "https://x.com/rua_hud",
         "icon": "x-twitter",
         "iconType": "brands"
       }
@@ -64,9 +64,14 @@
         "groups": [
           { "group": "Start here", "pages": ["start/index", "start/quickstart", "start/concepts"] },
           { "group": "Interfaces", "pages": ["interfaces/direct-control", "interfaces/code-as-policy", "interfaces/hierarchical-control"] },
-          { "group": "Embodiment gallery", "pages": ["catalog/index", "catalog/single-arm", "catalog/bimanual", "catalog/dexterous-hand", "catalog/upper-body", "catalog/mobile-base", "catalog/legged", "catalog/drone", "catalog/mobile-manipulator", "catalog/humanoid"] },
-          { "group": "Guides", "pages": ["guides/serving-a-gym-env", "guides/writing-a-bridge", "guides/direct-control", "guides/code-control", "guides/recording-traces", "guides/eval-interface"] },
-          { "group": "Reference", "pages": ["reference/interface", "reference/sim", "reference/direct-control", "reference/code-control", "reference/contract", "reference/capabilities", "reference/telemetry", "reference/cli"] },
+          { "group": "Guides", "pages": ["guides/serving-a-gym-env", "guides/writing-a-bridge", "guides/direct-control", "guides/recording-traces"] },
+          { "group": "Reference", "pages": [
+            "reference/direct-control",
+            "reference/sim",
+            "reference/contract",
+            "reference/telemetry",
+            { "group": "Embodiment gallery", "expanded": false, "pages": ["catalog/single-arm", "catalog/bimanual", "catalog/dexterous-hand", "catalog/upper-body", "catalog/mobile-base", "catalog/legged", "catalog/drone", "catalog/mobile-manipulator", "catalog/humanoid"] }
+          ] },
           { "group": "More", "pages": ["more/faq"] }
         ]
       }
@@ -78,7 +83,7 @@
   "footer": {
     "socials": {
       "discord": "https://discord.gg/wkjtmHYYjm",
-      "x": "https://x.com/hud_evals"
+      "x": "https://x.com/rua_hud"
     }
   },
   "seo": {
@@ -91,7 +96,7 @@
       "og:title": "rua docs - robot agents on HUD",
       "og:description": "Robot agents, simulators and telemetry on the HUD platform.",
       "og:site_name": "rua",
-      "twitter:site": "@hud_evals",
+      "twitter:site": "@rua_hud",
       "twitter:title": "rua docs",
       "twitter:description": "Robot agents, simulators and telemetry on the HUD platform."
     }

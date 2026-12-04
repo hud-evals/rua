@@ -31,7 +31,6 @@ WRIST_SPEED_RAD_S = 30.0
 BODY_SPEED_RAD_S = 1.0
 GRIP_SPEED_PER_S = 10.0 / 0.785
 
-
 def arm(name: str) -> Part:
     return Part(
         name,
@@ -47,10 +46,8 @@ def arm(name: str) -> Part:
         ),
     )
 
-
 def hand(name: str) -> Part:
     return Part(name, "grip", (Dim("grip", "1", 0.0, 1.0, GRIP_SPEED_PER_S),))
-
 
 SPEC = RobotSpec(
     "complex_upper_body",
@@ -110,10 +107,6 @@ Turn the waist and the hands stay:
 ```json done
 {"reason": "Both items are in the bin."}
 ```
-
-## What comes back
-
-Every part's measured state and the gap for each named part, and the head and wrist cameras.
 
 ## Limits
 

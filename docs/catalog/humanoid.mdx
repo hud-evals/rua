@@ -28,7 +28,6 @@ from rua.direct import Dim, Part, RobotSpec
 DEG = math.pi / 180
 HAND_BOX = {"x": (-0.4, 0.6), "y": (-0.6, 0.6), "z": (-0.3, 0.8)}
 
-
 def arm(name: str) -> Part:
     return Part(
         name,
@@ -41,7 +40,6 @@ def arm(name: str) -> Part:
             ),
         ),
     )
-
 
 SPEC = RobotSpec(
     "humanoid",
@@ -108,10 +106,6 @@ SPEC = RobotSpec(
 ```json done
 {"reason": "The box is on the table."}
 ```
-
-## What comes back
-
-Each part's state and the gap for each named part, and the head and a follow camera.
 
 ## Limits
 

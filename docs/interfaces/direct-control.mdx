@@ -4,17 +4,15 @@ description: "Let an agent move a robot with tool calls: it names where each par
 icon: "hand-pointer"
 ---
 
-In direct control, the agent is the policy. It looks at the camera images and moves the robot with one tool call at a time. No trained robot policy sits in between. The examples use one arm on a table, and [the same tool serves every kind of robot](#every-robot-one-tool), from two arms to a drone.
-
-## One call, then a look
+In direct control, the agent is the policy. It looks at the camera images and moves the robot with one tool call at a time. No trained robot policy sits in between.
 
 Each call is one move. The interface checks it, plays it on the robot, and replies with the camera images, the state of every part, and the gap to the target. The agent looks, then decides the next call.
 
 ## One tool, named parts
 
-`move` is the only motion tool. Each keyframe names the body parts it moves, such as `arm` and `gripper`. A part has one space, fixed for the run: a hand pose, a hand pose change, joint angles, a grip value, or a base's velocity or pose. A different robot has different parts, so the tool's schema lists them with their ranges.
+`move` is the only motion tool. Each keyframe names the body parts it moves, such as `arm` and `gripper`. A part has one space, fixed for the run: a hand pose, joint angles, a grip value, or a base's velocity. A different robot has different parts, so the tool's schema lists them with their ranges.
 
-A call names only what it changes. A part or dimension left out keeps its last command, the gripper included, and a moving base left out comes to rest. Positions are in metres in the robot's base frame (x forward, y left, z up), angles are in degrees, and `grip` runs from 0 (open) to 1 (closed).
+A call names only what it changes. A part left out keeps its last command. Positions are in metres in the robot's base frame (x forward, y left, z up), angles are in degrees, and `grip` runs from 0 (open) to 1 (closed).
 
 ## A move is a few keyframes
 
@@ -35,137 +33,44 @@ move(keyframes=[
 - **Time sets speed.** `t` is seconds from the start of the call.
 - **To pause,** repeat a pose at a later `t`. There is no `wait` tool.
 - **Parts share a clock.** Everything named at one `t` arrives together.
-- **A hand pose change** (`ee_delta`) counts from the pose at the start of the call, not from the previous keyframe.
-
-## Every robot, one tool
-
-The tool does not change with the robot. A **spec** lists the robot's parts, each with its space and ranges, and the tool's schema and description are generated from it. Two arms are four parts, and one keyframe can move all of them, so both arms arrive on the same clock:
-
-```python
-move(keyframes=[
-    {"t": 2.0, "left_arm": {"x": 0.4, "z": 0.3}, "right_arm": {"x": 0.5, "y": -0.3}},
-    {"t": 3.0, "left_hand": 1.0, "right_hand": 0.5},
-])
-```
-
-Every other robot is the same call with different parts.
-
-| Robot | Parts, with their space |
-|-------|-------------------------|
-| Single arm | `arm` (hand pose or joints), `gripper` (grip) |
-| Bimanual | `left_arm` and `right_arm` (hand pose or joints), `left_hand` and `right_hand` (grip) |
-| Dexterous hand on an arm | `arm` (hand pose), `hand` (finger joints, or grip) |
-| Complex upper body | `torso` and `head` (joints), `left_arm` and `right_arm` (hand pose), `left_hand` and `right_hand` (grip) |
-| Simple mobile base | `base` (velocity), or `drive` (velocity) and `steering` (joint) for a car |
-| Legged robot | `base` (velocity) to walk, or one part per leg (joints) |
-| Drone | `base` (velocity, including `vz`) |
-| Mobile manipulator | `base` (velocity), `torso` (joints), `arm` (hand pose), `gripper` (grip) |
-| Humanoid | `base` (velocity), `torso` (joints), `left_arm` and `right_arm` (hand pose), both hands (finger joints), or every joint |
-
-A robot that can be driven two ways, such as a legged robot by velocity or by leg joints, has one spec per way, and the run picks one. Part and dimension names come from the spec, so these calls show the shape and not fixed names.
-
-<CodeGroup>
-
-```python Single arm
-move(keyframes=[
-    {"t": 2.0, "arm": {"x": 0.45, "z": 0.20, "yaw": 90}},
-    {"t": 3.0, "arm": {"z": 0.12}, "gripper": 1.0},
-])
-```
-
-```python Dexterous hand
-move(keyframes=[
-    {"t": 1.5, "arm": {"x": 0.4, "z": 0.15}, "hand": {"THJ2": 40, "FFJ3": 20}},
-    {"t": 2.5, "arm": {"z": 0.10}, "hand": {"FFJ3": 60, "FFJ2": 50}},
-])
-```
-
-```python Upper body
-move(keyframes=[
-    {"t": 2.0, "torso": {"waist_yaw": 30}, "left_arm": {"x": 0.35, "z": 0.3}},
-    {"t": 3.0, "left_arm": {"z": 0.2}, "left_hand": 1.0, "head": {"neck_pitch": 20}},
-])
-```
-
-```python Mobile base
-# Speed up to 0.2 m/s, turn left while driving, then stop.
-move(keyframes=[
-    {"t": 1.0, "base": {"vx": 0.2}},
-    {"t": 3.0, "base": {"vx": 0.2, "wz": 45}},
-    {"t": 4.0, "base": {"vx": 0.0, "wz": 0}},
-])
-```
-
-```python Car
-move(keyframes=[
-    {"t": 1.0, "drive": {"vx": 0.5}, "steering": {"steer": 20}},
-    {"t": 4.0, "drive": {"vx": 0.0}, "steering": {"steer": 0}},
-])
-```
-
-```python Legged
-# Walk forward, then stop.
-move(keyframes=[
-    {"t": 3.0, "base": {"vx": 0.5}},
-    {"t": 4.0, "base": {"vx": 0.0}},
-])
-```
-
-```python Drone
-# Climb, then fly forward while turning.
-move(keyframes=[
-    {"t": 1.0, "base": {"vz": 0.5}},
-    {"t": 2.0, "base": {"vz": 0.0}},
-    {"t": 5.0, "base": {"vx": 1.0, "wz": 30}},
-    {"t": 6.0, "base": {"vx": 0.0, "wz": 0}},
-])
-```
-
-```python Mobile manipulator
-move(keyframes=[
-    {"t": 3.0, "base": {"vx": 0.3}, "torso": {"lift": 0.30}, "arm": {"x": 0.35, "z": 0.5}},
-    {"t": 4.0, "base": {"vx": 0.0}, "arm": {"x": 0.5}, "gripper": 1.0},
-])
-```
-
-```python Humanoid
-# Walk to the table, then reach with the left arm while leaning.
-move(keyframes=[
-    {"t": 4.0, "base": {"vx": 0.4, "wz": 10}},
-    {"t": 5.0, "base": {"vx": 0.0, "wz": 0}},
-    {"t": 7.0, "left_arm": {"x": 0.35, "y": 0.20, "z": 0.20}, "torso": {"waist_pitch": 10}},
-])
-```
-
-</CodeGroup>
-
-rua ships embodiments for any robot known by its contract and for several of those joined as one robot. Any other robot plugs in by implementing the embodiment protocol. Both are in the [reference](/reference/direct-control#embodiments), and each robot class has a page in the [embodiment gallery](/catalog).
-
-## What comes back
-
-Every reply has an image from each camera showing now, the measured state of every part, and the gap to the target for each part the call named. It never says whether the task is going well.
 
 ## When a call does not play
 
-A call can end three ways other than playing in full. The reply always says which and why, so the agent can plan again.
+The reply always says what happened and why, so the agent can plan again.
 
-- **Refused.** The call is malformed: an unknown part, a value out of range, a missing or non-increasing `t`, or too many keyframes. Nothing moves, and the reason names the part and the keyframe.
-- **Vetoed.** The call is well formed but the robot cannot do it safely, for example a pose out of reach, a joint past its limit, or a collision. Nothing moves. A move that is too fast or too sharp comes back with the minimum feasible time. The interface checks the whole curve for every part, including between keyframes, so one bad keyframe on one arm vetoes the call for both.
-- **Cut short.** A call that would play longer than the call limit, 10 s by default, is not refused. It plays up to the limit and says it was cut short, so the agent learns the limit from the reply.
+- **Refused.** The call is malformed: an unknown part, a value out of range, or a non-increasing `t`. Nothing moves.
+- **Vetoed.** The call is well formed but the robot cannot do it safely, such as a pose out of reach, a joint past its limit, or a move that is too fast. Nothing moves, and a too-fast move comes back with the minimum feasible time.
+- **Cut short.** A call longer than the call limit, 10 s by default, plays up to the limit and says so.
 
-An arm known only by its contract has one more rule. It never sends the controller a value outside the limits the contract declares. If a part reads slightly past a limit, for example a joint that drifted, a call may move it back inside, and the values sent are clipped to the limit until it is. That call is not refused or vetoed.
+## Every robot, one tool
 
-## Limitations
+The tool does not change with the robot, only its parts do. Two arms are four parts, and one keyframe can move all of them on the same clock. Each kind of robot has a page in the [embodiment gallery](/catalog/single-arm) with its parts, ranges and example calls.
 
-- **Posture.** A hand pose does not fix the elbow. A robot whose arm is in a joint space sets it directly.
-- **Precision.** A move ends when its last setpoint plays, so the arm can finish short. The gap shows by how much.
-- **Moving things.** The agent sees one snapshot per camera. Past frames (`frame_history`) and snapshots at observed keyframes (`observe`) are opt-in, and how best to see motion is an open question.
-- **Reaction.** Control returns at least every 10 s by default, and the agent cannot interrupt a move that is playing.
-- **Collisions between arms.** By default nothing vetoes one arm hitting the other; the simulator decides. An env can opt in to an arm against arm check. The task prompt should say the arms can collide.
-- **The table and objects.** Contact with the table and objects is never refused, since touching things is often the task. The simulator decides contact.
+<AccordionGroup>
+  <Accordion title="What are the parts of each kind of robot?">
+    | Robot | Parts, with their space |
+    |-------|-------------------------|
+    | Single arm | `arm` (hand pose or joints), `gripper` (grip) |
+    | Bimanual | `left_arm` and `right_arm` (hand pose or joints), `left_hand` and `right_hand` (grip) |
+    | Dexterous hand on an arm | `arm` (hand pose), `hand` (finger joints, or grip) |
+    | Complex upper body | `torso` and `head` (joints), `left_arm` and `right_arm` (hand pose), `left_hand` and `right_hand` (grip) |
+    | Simple mobile base | `base` (velocity), or `drive` (velocity) and `steering` (joint) for a car |
+    | Legged robot | `base` (velocity) to walk, or one part per leg (joints) |
+    | Drone | `base` (velocity, including `vz`) |
+    | Mobile manipulator | `base` (velocity), `torso` (joints), `arm` (hand pose), `gripper` (grip) |
+    | Humanoid | `base` (velocity), `torso` (joints), `left_arm` and `right_arm` (hand pose), both hands (finger joints), or every joint |
+  </Accordion>
 
-<Warning>
-**Image memory works with Claude agents only.** The standard keeps images from the last 10 turns. OpenAI keeps its conversation on its own servers, so an OpenAI agent keeps every image and behaves differently on the same task. Do not compare the two until a `hud-python` change lands.
-</Warning>
+  <Accordion title="What are the limits of direct control?">
+    - **Posture.** A hand pose does not fix the elbow. A robot whose arm is in a joint space sets it directly.
+    - **Precision.** A move ends when its last setpoint plays, so the arm can finish short. The gap shows by how much.
+    - **Moving things.** The agent sees one snapshot per camera by default, and cannot interrupt a move that is playing.
+    - **Collisions.** Contact with the table and objects is never refused, and by default nothing vetoes one arm hitting the other. The simulator decides contact.
+  </Accordion>
 
-For every field and setting, see the [reference](/reference/direct-control). To control the robot by writing code against the same moves, see [Code Control](/interfaces/code-as-policy). [Hierarchical Control](/interfaces/hierarchical-control) is coming soon.
+  <Accordion title="Do image-memory settings work for every model?">
+    Image memory works with Claude agents only. The standard keeps images from the last 10 turns, while OpenAI keeps its conversation on its own servers and keeps every image. Do not compare the two until a `hud-python` change lands.
+  </Accordion>
+</AccordionGroup>
+
+For every field and setting, see the [reference](/reference/direct-control). [Code Control](/interfaces/code-as-policy) and [Hierarchical Control](/interfaces/hierarchical-control) are coming soon.

@@ -1,36 +1,37 @@
 ---
 title: "Recording Traces"
-description: "Record robot runs onto HUD traces: what DirectControl and CodeControl stream automatically, and TraceRecorder for a custom producer."
+description: "Record robot runs onto HUD traces: what direct control streams automatically, and TraceRecorder for a custom producer."
 icon: "video"
 ---
 
-rua records each robot run onto a HUD trace as **robot steps**: labelled numeric state per tick, the rows
-each request played, and one H.264 video stream per camera. The steps carry the schema tag
-`hud.robot.step.v1`, which the HUD trace viewer reads.
+rua records each robot run onto a HUD trace as **robot steps**: labelled numeric state per tick, the rows each request played, and one H.264 video stream per camera. The HUD trace viewer reads them.
 
-Reporting needs a HUD API key. With `HUD_API_KEY` unset (or `HUD_TELEMETRY_ENABLED=false`), every recorder
-still runs but reports nothing, so the same code runs offline.
+<Steps>
+<Step title="Set your HUD API key">
+  Recording needs a key from [hud.ai](https://hud.ai/project/api-keys). Without one, every recorder still runs but reports nothing, so the same code runs offline.
 
-```bash
-export HUD_API_KEY=your-key-here  # from hud.ai/project/api-keys
-```
+  ```bash
+  export HUD_API_KEY=your-key-here
+  ```
 
-## What records automatically
+  Set `HUD_TELEMETRY_ENABLED=false` to turn reporting off even with a key.
+</Step>
+<Step title="Run a rollout">
+  `DirectControl` records every played tick's state and camera frames, and every `move` request with how it ended, onto the rollout's trace. Nothing else to set up.
+</Step>
+<Step title="Open the trace">
+  The run's trace appears on [hud.ai](https://hud.ai) with the state plots, the request list and the camera video.
+</Step>
+</Steps>
 
-| Producer | Records |
-|----------|---------|
-| `DirectControl` | Every played tick's state, measured parts and camera frames, and every `move` request with how it ended, onto the rollout's trace, on the sim clock. |
-| `CodeControl` | The same, for every tick and request of a cell's `robot.move` and `robot.step`. |
+<Accordion title="How do I record from my own loop?">
+  `TraceRecorder` streams one trace. Build it with a HUD `Run` (steps land on `run.trace`) or a bare `trace_id`, then call `record_observation(data, tick=...)` and `record_inference(chunk, tick=...)`, and `close()` to flush the video tails. The trace's lifecycle stays with you. Every argument is in the [Telemetry reference](/reference/telemetry).
 
-Nothing to set up: run the rollout with a key set.
+  ```python
+  from rua.telemetry.recorder import TraceRecorder
 
-## Custom producers
-
-For a loop of your own, use the recorder directly.
-
-`TraceRecorder` streams one trace. Build it with a HUD `Run` (steps land on `run.trace`) or a bare `trace_id`
-(steps are emitted directly, from any thread), then call `record_observation(data, tick=...)` and
-`record_inference(chunk, tick=...)`, and `close()` to flush the video tails. The trace's lifecycle (entering and
-exiting it on the platform) stays with you.
-
-See the [Telemetry reference](/reference/telemetry) for every argument and the step schemas.
+  recorder = TraceRecorder(run=run, fps=10)
+  recorder.record_observation(observation, tick=0)
+  recorder.close()
+  ```
+</Accordion>
