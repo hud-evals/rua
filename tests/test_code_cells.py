@@ -1,4 +1,4 @@
-"""Code Control cells on the YAM reference sim: each case is a whole rollout of scripted cells."""
+"""Code Control cells on the cube sim: each case is a whole rollout of scripted cells."""
 
 from __future__ import annotations
 
@@ -14,17 +14,14 @@ from PIL import Image
 
 from rua.code import sandbox
 from rua.direct import control as direct
-from rua.embodiments.yam import YamEmbodiment
-from rua.embodiments.yam_sim import LIFT_TASK
 
 from .code_rig import CodeWorld, cell, code_env, replies
+from .cube_sim import LIFT_TASK, cube_embodiment
+from .rig import World, drive
 from .sims import move
-from .yam_rig import World, drive
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-pytestmark = pytest.mark.yam
 
 
 def folder(path: Path, name: str) -> Path:
@@ -109,7 +106,7 @@ REACH = [
 async def test_robot_move_plays_the_rows_the_move_tool_plays(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    direct = World(embodiment=YamEmbodiment())
+    direct = World(embodiment=cube_embodiment())
     await drive(direct, folder(tmp_path, "direct"), move(*REACH))
     async with code_env(world, folder(tmp_path, "code")) as run:
         agent, _ = await run(cell(f"result = robot.move({REACH!r})\nresult.status"))
@@ -136,7 +133,7 @@ async def test_robot_move_plays_the_rows_the_move_tool_plays(
 async def test_a_refused_and_a_vetoed_move_raise_with_the_tools_reason_and_play_nothing(
     world: CodeWorld, tmp_path: Path, keyframes: list[dict[str, Any]], kind: str
 ) -> None:
-    direct = World(embodiment=YamEmbodiment())
+    direct = World(embodiment=cube_embodiment())
     told, _ = await drive(direct, folder(tmp_path, "direct"), move(*keyframes))
     status = told.bodies()[0]
     assert status["status"] == kind.lower()
@@ -448,7 +445,7 @@ def traced(monkeypatch: pytest.MonkeyPatch) -> list[SpyRecorder]:
 async def test_moves_from_cells_are_recorded_in_the_trace_like_the_move_tool_s(
     world: CodeWorld, tmp_path: Path, traced: list[SpyRecorder]
 ) -> None:
-    direct = World(embodiment=YamEmbodiment())
+    direct = World(embodiment=cube_embodiment())
     _, direct_trace = await drive(direct, folder(tmp_path, "direct"), move(*REACH))
     [by_tool] = traced
     traced.clear()
@@ -480,17 +477,17 @@ async def test_each_episode_records_moves_under_its_own_trace(
 async def test_cells_drive_the_sim_and_observe_reports_what_the_sim_shows(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    """The sim's own joints, cube and rendered frames, read after a real MCP client's calls."""
+    """The sim's own state, cube and rendered frames, read after a real MCP client's calls."""
     read = (
         "import hashlib\n"
         "view = robot.observe()\n"
-        "print(view.state['arm']['joints']['j2'], "
+        "print(view.state['arm']['pose']['z'], "
         "hashlib.md5(view.cameras['front'].rgb.tobytes()).hexdigest())"
     )
     start: dict[str, np.ndarray] = {}
 
     def remember() -> None:
-        start["joints"], start["cube"] = world.joints, world.cube
+        start["state"], start["cube"] = world.state, world.cube
 
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(
@@ -506,13 +503,13 @@ async def test_cells_drive_the_sim_and_observe_reports_what_the_sim_shows(
             ),
             cell(read),
         )
-        joints, cube, frame = world.joints, world.cube, world.frame("front")
+        state, cube, frame = world.state, world.cube, world.frame("front")
 
-    assert np.abs(joints - start["joints"]).max() > 0.2
+    assert np.abs(state - start["state"]).max() > 0.2
     assert cube[2] - start["cube"][2] > 0.08
     assert np.linalg.norm(cube[:2] - start["cube"][:2]) < 0.02
-    j2, digest = replies(agent)[2].text.split()
-    assert float(j2) == pytest.approx(np.degrees(joints[1]), abs=0.1)
+    z, digest = replies(agent)[2].text.split()
+    assert float(z) == pytest.approx(state[2], abs=1e-3)
     assert digest == hashlib.md5(frame.tobytes()).hexdigest()
 
 

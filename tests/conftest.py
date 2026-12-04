@@ -12,7 +12,6 @@ them. A test that talks to HUD services asks for the
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import uuid
@@ -24,6 +23,7 @@ from hud.settings import Settings, settings
 from hud.telemetry import flush
 
 from tests.fixtures.services import SERVICE_ENV, FakeServices
+from tests.rig import world  # noqa: F401
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -196,13 +196,3 @@ def real_machine_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RUA_ASSET_DIR", ASSET_DIR)
     if Path(XAUTHORITY).exists():
         monkeypatch.setenv("XAUTHORITY", XAUTHORITY)
-
-
-# The YAM sim needs the optional ``sim`` extra.
-collect_ignore = (
-    []
-    if importlib.util.find_spec("mujoco")
-    else ["test_direct_control.py", "test_direct_agent.py", "test_grading.py"]
-)
-if importlib.util.find_spec("mujoco"):
-    from tests.yam_rig import world  # noqa: F401

@@ -1,4 +1,4 @@
-"""Camera calibration for Code Control: what ``robot.observe()`` fills, checked on the YAM sim."""
+"""Camera calibration for Code Control: what ``robot.observe()`` fills, checked on the cube sim."""
 
 from __future__ import annotations
 
@@ -9,17 +9,15 @@ import numpy as np
 import pytest
 
 from rua.code.cameras import observed_cameras
-from rua.embodiments.yam_sim import CUBE_HALF
 
 from .code_rig import CodeWorld, cell, code_env, replies
+from .cube_sim import CUBE_HALF
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
     from numpy.typing import NDArray
-
-pytestmark = pytest.mark.yam
 
 HOVER = [
     {"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, "roll": 180, "pitch": 0, "yaw": 0}},
@@ -202,7 +200,7 @@ async def test_a_cell_locates_the_cube_from_the_front_camera_at_other_positions(
 
 def world_state(world: CodeWorld) -> tuple[NDArray[np.float64], NDArray[np.uint8]]:
     assert world.env is not None
-    return np.array(world.env._data.qpos), np.array(world.env.frames[-1])  # noqa: SLF001
+    return np.array(world.env.state()), np.array(world.env.frames[-1])
 
 
 async def test_asking_for_calibration_and_depth_leaves_the_sim_exactly_as_it_was(

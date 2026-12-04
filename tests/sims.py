@@ -24,6 +24,8 @@ from hud.runtime import LocalRuntime
 from rua.direct import DirectControl, grade
 from rua.sim import GymBridge, RobotBridge, RobotEndpoint
 
+from .cube_sim import CubeSim, cube_contract
+
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
     from pathlib import Path
@@ -35,6 +37,8 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from rua.direct import Task
+
+    from .cube_sim import Reference
 
 
 @asynccontextmanager
@@ -445,16 +449,15 @@ def vector_env(**build: Any) -> VectorEnv:
     return VectorEnv(int(build["num_envs"]))
 
 
-def yam_sim(
+def cube_sim(
     directory: Path,
     make: Callable[[], Any] | None = None,
     *,
+    reference: Reference = "ee_abs",
     bridge: type[GymBridge] = GymBridge,
     **build: Any,
 ) -> GymBridge:
-    """``YamReach`` (or what ``make`` builds) as a gym bridge with the YAM wire contract."""
-    from rua.embodiments.yam_sim import YamReach, yam_contract  # noqa: PLC0415
-
+    """``CubeSim`` (or what ``make`` builds) as a gym bridge with the cube sim's wire contract."""
     path = directory / "contract.json"
-    path.write_text(json.dumps(yam_contract()))
-    return bridge(make or (lambda: YamReach(**build)), contract=path)
+    path.write_text(json.dumps(cube_contract(reference)))
+    return bridge(make or (lambda: CubeSim(reference=reference, **build)), contract=path)

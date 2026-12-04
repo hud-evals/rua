@@ -11,20 +11,17 @@ import pytest
 
 from rua.code import control, manual_text, read_code_settings
 from rua.code.agent import overview
-from rua.embodiments.yam import YamEmbodiment
-from rua.embodiments.yam_sim import LIFT_TASK
 
 from .code_rig import CodeAgent, CodeWorld, Reply, cell, code_env, replies
+from .cube_sim import LIFT_TASK, cube_embodiment
+from .rig import World, drive
 from .sims import filled, move
-from .yam_rig import World, drive
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from hud import Run
     from hud.capabilities import MCPClient
-
-pytestmark = pytest.mark.yam
 
 HYBRID = read_code_settings({"hybrid": True}, {})
 DOWN = {"roll": 180, "pitch": 0, "yaw": 0}
@@ -66,7 +63,7 @@ async def test_hybrid_adds_the_move_tool_to_the_tool_list_and_off_leaves_it_out(
 async def test_move_calls_and_robot_move_in_a_cell_share_one_recording_in_call_order(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    direct = World(embodiment=YamEmbodiment())
+    direct = World(embodiment=cube_embodiment())
     await drive(direct, folder(tmp_path, "direct"), move(ABOVE), move(LOWER), move(CLOSE))
     async with code_env(world, folder(tmp_path, "code"), settings=HYBRID) as run:
         agent, _ = await run(
@@ -100,8 +97,8 @@ async def test_a_part_a_move_leaves_out_holds_what_the_other_interface_set(
         )
 
     grip = np.array(world.actions)[:, GRIP_COLUMN]
-    assert grip[30 - 1] == pytest.approx(0.041)
-    assert grip[30 + 15 - 1] == pytest.approx(0.0, abs=1e-6)
+    assert grip[30 - 1] == pytest.approx(0.0, abs=1e-6)
+    assert grip[30 + 15 - 1] == pytest.approx(1.0)
     np.testing.assert_allclose(grip[30 + 15 :], grip[30 + 15 - 1])
     assert len(grip) == 30 + 15 + 15 + 15
 
@@ -132,7 +129,7 @@ class Racing(CodeAgent):
 async def test_a_move_call_during_a_running_cell_waits_for_the_cell(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    direct = World(embodiment=YamEmbodiment())
+    direct = World(embodiment=cube_embodiment())
     await drive(direct, folder(tmp_path, "direct"), move(ABOVE), move(CLOSE), move(LOWER))
     cell_code = f"import time\nrobot.move([{ABOVE!r}])\ntime.sleep(2.5)\nrobot.move([{CLOSE!r}])\n"
     agent = Racing(cell_code, then=move(LOWER)[1], after_s=1.0)
@@ -148,7 +145,7 @@ async def test_a_move_call_during_a_running_cell_waits_for_the_cell(
 async def test_a_cell_sent_while_a_move_call_plays_starts_after_it(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    direct = World(embodiment=YamEmbodiment())
+    direct = World(embodiment=cube_embodiment())
     await drive(direct, folder(tmp_path, "direct"), move(ABOVE), move(LOWER))
 
     class Other(Racing):
@@ -176,7 +173,7 @@ async def test_a_cell_sent_while_a_move_call_plays_starts_after_it(
 async def test_a_refused_and_a_vetoed_move_call_reply_with_the_reason_and_play_nothing(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    direct = World(embodiment=YamEmbodiment())
+    direct = World(embodiment=cube_embodiment())
     told, _ = await drive(
         direct, folder(tmp_path, "direct"), move({"t": 1.0, "gripper": 2.0}), move(CLOSE)
     )
@@ -259,7 +256,7 @@ def test_hybrid_is_read_from_rua_cc_hybrid_and_a_bad_value_names_itself() -> Non
 
 
 def test_the_prompt_and_manual_name_the_move_tool_only_in_hybrid() -> None:
-    spec = YamEmbodiment().spec()
+    spec = cube_embodiment().spec()
 
     assert "`move`" not in overview(read_code_settings({}, {}), spec)
     assert "tool `move`" in overview(HYBRID, spec)
