@@ -78,7 +78,7 @@
     ]
   },
   "contextual": {
-    "options": ["copy", "claude", "chatgpt", "perplexity"]
+    "options": ["copy", "view", "chatgpt", "claude", "perplexity", "mcp", "cursor", "vscode"]
   },
   "footer": {
     "socials": {

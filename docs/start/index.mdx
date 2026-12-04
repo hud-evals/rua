@@ -14,6 +14,23 @@ rua is the layer between the two. It serves a simulator as a [HUD](https://hud.a
   <img className="hidden dark:block" src="/images/sketch/figures/rollout-overview-dark.svg" alt="The LLM sends tool calls to Direct control, which passes checked moves to the simulator over the robot wire; observations flow back, and Direct control records the run on a HUD trace." />
 </Frame>
 
+## Set up with your coding agent
+
+Paste this into Claude Code, Cursor, Codex or any coding agent. It installs rua and runs the [quickstart](/start/quickstart) for you.
+
+```text Paste this into your agent
+Set up rua and get a first run going. No API key or GPU needed.
+
+1. In an empty directory, create a virtual environment on Python 3.11 or 3.12 and install rua:
+   uv venv -p 3.12 && uv pip install rua
+2. Read https://docs.rua.hud.ai/start/quickstart.md and create sim.py, env.py and run.py exactly as shown.
+3. Run: .venv/bin/python -W ignore run.py
+   It should end with "reward: 1.0".
+4. Tell me what you ran and the reward. If something fails, find the right page through https://docs.rua.hud.ai/llms.txt before changing anything.
+```
+
+Every page here is also plain Markdown: add `.md` to its URL, or use the menu at the top of the page. [`/llms.txt`](/llms.txt) lists all pages, and [`/llms-full.txt`](/llms-full.txt) is the whole site in one file.
+
 ## Where to go
 
 <CardGroup cols={2}>
