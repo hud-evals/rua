@@ -1,4 +1,4 @@
-"""``robot.step``: one checked control tick per call, on the YAM sim and on small fake robots."""
+"""``robot.step``: one checked control tick per call, on the cube sim and on small fake robots."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ import pytest
 
 from rua.code import CodeControl, read_code_settings
 from rua.direct import Dim, Part, RobotSpec
-from rua.embodiments.yam import STATE_KEY, YamEmbodiment
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
 from .code_rig import CodeWorld, Runner, cell, code_env, replies
+from .cube_sim import STATE_KEY, cube_embodiment
 from .sims import Arm, contract, lag, sim_env
 from .test_base_velocity import Wheels
 
@@ -252,7 +252,7 @@ async def test_a_part_a_step_leaves_out_keeps_its_last_command(
         await run(cell(code))
 
     grips = [row[6] for row in world.actions]
-    assert grips[0] == grips[1] == grips[2] == pytest.approx(0.041 * 0.9)
+    assert grips[0] == grips[1] == grips[2] == pytest.approx(0.1)
     assert world.actions[2][:6] == pytest.approx(world.actions[1][:6], abs=1e-3)
 
 
@@ -431,7 +431,7 @@ async def test_a_cell_lowers_the_hand_two_mm_a_tick_and_stops_within_three_ticks
     started, stopped = map(int, replies(agent)[1].text.split())
     assert world.control is not None
     ticks = world.control.recording.ticks
-    embodiment = YamEmbodiment()
+    embodiment = cube_embodiment()
     heights = [
         float(
             embodiment.measure({STATE_KEY: np.asarray(tick.state["observation/state"])})["arm"][2]

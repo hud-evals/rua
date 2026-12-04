@@ -10,9 +10,9 @@ import pytest
 from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings, sandbox
 from rua.code.agent import overview as code_overview
 from rua.direct import SETTINGS, overview
-from rua.embodiments.yam import YamEmbodiment
 
 from .code_rig import CodeWorld, cell, code_env, replies
+from .cube_sim import cube_embodiment
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -83,12 +83,12 @@ def test_code_control_refuses_observed_moments_it_cannot_show() -> None:
     with pytest.raises(ValueError, match="unset RUA_DC_OBSERVE for"):
         read_code_settings({}, {"RUA_DC_OBSERVE": "1"})
     with pytest.raises(ValueError, match="unset RUA_DC_OBSERVE for"):
-        CodeControl(YamEmbodiment(), settings={"observe": True})
+        CodeControl(cube_embodiment(), settings={"observe": True})
 
 
 def test_none_always_runs_as_none_and_auto_runs_as_what_resolves() -> None:
-    assert CodeControl(YamEmbodiment(), settings={"sandbox": "none"}).sandbox_mode == "none"
-    assert CodeControl(YamEmbodiment()).sandbox_mode == sandbox.resolve("auto")
+    assert CodeControl(cube_embodiment(), settings={"sandbox": "none"}).sandbox_mode == "none"
+    assert CodeControl(cube_embodiment()).sandbox_mode == sandbox.resolve("auto")
 
 
 def test_core_serves_three_requests_and_the_manual_has_its_basics() -> None:
@@ -99,7 +99,7 @@ def test_core_serves_three_requests_and_the_manual_has_its_basics() -> None:
 
 
 def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
-    spec = YamEmbodiment().spec()
+    spec = cube_embodiment().spec()
     text = code_overview(read_code_settings({}, {}), spec)
 
     assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text

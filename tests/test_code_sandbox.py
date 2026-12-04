@@ -18,15 +18,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from rua.code import CodeControl, sandbox
-from rua.embodiments.yam import YamEmbodiment
-from rua.embodiments.yam_sim import LIFT_TASK
 
 from .code_rig import CodeWorld, cell, code_env, replies
+from .cube_sim import LIFT_TASK, cube_embodiment
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
-
-pytestmark = pytest.mark.yam
 
 needs_bwrap = pytest.mark.skipif(
     sandbox.unavailable() is not None,
@@ -275,11 +272,11 @@ def test_auto_falls_back_to_none_and_says_why_and_bwrap_refuses(no_bwrap: None) 
     ):
         sandbox.resolve("bwrap")
 
-    control = CodeControl(YamEmbodiment())
+    control = CodeControl(cube_embodiment())
     assert control.sandbox_mode == "none"
     assert control.result_extra()["sandbox"] == "none"
     assert control.result_extra()["sandbox_fallback"] == "bubblewrap (bwrap) is not installed"
-    assert "sandbox_fallback" not in CodeControl(YamEmbodiment(), settings=OFF).result_extra()
+    assert "sandbox_fallback" not in CodeControl(cube_embodiment(), settings=OFF).result_extra()
 
 
 def test_a_probe_that_fails_to_launch_is_reported_with_bubblewraps_own_words(

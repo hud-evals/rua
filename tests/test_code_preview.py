@@ -1,4 +1,4 @@
-"""``robot.preview`` on the YAM reference sim: the checks of ``robot.move`` with nothing played."""
+"""``robot.preview`` on the cube sim: the checks of ``robot.move`` with nothing played."""
 
 from __future__ import annotations
 
@@ -9,17 +9,14 @@ import numpy as np
 import pytest
 
 from rua.code import REQUESTS, manual_text, read_code_settings
-from rua.embodiments.yam import YamEmbodiment
-from rua.embodiments.yam_sim import LIFT_TASK
 
 from .code_rig import CodeWorld, cell, code_env, replies
+from .cube_sim import LIFT_TASK, cube_embodiment
+from .rig import World, drive
 from .sims import move
-from .yam_rig import World, drive
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-pytestmark = pytest.mark.yam
 
 DOWN = {"roll": 180, "pitch": 0, "yaw": 0}
 REACH = [
@@ -41,7 +38,7 @@ async def test_a_preview_plays_no_tick_and_records_nothing_and_leaves_the_move_u
 ) -> None:
     (tmp_path / "direct").mkdir()
     (tmp_path / "code").mkdir()
-    direct = World(embodiment=YamEmbodiment())
+    direct = World(embodiment=cube_embodiment())
     await drive(direct, tmp_path / "direct", move(*REACH))
     async with code_env(world, tmp_path / "code") as run:
         agent, _ = await run(
@@ -131,7 +128,7 @@ async def test_an_ok_preview_describes_the_plan_the_move_then_plays(
     assert seen["end"]["gripper"] == {"grip": 0.0}
     last = dict(zip(seen["columns"], seen["last"], strict=True))
     assert last["arm.z"] == pytest.approx(0.05)
-    assert last["arm.roll"] == pytest.approx(180.0)
+    assert abs(last["arm.roll"]) == pytest.approx(180.0)
     assert seen["z"] == pytest.approx(0.05, abs=0.005)
 
 

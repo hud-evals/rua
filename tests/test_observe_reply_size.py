@@ -17,11 +17,12 @@ from PIL import Image
 
 from rua.direct.frames import Frame
 from rua.direct.reply import REPLY_IMAGE_BUDGET, SNAPSHOT_SCALES, Outcome, render
-from rua.embodiments.yam import YamEmbodiment
+
+from .cube_sim import cube_embodiment
 
 OLD_BUDGET = 768 * 1024
 CAMERAS = ("head", "left_wrist", "right_wrist")
-SPEC = YamEmbodiment().spec()
+SPEC = cube_embodiment().spec()
 MEASURED = {part.name: np.zeros(len(part.dims)) for part in SPEC.parts}
 RATE = 15.0
 

@@ -8,15 +8,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pytest
-
+from .rig import World, drive, pictures
 from .sims import move
-from .yam_rig import World, drive, pictures
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.yam
+    import pytest
 
 SSE_AFTER_S = "mcp.server._streamable_http_modern._SSE_PING_INTERVAL"
 MIB = 1024 * 1024

@@ -5,17 +5,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-import pytest
 
 from rua.direct import read_settings
 
+from .rig import World, drive
 from .sims import move
-from .yam_rig import World, drive
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-pytestmark = pytest.mark.yam
 
 NUDGE = move({"t": 1.0, "arm": {"j1": 20}})
 SETTLE = read_settings(dict(settle=True))
@@ -74,7 +71,12 @@ async def test_settle_gives_up_after_three_seconds_on_an_arm_that_never_rests(
 
 async def test_the_hold_counts_toward_the_call_cap(world: World, tmp_path: Path) -> None:
     agent, _ = await drive(
-        world, tmp_path, move({"t": 9.5, "arm": {"j1": 60}}), settings=SETTLE, **JOINTS
+        world,
+        tmp_path,
+        move({"t": 9.5, "arm": {"j1": 60}}),
+        settings=SETTLE,
+        drift=2e-3,
+        **JOINTS,
     )
 
     (body,) = agent.bodies()

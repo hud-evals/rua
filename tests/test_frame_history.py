@@ -10,25 +10,22 @@ import pytest
 
 from rua.direct import SETTINGS, DirectControl, Settings, read_settings
 from rua.direct.reply import REPLY_IMAGE_BUDGET
-from rua.embodiments.yam import YamEmbodiment
-from rua.embodiments.yam_sim import yam_contract
 
+from .cube_sim import cube_contract, cube_embodiment
+from .rig import World, drive, pictures
 from .sims import move
-from .yam_rig import World, drive, pictures
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-pytestmark = pytest.mark.yam
 
 SWEEP = move({"t": 2.0, "arm": {"j1": 20}})
 JOINTS = {"reference": "joint_abs"}
 MOTION = read_settings({"frame_history": (-14.0, -7.0, 0.0)})
 OBSERVE = read_settings({"observe": True})
 WATCHED = move(
-    {"t": 1.0, "arm": {"j1": 10}, "observe": True},
-    {"t": 2.0, "arm": {"j1": 20}, "observe": True},
-    {"t": 3.0, "arm": {"j1": 10}, "observe": True},
+    {"t": 1.0, "arm": {"j1": 20}, "observe": True},
+    {"t": 2.0, "arm": {"j1": 60}, "observe": True},
+    {"t": 3.0, "arm": {"j1": 20}, "observe": True},
 )
 
 
@@ -150,10 +147,10 @@ async def test_with_motion_frames_a_refusal_before_any_move_shows_each_camera_on
 
 async def test_two_offsets_that_round_to_one_tick_are_an_error() -> None:
     settings = read_settings({"frame_unit": "seconds", "frame_history": (-0.04, -0.02, 0.0)})
-    robot = SimpleNamespace(params={"contract": yam_contract()})
+    robot = SimpleNamespace(params={"contract": cube_contract()})
 
     with pytest.raises(ValueError, match="own tick"):
-        await DirectControl(YamEmbodiment(), settings=settings).start(robot)  # type: ignore[arg-type]
+        await DirectControl(cube_embodiment(), settings=settings).start(robot)  # type: ignore[arg-type]
 
 
 def front_captions(result: object) -> list[str]:

@@ -24,11 +24,11 @@ from hud.runtime import LocalRuntime
 from mcp.shared.exceptions import MCPError
 
 from rua.direct import DirectControl
-from rua.embodiments.yam import YamEmbodiment
 from rua.sim import GymBridge
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
-from .sims import ScriptedLLM, arm_env, filled, move, yam_sim
+from .cube_sim import cube_embodiment
+from .sims import ScriptedLLM, arm_env, cube_sim, filled, move
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -65,13 +65,13 @@ def recorded(trace: Trace) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per_camera(
     tmp_path: Path,
 ) -> None:
-    sim = yam_sim(tmp_path)
+    sim = cube_sim(tmp_path, reference="joint_abs")
     agent = ScriptedLLM(
         move({"t": 1.0, "arm": {"j1": 20}}),
         move({"t": 1.0, "arm": {"j1": -20}}),
     )
 
-    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     observations, segments = recorded(trace)
@@ -91,13 +91,13 @@ async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per
 
 
 async def test_a_reply_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) -> None:
-    sim = yam_sim(tmp_path)
+    sim = cube_sim(tmp_path, reference="joint_abs")
     agent = ScriptedLLM(
         move({"t": 1.0, "arm": {"j1": 20}}),
         move({"t": 2.0, "arm": {"j1": -20}}),
     )
 
-    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     played = [body["steps"] for body in agent.bodies()]
@@ -115,7 +115,7 @@ def requests_in(trace: Trace) -> list[dict[str, Any]]:
 async def test_every_request_is_recorded_with_how_it_ended_and_the_ticks_it_played(
     tmp_path: Path,
 ) -> None:
-    sim = yam_sim(tmp_path)
+    sim = cube_sim(tmp_path, reference="joint_abs")
     agent = ScriptedLLM(
         move({"t": 1.0, "arm": {"j1": 20}}),
         move({"t": 0.1, "arm": {"j1": -90}}),
@@ -124,7 +124,7 @@ async def test_every_request_is_recorded_with_how_it_ended_and_the_ticks_it_play
         move({"t": 1.0, "arm": {"j1": 0}}),
     )
 
-    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     requests = requests_in(trace)
@@ -144,10 +144,10 @@ async def test_every_request_is_recorded_with_how_it_ended_and_the_ticks_it_play
 async def test_each_tick_records_the_measured_parts_and_what_the_agent_never_saw(
     tmp_path: Path,
 ) -> None:
-    sim = yam_sim(tmp_path)
+    sim = cube_sim(tmp_path, reference="joint_abs")
     agent = ScriptedLLM(move({"t": 1.0, "arm": {"j1": 20}}))
 
-    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     observations, _ = recorded(trace)
@@ -159,7 +159,7 @@ async def test_each_tick_records_the_measured_parts_and_what_the_agent_never_saw
         "measured/gripper": "measured",
     }
     arm = observations[-1]["state"]["measured/arm"]
-    assert arm["names"] == ["j1", "j2", "j3", "j4", "j5", "j6"]
+    assert arm["names"] == ["j1", "j2", "j3"]
     assert arm["values"][0] == pytest.approx(np.radians(20), abs=np.radians(2))
     assert observations[-1]["state"]["privileged/cube_pos"]["names"] == ["x", "y", "z"]
 
@@ -167,10 +167,10 @@ async def test_each_tick_records_the_measured_parts_and_what_the_agent_never_saw
 async def test_an_episode_that_only_calls_done_still_records_the_opening_scene(
     tmp_path: Path,
 ) -> None:
-    sim = yam_sim(tmp_path)
+    sim = cube_sim(tmp_path, reference="joint_abs")
     agent = ScriptedLLM(("done", {"reason": "the cube is already lifted"}))
 
-    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     observations, segments = recorded(trace)
@@ -222,10 +222,10 @@ async def test_ending_the_episode_mid_move_ends_the_recording_with_the_ticks_pla
         def get_observation(self) -> Any:
             return None if self.stepped >= 3 else super().get_observation()
 
-    sim = yam_sim(tmp_path, bridge=StallsAfterThreeTicks)
+    sim = cube_sim(tmp_path, reference="joint_abs", bridge=StallsAfterThreeTicks)
     agent = AbandonsMidMove(moving)
 
-    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     # The move was still playing when the episode ended: its call ended with the client.
@@ -247,10 +247,10 @@ async def test_a_camera_the_encoder_cannot_encode_costs_the_video_not_the_rollou
 ) -> None:
     # A 1x1 frame is a valid image for the model but crops to nothing for H.264,
     # so the encoder dies on the first frame while the move keeps streaming ticks.
-    sim = yam_sim(tmp_path, image_size=1)
+    sim = cube_sim(tmp_path, reference="joint_abs", image_size=1)
     agent = ScriptedLLM(move({"t": 1.0, "arm": {"j1": 10}}))
 
-    async with arm_env(sim, DirectControl(YamEmbodiment("joint_abs"))) as env:
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
     observations, segments = recorded(trace)

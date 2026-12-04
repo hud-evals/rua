@@ -1,6 +1,6 @@
-"""The Code Control rig on the YAM sim: an env with ``CodeControl`` and scripted cells.
+"""The Code Control rig on the cube sim: an env with ``CodeControl`` and scripted cells.
 
-``code_env`` serves ``YamReach`` and ``CodeControl`` as one env and yields ``run``, which plays
+``code_env`` serves ``CubeSim`` and ``CodeControl`` as one env and yields ``run``, which plays
 one episode of cells and returns what the agent read. Calling ``run`` again is a new episode on
 the same env.
 """
@@ -22,12 +22,11 @@ from hud.runtime import LocalRuntime
 from PIL import Image
 
 from rua.code import CodeControl
-from rua.code.yam_cameras import YamCameras
 from rua.direct import grade
-from rua.embodiments.yam import YamEmbodiment
 
-from .sims import ScriptedLLM, filled, sim_env, yam_sim
-from .yam_rig import Logged
+from .cube_sim import CubeCameras, cube_embodiment
+from .rig import Logged
+from .sims import ScriptedLLM, cube_sim, filled, sim_env
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Mapping
@@ -38,7 +37,8 @@ if TYPE_CHECKING:
 
     from rua.code.cameras import CameraSource
     from rua.direct import Task
-    from rua.embodiments.yam import Reference
+
+    from .cube_sim import Reference
 
 Call = tuple[str, dict[str, Any]]
 
@@ -136,22 +136,21 @@ class CodeWorld:
         return self.env.actions
 
     @property
-    def joints(self) -> np.ndarray:
-        """The sim's own arm joint angles, read from its physics state."""
+    def state(self) -> np.ndarray:
+        """The sim's own state vector, read from its physics state."""
         assert self.env is not None
-        return self.env._data.qpos[:6].copy()  # noqa: SLF001 - ground truth, not the control's view
+        return self.env.state().astype(np.float64)
 
     @property
     def cube(self) -> np.ndarray:
         """The sim's own cube position."""
         assert self.env is not None
-        at = self.env._cube  # noqa: SLF001
-        return self.env._data.qpos[at : at + 3].copy()  # noqa: SLF001
+        return self.env.cube.copy()
 
     def frame(self, camera: str) -> np.ndarray:
         """A fresh render of ``camera`` from the sim's current state."""
         assert self.env is not None
-        return self.env._render(camera)  # noqa: SLF001
+        return self.env.render(camera)
 
 
 @asynccontextmanager
@@ -167,25 +166,28 @@ async def code_env(
     cameras: CameraSource | None = None,
     **build: Any,
 ) -> AsyncGenerator[Runner]:
-    """``YamReach`` with Code Control. The recording grades an episode when ``task`` is given.
+    """``CubeSim`` with Code Control. The recording grades an episode when ``task`` is given.
 
-    With ``calibrated`` the control gets the cameras' calibration from ``YamCameras`` on the sim,
+    With ``calibrated`` the control gets the cameras' calibration from ``CubeCameras`` on the sim,
     and sensor depth with ``depth``. ``cameras`` is a camera source of the test's own instead.
     """
 
     def make() -> Logged:
-        world.env = Logged(**build)
+        world.env = Logged(reference=reference, **build)
         return world.env
 
     if cameras is None and (calibrated or depth):
-        cameras = YamCameras(lambda: cast("Logged", world.env), depth=depth)
+        cameras = CubeCameras(lambda: cast("Logged", world.env), depth=depth)
     control = world.control = CodeControl(
-        YamEmbodiment(reference),
+        cube_embodiment(reference),
         settings=settings,
         cameras=cameras,
         workspace_root=tmp_path / "workspaces",
     )
-    async with sim_env(yam_sim(tmp_path, make), "arm", control=control) as (env, endpoint):  # type: ignore[arg-type]
+    async with sim_env(cube_sim(tmp_path, make, reference=reference), "arm", control=control) as (
+        env,
+        endpoint,
+    ):  # type: ignore[arg-type]
 
         @env.template()
         async def reach(cube_xy: list[float] | None = None) -> Any:

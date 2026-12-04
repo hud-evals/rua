@@ -17,16 +17,13 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
 from rua.direct import DirectControl, Measure, Recording, Task, Tick, grade, read_settings
-from rua.embodiments.yam import YamEmbodiment
-from rua.embodiments.yam_sim import LIFT_TASK
 
-from .sims import ScriptedLLM, arm_env, move, yam_sim
-from .yam_rig import World, drive
+from .cube_sim import LIFT_TASK, cube_embodiment
+from .rig import World, drive
+from .sims import ScriptedLLM, arm_env, cube_sim, move
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-pytestmark = pytest.mark.yam
 
 CUBE = "privileged/cube_pos"
 DOWN = {"roll": 180, "pitch": 0, "yaw": 0}
@@ -163,10 +160,10 @@ async def test_done_and_hindsight_land_in_the_recording(world: World, tmp_path: 
 
 
 async def test_a_new_episode_starts_with_an_empty_recording(tmp_path: Path) -> None:
-    control = DirectControl(YamEmbodiment())
+    control = DirectControl(cube_embodiment())
     first, second = ScriptedLLM(move({"t": 1.0, "arm": {"z": 0.15}})), ScriptedLLM()
     sizes = []
-    async with arm_env(yam_sim(tmp_path), control, LIFT_TASK) as env:
+    async with arm_env(cube_sim(tmp_path), control, LIFT_TASK) as env:
         for agent in (first, second):
             await rollout(HudTask(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
             sizes.append(len(control.recording.ticks))
