@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TYPE_CHECKING
 
@@ -133,3 +134,13 @@ async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_pat
 @pytest.fixture
 def world() -> CodeWorld:
     return CodeWorld()
+
+
+async def test_robot_spec_parts_name_the_arrows_under_the_axes_format(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    code = "import json\nprint(json.dumps(list(robot.spec.parts['arm']['dims'])))"
+    async with code_env(world, tmp_path, settings={"rotation": "axes"}) as run:
+        agent, _ = await run(cell(code))
+
+    assert json.loads(replies(agent)[0].text) == ["x", "y", "z", "fingers", "jaw"]
