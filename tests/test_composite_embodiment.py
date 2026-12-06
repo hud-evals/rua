@@ -285,7 +285,7 @@ async def test_a_blocked_orientation_is_shown_as_an_angle_and_in_the_rotation_fo
             [1.0] * 3 + [4.0] * 3 + [1.0] + [1.0] * 7,
             names,
         ),
-        start + [0.3, -0.2, 0.2, 0.0, 0.0, 0.0, -1.0],
+        [*start, 0.3, -0.2, 0.2, 0.0, 0.0, 0.0, -1.0],
     )
     short = [0.0, 0.0, 0.0, math.radians(30), 0.0, 0.0]
     robot = Stalls(contract_arms(sim.contract, gripper=(-1.0, 1.0), max_speed=SPEED), short)
