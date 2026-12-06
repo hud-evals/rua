@@ -1,8 +1,7 @@
 """The agent side of direct control: the system prompt and a language-model agent to match.
 
-The tool description carries the keyframe rules and an example. The prompt here is the overview
-and the robot spec. It names no budget, no turn count and no time limit, because the interface
-hides them from the agent.
+The tool description carries the keyframe rules and an example. The prompt here is the overview,
+how to move, the robot spec and the number of calls the agent has.
 """
 
 from __future__ import annotations
@@ -15,7 +14,14 @@ from hud.utils.gateway import resolve_gateway_model
 
 from rua.direct import rotation
 from rua.direct.settings import MAX_OBSERVED, read_settings
-from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
+from rua.direct.tools import (
+    TAKES,
+    frames_text,
+    motion_text,
+    part_lines,
+    reply_images,
+    space_groups,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -32,27 +38,53 @@ OPENAI_LIMITATION = (
 )
 
 
-def overview(settings: Settings, spec: RobotSpec) -> str:
-    """The system prompt: the one tool, the parts and spaces, the robot spec, what a reply shows."""
-    spaces = list(dict.fromkeys(part.space for part in spec.parts))
+def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
+    """The system prompt: the tool, how each part is commanded, what a reply says, how to move,
+    the robot spec and the number of calls the agent has."""
+    keyframes = settings["path_density"] == "keyframes"
+    step = "keyframe" if keyframes else "row"
+    robot = f" named {spec.name}" if spec.name else ""
+    observe = (
+        " A keyframe with observe set to true adds a snapshot of every camera at its t, "
+        "captioned with that t."
+        if settings["observe"]
+        else ""
+    )
+    commanded = [
+        "How you command the robot",
+        "The robot is a set of parts. Each part is always commanded the same way, so a call "
+        "gives only numbers, never a choice of how to command:",
+        *(
+            f"- {_names(names)} (marked {space}) take {TAKES[space]}"
+            for space, names in space_groups(spec).items()
+        ),
+    ]
     paragraphs = [
-        "You control a robot through one tool, `move`. Each call moves the robot, then shows you "
-        "the result. A call names body parts and gives numbers for each. The numbers of a part "
-        "are always in the one space its line below states, so a call never names a space.",
-        _path(settings, spec),
-        "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
-        "This robot's parts, with each dimension's range and unit:\n"
-        + "\n".join(part_lines(spec, settings["rotation"])),
-        frames_text(spec, settings),
-        _reply(settings),
-        "A call that is refused or vetoed does not move the robot, and its reply says why. Read "
-        "the reason and plan again.",
+        f"You are controlling a robot{robot} through tool calls. You move it with `move`. Each "
+        f"reply tells you where every part is and shows {reply_images(settings)}, taken when the "
+        "move ended. Look at both, then choose the next call from where the robot really is."
+        + observe,
+        "\n".join(commanded),
+        _path(settings, spec, step),
+        "Holding and pausing\n" + _holding(settings, spec),
+        "Replies\n" + _replies(settings, spec, step),
+        "How to move\n" + _how_to_move(spec, step),
     ]
     if settings["notes"]:
-        paragraphs.append(
-            "Give each call a short note saying what you see and why you chose it. When the "
-            "task is finished, call `done` with a short reason. Moves are refused after that."
+        paragraphs.append("Give each call a short note: what you see and why you chose this move.")
+    paragraphs.append(
+        "This robot\nIts parts, with each dimension's range and unit:\n"
+        + "\n".join(part_lines(spec, settings["rotation"]))
+        + "\n"
+        + frames_text(spec, settings)
+    )
+    ending = f"You have up to {max_turns} calls in this episode."
+    if settings["notes"]:
+        ending += (
+            " When fresh images show every part of the task done, call `done` with a short "
+            "reason. It ends the episode, and no move is accepted after it."
         )
+    paragraphs.append(ending)
     if settings["hindsight"]:
         paragraphs.append(
             "After the task, call `hindsight` once to report what was difficult and what did "
@@ -99,7 +131,10 @@ def create_direct_agent(
     agent_type = _agent_type(model)
     settings = read_settings(settings)
     rotation.check(spec, settings["rotation"])
-    options: dict[str, Any] = {"system_prompt": overview(settings, spec), "max_steps": max_turns}
+    options: dict[str, Any] = {
+        "system_prompt": overview(settings, spec, max_turns=max_turns),
+        "max_steps": max_turns,
+    }
     if image_turns is not None:
         if agent_type is not AgentType.CLAUDE:
             raise ValueError(_unsupported(model, agent_type))
@@ -134,36 +169,100 @@ def _unsupported(model: str, agent_type: AgentType) -> str:
     )
 
 
-def _path(settings: Settings, spec: RobotSpec) -> str:
+def _names(names: list[str]) -> str:
+    return " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + f" and {names[-1]}"
+
+
+def _path(settings: Settings, spec: RobotSpec, step: str) -> str:
     if settings["path_density"] == "per_tick":
         return (
-            "A call carries a list of rows. Each row is one control step, played in order. "
-            f"{motion_text(spec, 'row')} The robot may end a call short of its target."
+            "A call is a list of rows. Each row is one control step, played in order. "
+            f"{motion_text(spec, step)} The robot may end a call short of its target."
         )
     return (
-        "A call carries a list of keyframes. Each keyframe has a time `t`, in seconds from the "
-        "start of the call, and names the parts it moves. Everything named in one keyframe "
-        f"arrives together at `t`. {motion_text(spec)} Repeat a value at a later `t` to pause. "
-        "You set the speed through `t`. A call that asks for more speed or acceleration than "
-        "the robot can give is vetoed, and the reply names the least time that works. The "
-        "robot may end a call short of its target."
+        f"A call is a list of keyframes: up to {settings['max_keyframes']}, covering at most "
+        f"{settings['max_call_s']:g} s. Each keyframe has a time t, in seconds from the start of "
+        "the call, and the values some parts should reach at that time. Everything a keyframe "
+        "names arrives together at its t. The robot moves smoothly through the keyframes and "
+        "comes to rest at the last one. Time sets speed: the same distance over more time is a "
+        "slower move."
     )
 
 
-def _reply(settings: Settings) -> str:
-    cameras = (
-        "every camera now"
-        if len(settings["frame_history"]) == 1
-        else "every camera at several recent moments, oldest first and ending with now"
-    )
-    return (
-        "Every reply is JSON with each part's measured state and, for the parts the call named, "
-        f"the gap to the target. It is followed by {cameras}. Look at the frames and the "
-        "measured state, then choose the next call from where the robot is."
-        + (
-            " A keyframe with observe set to true adds a snapshot of every camera at its t, "
-            "captioned with that t."
-            if settings["observe"]
-            else ""
+def _holding(settings: Settings, spec: RobotSpec) -> str:
+    spaces = space_groups(spec)
+    examples = []
+    if "grip" in spaces:
+        examples.append("a closed grip you don't mention would stay closed")
+    if "ee_abs" in spaces:
+        examples.append("a hand given only z would move straight up or down")
+    text = "Anything you leave out stays where it was last commanded."
+    if examples:
+        text += f" For example, {', and '.join(examples)}."
+    text += " The world is paused between calls: time passes only while a call plays."
+    if settings["path_density"] == "keyframes":
+        text += (
+            ' To pause, send a keyframe that names nothing: [{"t": 2}] holds the whole robot '
+            "still for 2 s, then shows you the cameras. Inside a call, a part that a keyframe "
+            "leaves out stays at its previous value through that keyframe's time."
         )
+    else:
+        text += (
+            " To pause, send rows that name nothing. Inside a call, a part that a row leaves "
+            "out stays at its previous value through that row."
+        )
+    return text
+
+
+def _replies(settings: Settings, spec: RobotSpec, step: str) -> str:
+    spaces = space_groups(spec)
+    detail = []
+    if "ee_abs" in spaces or "ee_delta" in spaces:
+        detail.append("millimetres (pos_mm) and degrees (rot_deg) for a hand")
+    if "grip" in spaces:
+        detail.append("a number for a grip")
+    gap = "how far it ended from the call's last " + step
+    gap += f": {', '.join(detail)}" if detail else ""
+    limit = f"{settings['max_call_s']:g}"
+    lines = [
+        "Each reply gives a status, then each part's measured state, then the camera images. "
+        f"For each part the call named, gap is {gap}. It is a size, not a direction.",
+        "- completed: the call played.",
+    ]
+    if "ee_abs" in spaces or "ee_delta" in spaces:
+        lines.append(
+            "- stopped_short: the call played, but a hand ended well short of its target. "
+            "Something stopped it, such as the table, an object or another arm. most_along in "
+            "its gap names the axis it missed most along."
+        )
+    lines += [
+        f"- cut_short: a call plays at most {limit} s, so a call with {step}s past {limit} s "
+        f"played only its first {limit} s. The gap says how far is left.",
+        "- ended: the episode is over and nothing more will move.",
+        "- refused or vetoed: nothing moved, and the reason says what to change. Refused means "
+        "the call itself was malformed, such as a value out of range. Vetoed means the robot "
+        "can't do it as asked: a part too fast (the reason gives the least time that works), or "
+        "a pose it can't reach (the reason names the joint or the edge of reach that blocks it, "
+        "and says whether another arm configuration reaches it). Adjust the call and send it "
+        "again.",
+    ]
+    return "\n".join(lines)
+
+
+def _how_to_move(spec: RobotSpec, step: str) -> str:
+    lines = [
+        f"- In free space, away from objects, longer moves through several {step}s are fine.",
+        "- Near objects and wherever contact is possible, move slower and look more often.",
+        "- Especially near contact, look, and consider making the contact its own call.",
+        "- After any contact (grasp, placement or release), look before the next step.",
+    ]
+    if "grip" in space_groups(spec):
+        lines.append(
+            f"- To grasp, arrive with the jaws open, close in a later {step}, then check the gap."
+        )
+    lines.append(
+        "- Take extra care with delicate moves: pours, tilts, insertions, turning a held "
+        "object, and anything that could tip or knock something over. Consider going slower "
+        "and using several calls, looking after each."
     )
+    return "\n".join(lines)

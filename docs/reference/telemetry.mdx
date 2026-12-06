@@ -71,4 +71,4 @@ feature that labels it (`observation` gives `state`, `privileged` gives `privile
 
 ### Direct-control traces
 
-`DirectControl` records each episode onto the rollout's trace. Each tick is an `ObservationStep` with the contract's `observation` and `privileged` features, and a `measured/<part>` feature per embodiment part. Each request is one `InferenceStep`: `tick` is the tick the request started from, `chunk` holds the rows it played, and `status` is one of `completed`, `cut_short`, `refused`, `vetoed` or `ended`. A refused or vetoed request has its `reason` and an empty chunk.
+`DirectControl` records each episode onto the rollout's trace. Each tick is an `ObservationStep` with the contract's `observation` and `privileged` features, and a `measured/<part>` feature per embodiment part. Each request is one `InferenceStep`: `tick` is the tick the request started from, `chunk` holds the rows it played, and `status` is one of `completed`, `stopped_short`, `cut_short`, `refused`, `vetoed` or `ended`. A refused or vetoed request has its `reason` and an empty chunk.

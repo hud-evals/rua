@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -22,8 +23,10 @@ from rua.direct import (
     DirectControl,
     Settings,
     create_direct_agent,
-    overview,
     read_settings,
+)
+from rua.direct import (
+    overview as direct_overview,
 )
 from rua.direct.agent import OPENAI_LIMITATION
 
@@ -39,6 +42,10 @@ PLAYED = '{"status"'
 TURNS = 15
 SCRIPTED_MAX_TURNS = 37
 MOTION = read_settings({"frame_history": (-14.0, -7.0, 0.0)})
+
+
+def overview(settings, spec, max_turns=5):
+    return direct_overview(settings, spec, max_turns=max_turns)
 
 
 CATALOG = {"claude-test": "claude", "gpt-test": "openai"}
@@ -160,7 +167,7 @@ def test_a_claude_agent_keeps_the_images_of_ten_turns() -> None:
 
     assert agent.config.max_tool_result_images == 20
     assert agent.config.max_steps == SCRIPTED_MAX_TURNS
-    assert agent.config.system_prompt == overview(SETTINGS, SPEC)
+    assert agent.config.system_prompt == overview(SETTINGS, SPEC, SCRIPTED_MAX_TURNS)
     assert agent.config.thinking == {"type": "adaptive"}
 
 
@@ -294,19 +301,26 @@ def test_an_openai_agent_builds_without_an_image_horizon() -> None:
     assert agent.config.system_prompt == overview(SETTINGS, SPEC)
 
 
-def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> None:
+def test_the_prompt_gives_the_number_of_calls_and_no_time_limit_on_the_episode() -> None:
     for settings in (
         SETTINGS,
         read_settings(dict(hindsight=True, settle=True)),
         read_settings(dict(notes=False)),
         read_settings(dict(observe=True)),
     ):
-        prompt = overview(settings, SPEC)
+        prompt = overview(settings, SPEC, SCRIPTED_MAX_TURNS)
 
-        assert str(SCRIPTED_MAX_TURNS) not in prompt
-        assert not re.search(r"budget|\bturns?\b|limit|remaining|at most", prompt, re.I)
-        assert "example" not in prompt.lower()
-        assert not re.search(r"\bmove\(|\{", prompt)
+        assert f"You have up to {SCRIPTED_MAX_TURNS} calls in this episode." in prompt
+        assert not re.search(r"budget|time limit|remaining", prompt, re.I)
+
+
+def test_the_prompt_names_the_robot_when_the_spec_does() -> None:
+    named = replace(SPEC, name="RoboDojo (two ARX X5 arms)")
+
+    assert "a robot named RoboDojo (two ARX X5 arms) through tool calls" in overview(
+        SETTINGS, named
+    )
+    assert "a robot through tool calls" in overview(SETTINGS, SPEC)
 
 
 def test_done_is_in_the_prompt_only_when_notes_are_on() -> None:
@@ -317,7 +331,7 @@ def test_done_is_in_the_prompt_only_when_notes_are_on() -> None:
 
 
 def test_the_prompt_says_which_moments_the_cameras_show() -> None:
-    assert "every camera now." in overview(SETTINGS, SPEC)
+    assert "one image from each camera" in overview(SETTINGS, SPEC)
     assert "recent moments" not in overview(SETTINGS, SPEC)
     assert "several recent moments, oldest first and ending with now" in overview(MOTION, SPEC)
 
@@ -374,4 +388,4 @@ async def test_the_model_is_served_move_and_done_and_nothing_else(
     names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
     assert names == {"move", "done"}
     served = str(fake.requests[0]["tools"]) + str(fake.requests[0]["system"])
-    assert not re.search(r"budget|\bturns?\b", served, re.I)
+    assert not re.search(r"budget", served, re.I)

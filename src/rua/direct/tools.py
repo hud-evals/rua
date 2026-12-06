@@ -14,10 +14,20 @@ if TYPE_CHECKING:
     from rua.direct.settings import Settings
     from rua.direct.spaces import Dim, Part, RobotSpec, SpaceKind
 
-NOTE = "What you see in the frames and why you chose this. One or two plain sentences, or null."
+NOTE = "What you see in the images and why you chose this. One or two plain sentences."
 OBSERVE = "true to also see every camera at this keyframe's t, or null."
 
 _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
+TAKES: dict[SpaceKind, str] = {
+    "ee_abs": "the pose the hand should reach, in the base frame described below. Positions are "
+    "absolute, not steps from where the hand is now.",
+    "ee_delta": "how far the hand should move from where it was when the call started, in the "
+    "base frame described below.",
+    "joint_abs": "the value each joint should reach.",
+    "grip": "how closed the jaws should be, from 0 open to 1 closed.",
+    "base_vel": "the speed the base should move at, kept after the call ends.",
+    "base_abs": "the base pose to reach, in the odom frame.",
+}
 MEANING: dict[SpaceKind, str] = {
     "ee_abs": "the hand pose to be at at time t",
     "ee_delta": "the hand offset from its pose at the call start, not from the previous keyframe",
@@ -56,7 +66,8 @@ def move_schema(spec: RobotSpec, settings: Settings) -> dict[str, Any]:
             "t": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "description": "Seconds from the call start.",
+                "description": "Seconds from the call start at which this keyframe's values are "
+                "reached.",
             },
             **keyframe["properties"],
         }
@@ -76,23 +87,83 @@ def move_schema(spec: RobotSpec, settings: Settings) -> dict[str, Any]:
 
 
 def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
-    """One line per part, the frames, the keyframe rules, and an example that names every part
-    type. ``cameras``, the words for where each camera is, follow the frames when the setting
-    ``describe_cameras`` is on."""
+    """What each space moves, the frames, how the path is computed, the keyframe rules, and an
+    example that names every part type. ``cameras``, the words for where each camera is, follow
+    the parts when the setting ``describe_cameras`` is on."""
     lines = [
-        "Move the robot through timed keyframes, then return each part's measured state and "
-        "the camera frames.",
+        "Move the robot through timed keyframes, then reply with where every part is and "
+        f"{reply_images(settings)}.",
         "",
-        "Parts:",
-        *part_lines(spec, settings["rotation"]),
-        "",
-        "Values: " + "; ".join(f"{space} is {MEANING[space]}" for space in _spaces(spec)) + ".",
-        frames_text(spec, settings),
+        "What moves",
+        *moves_lines(spec),
         *([cameras] if cameras and settings["describe_cameras"] else []),
+        frames_text(spec, settings),
+        "",
+        "How the motion is computed",
+        path_text(spec),
+        "",
+        "Rules",
         _rules(spec, settings),
-        "Example: " + json.dumps(_example(spec, settings)),
+        *(["Set note to what you see and why you chose this move."] if settings["notes"] else []),
+        *_example_lines(spec, settings),
     ]
     return "\n".join(lines)
+
+
+def reply_images(settings: Settings) -> str:
+    """The camera images a reply carries."""
+    if len(settings["frame_history"]) == 1:
+        return "one image from each camera"
+    return "images from each camera at several recent moments, oldest first and ending with now"
+
+
+def space_groups(spec: RobotSpec) -> dict[SpaceKind, list[str]]:
+    """The names of the parts of each space, in part order."""
+    groups: dict[SpaceKind, list[str]] = {}
+    for part in spec.parts:
+        groups.setdefault(part.space, []).append(part.name)
+    return groups
+
+
+def moves_lines(spec: RobotSpec) -> list[str]:
+    """One line per space: the parts in it and what their numbers mean."""
+    lines = []
+    for space, names in space_groups(spec).items():
+        line = f"- {', '.join(names)}: {TAKES[space]}"
+        if space == "grip":
+            line += (
+                " A grip's gap is how far its jaws ended from the target: jaws closing on an "
+                "object stop short of closed, so a gap well above 0 after closing means it holds "
+                "something, and 0 means it closed on nothing. A full open or close takes some "
+                "time, so check the gap after it."
+            )
+        lines.append(line)
+    return lines
+
+
+def path_text(spec: RobotSpec) -> str:
+    """How a part moves through the keyframes of a call and ends it."""
+    velocity = {part.name for part in spec.parts if SPACES[part.space].velocity}
+    sentences = []
+    if len(velocity) < len(spec.parts):
+        turns = (
+            "; rotations turn along the shortest arc on the same timing"
+            if any(part.rotation for part in spec.parts)
+            else ""
+        )
+        sentences.append(
+            "The path starts from each part's last command and passes through every keyframe at "
+            "its t, easing in and out without overshoot, and slows to a stop at the last "
+            f"keyframe and wherever a value repeats or turns back{turns}."
+        )
+    if velocity:
+        sentences.append(_velocity_text(velocity, "keyframe"))
+    if "grip" in space_groups(spec):
+        sentences.append(
+            "A grip is commanded on the same timing, but its jaws move at their own rate, so a "
+            "close or open can still be finishing when a call ends and the next call carries on."
+        )
+    return " ".join(sentences)
 
 
 def part_lines(spec: RobotSpec, rotation: str) -> list[str]:
@@ -116,16 +187,20 @@ def motion_text(spec: RobotSpec, step: str = "keyframe") -> str:
             "command, so a closed hand stays closed."
         )
     if velocity:
-        names = ", ".join(sorted(velocity))
-        lines.append(
-            f"A velocity part ({names}) ramps linearly to each {step}'s velocity and holds its "
-            f"last {step}'s velocity after the call ends, so the robot keeps moving at it until "
-            "a later call changes it. The velocity is not reset between calls: to stop, command "
-            f"0 in a {step}. A dimension a {step} leaves out or sets to null keeps the previous "
-            f"{step}'s velocity, and a velocity part or dimension the whole call leaves out keeps "
-            "the velocity it was last commanded."
-        )
+        lines.append(_velocity_text(velocity, step))
     return " ".join(lines)
+
+
+def _velocity_text(velocity: set[str], step: str) -> str:
+    names = ", ".join(sorted(velocity))
+    return (
+        f"A velocity part ({names}) ramps linearly to each {step}'s velocity and holds its "
+        f"last {step}'s velocity after the call ends, so the robot keeps moving at it until "
+        "a later call changes it. The velocity is not reset between calls: to stop, command "
+        f"0 in a {step}. A dimension a {step} leaves out or sets to null keeps the previous "
+        f"{step}'s velocity, and a velocity part or dimension the whole call leaves out keeps "
+        "the velocity it was last commanded."
+    )
 
 
 def frames_text(spec: RobotSpec, settings: Settings) -> str:
@@ -151,11 +226,14 @@ def frames_text(spec: RobotSpec, settings: Settings) -> str:
 
 
 def done_schema() -> dict[str, Any]:
-    return object_schema({"reason": {"type": "string", "description": "Why you are done."}})
+    return object_schema(
+        {"reason": {"type": "string", "description": "What the images show is done."}}
+    )
 
 
 DONE_DESCRIPTION = (
-    "Call when the task is finished or you cannot go on. Moves are refused afterwards."
+    "End the episode. Call it once fresh images show every part of the task done. No move is "
+    "accepted afterwards."
 )
 
 
@@ -215,7 +293,7 @@ def _part_schema(part: Part, rotation: str) -> dict[str, Any]:
 
 def _dims(part: Part, rotation: str) -> str:
     if part.space == "grip":
-        return "a bare number from 0 (open) to 1 (closed)"
+        return "0 (open) to 1 (closed)"
     arrows = rotation == "axes" and orientation.rotates(part)
     out = []
     for dim in part.dims:
@@ -235,26 +313,24 @@ def _spaces(spec: RobotSpec) -> list[SpaceKind]:
 
 def _rules(spec: RobotSpec, settings: Settings) -> str:
     if settings["path_density"] == "keyframes":
-        timing = (
-            "Each keyframe has t, the seconds from the call start, above 0 and increasing, "
-            "and names parts. All parts share one clock, so everything named at one t arrives "
-            f"together. A call takes up to {settings['max_keyframes']} keyframes and plays at most "
-            f"{settings['max_call_s']:g} s of motion."
-        )
+        rules = [
+            "t is above 0 and increases. A call takes up to "
+            f"{settings['max_keyframes']} keyframes and at most {settings['max_call_s']:g} s of "
+            "motion. A part or dimension left out or null keeps its last command, and a keyframe "
+            "that names nothing holds the robot still."
+        ]
     else:
-        timing = (
+        rules = [
             "Each keyframe names parts and plays as one control step, and t is not accepted. "
-            f"A call plays at most {settings['max_call_s']:g} s of motion."
-        )
-    rules = [timing, motion_text(spec)]
+            f"A call plays at most {settings['max_call_s']:g} s of motion. A part or dimension "
+            "left out or null keeps its last command."
+        ]
     rules.append(
-        "To pause, repeat a value at a later t. A call that asks for more speed or acceleration "
-        "than the robot can give is vetoed, and the reply names the least time that works."
+        "A call that moves a part faster than the robot can follow is vetoed and moves nothing; "
+        "the reply gives the least time that works."
     )
     if settings["observe"]:
         rules.append(observe_text(settings))
-    if settings["notes"]:
-        rules.append("Set note to what you see and why, or null.")
     return " ".join(rules)
 
 
@@ -273,23 +349,43 @@ def observe_text(settings: Settings) -> str:
     )
 
 
+def _example_lines(spec: RobotSpec, settings: Settings) -> list[str]:
+    keyframes = _example(spec, settings)
+    label = (
+        "Example, arriving, closing once there, then moving a part on:"
+        if "grip" in space_groups(spec)
+        else "Example:"
+    )
+    return [label, json.dumps(keyframes)]
+
+
 def _example(spec: RobotSpec, settings: Settings) -> list[dict[str, Any]]:
-    """Two keyframes: the first names the first part of every space, the second one dimension."""
+    """The first part of every space arrives in one keyframe, a grip closes in the next, and a
+    last keyframe moves one dimension of the first part on, or opens a grip with nothing else."""
     chosen: dict[str, Part] = {}
     for part in spec.parts:
         chosen.setdefault(part.space, part)
-    timed = settings["path_density"] == "keyframes"
-    first: dict[str, Any] = {"t": 2.0} if timed else {}
-    first.update({part.name: _sample(part, 0) for part in chosen.values()})
-    lead = next(iter(chosen.values()))
-    second: dict[str, Any] = {"t": 3.0} if timed else {}
-    second[lead.name] = _sample(lead, 1, only=1)
-    return [first, second]
+    grip = chosen.pop("grip", None)
+    stamp = iter((2.0, 3.0, 4.0))
+
+    def keyframe(values: dict[str, Any]) -> dict[str, Any]:
+        return {"t": next(stamp), **values} if settings["path_density"] == "keyframes" else values
+
+    keyframes = []
+    if chosen:
+        keyframes.append(keyframe({part.name: _sample(part, 0) for part in chosen.values()}))
+    if grip is not None:
+        keyframes.append(keyframe({grip.name: 1.0}))
+    if chosen:
+        lead = next(iter(chosen.values()))
+        keyframes.append(keyframe({lead.name: _sample(lead, 1, only=1)}))
+    else:
+        assert grip is not None
+        keyframes.append(keyframe({grip.name: 0.0}))
+    return keyframes
 
 
-def _sample(part: Part, which: int, only: int = 2) -> Any:
-    if part.space == "grip":
-        return 1.0 - which
+def _sample(part: Part, which: int, only: int = 2) -> dict[str, float]:
     values = {}
     for dim in part.dims[:only]:
         low, high = bounds(part, dim)

@@ -158,22 +158,23 @@ def test_strict_mode_still_lets_a_keyframe_omit_dimensions_with_null(spec):
     validate(only_t, original)
 
 
-def test_the_description_has_a_line_per_part_and_an_example_naming_every_part_type():
+def test_the_description_has_a_line_per_space_and_an_example_naming_every_part_type():
     spec = whole_robot()
     text = describe(spec, SETTINGS, cameras="")
     lines = [line for line in text.splitlines() if line.startswith("- ")]
 
-    assert len(lines) == len(spec.parts)
-    assert any(line.startswith("- arm (ee_abs, base frame): x [0, 0.7] m") for line in lines)
-    assert any(line.startswith("- gripper (grip): a bare number") for line in lines)
-    assert any(
-        line.startswith("- base (base_vel, base frame): vx [-0.5, 0.5] m/s") for line in lines
-    )
-    assert any("neck_yaw [-70, 70] deg" in line for line in lines)
+    assert [line.split(":")[0] for line in lines] == [
+        "- base",
+        "- torso, head",
+        "- arm",
+        "- gripper",
+    ]
+    assert any(line.startswith("- gripper: how closed the jaws should be") for line in lines)
+    assert any(line.startswith("- base: the speed the base should move at") for line in lines)
     assert "x forward, y left and z up" in text
     assert "up to 10 keyframes" in text
 
-    example = json.loads(text.split("Example: ")[1])
+    example = json.loads(text.splitlines()[-1])
     named = {name for keyframe in example for name in keyframe} - {"t"}
     assert named == {"base", "torso", "arm", "gripper"}
     validate({"keyframes": example}, move_schema(spec, SETTINGS))
@@ -181,4 +182,4 @@ def test_the_description_has_a_line_per_part_and_an_example_naming_every_part_ty
 
 def test_the_description_states_no_budget():
     text = describe(whole_robot(), SETTINGS, cameras="")
-    assert not re.search(r"budget|\bturns?\b|remaining|time limit|simulated|wait", text, re.I)
+    assert not re.search(r"budget|remaining|time limit|simulated|wait", text, re.I)

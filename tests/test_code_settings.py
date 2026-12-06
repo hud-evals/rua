@@ -108,7 +108,7 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
     assert "`hindsight`" in code_overview(read_code_settings({"hindsight": True}, {}), spec)
     assert "`done`" not in code_overview(read_code_settings({"notes": False}, {}), spec)
     assert not re.search(r"budget|\bturns?\b|remaining|time limit|simulated|wait", text, re.I)
-    assert overview(SETTINGS, spec) != text
+    assert overview(SETTINGS, spec, max_turns=5) != text
 
 
 async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_path: Path) -> None:
