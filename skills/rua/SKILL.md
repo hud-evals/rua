@@ -222,10 +222,11 @@ roll, pitch, yaw, with radian `stats`; bare `roll`, `pitch`, `yaw` are not recog
            "stats": {"min": [-0.6, -0.6, 0.0, -3.14, -1.5, -3.14], "max": [0.6, 0.6, 0.6, 3.14, 1.5, 3.14]}}
 ```
 
-A rotating `ee_abs` action also needs `axes=` on `ContractEmbodiment`: two named, perpendicular unit vectors
+A rotating `ee_abs` action can declare `axes=` on `ContractEmbodiment`: two named, perpendicular unit vectors
 (`rua.direct.Axis`) giving the hand's two body axes in the frame the contract measures its orientation in, for
 example `axes=(Axis("fingers", (0, 0, -1)), Axis("jaw", (0, 1, 0)))` for a gripper whose fingers point down at
-zero roll, pitch and yaw. The names are what the agent sees. Without `axes`, `DirectControl` refuses to start.
+zero roll, pitch and yaw. The names are what the agent sees. The `euler` and `offsets` rotation formats run without
+`axes`; the `axes` format needs them and refuses to start without them.
 
 With a rotation, `max_speed` also needs `rotation` in rad/s, for example `{"position": 0.5, "rotation": 1.0}`; a
 turn of 0.8 rad in 3 s peaks near 0.4 rad/s. The `<stem>` (`ee` here) is free but must be the same in all three
@@ -334,7 +335,7 @@ For an action with a grip column, also pass `gripper=(open, closed)` and add `"g
 | `contract` | The parsed contract. | See the table above. |
 | `state=` | A function from the observation dict (arrays by feature name from the contract, as in `obs["hand"]`) to the robot's **current pose in the action's layout**: same columns, same order, same units as the action, one value per action column. | By default it takes the one observation that is as wide as the action. With none or several that wide it raises `ValueError: no single observation is as wide as the action (3): pass state=...`, as a tool error on the first `move`. A function that returns the wrong number of values raises `ValueError: state has 2 values, the action has 3`; a wrong key is `KeyError: 'nope'`. A delta contract (`ee_del`) always needs `state=` when no observation is as wide as the action. |
 | `gripper=(open, closed)` | The action's values for a fully open and fully closed gripper, for example `(0.0, 1.0)`. | Required when a column name contains `grip`: `ValueError: the action has a grip column 'grip': pass gripper=(open, closed)`. |
-| `axes=(Axis, Axis)` | The two named, perpendicular body axes of an `ee_abs` arm with a rotation, as unit vectors in the measured frame. They define the canonical frame the agent's roll, pitch and yaw (or arrows) are in. | A rotating `ee_abs` arm without it: `ValueError: arm takes an orientation but declares no axes`. |
+| `axes=(Axis, Axis)` | The two named, perpendicular body axes of an `ee_abs` arm with a rotation, as unit vectors in the measured frame. They define the canonical frame the agent's roll, pitch and yaw (or arrows) are in. | Needed only by `rotation=axes`; a rotating arm without it then fails with `ValueError: setting 'rotation': the axes format needs arm to declare two named perpendicular body axes ...`. |
 | `max_speed={...}` | The fastest the env's controller can follow, by quantity: `position` in m/s, `rotation` in rad/s (only when the action has a rotation), `joint` in rad/s (only for `joint_pos`), `grip` per second (only when it has a grip column). | A missing quantity: `ValueError: max_speed needs ['grip'], got ['position']`. |
 | `space=` | The arm's space. Leave it unset unless you want `ee_delta` (the agent gives changes from where the call started) for an end-effector contract. | `ValueError: a EE_ABS_POSE contract serves the arm in ('ee_abs', 'ee_delta'), not ...`. |
 | `dims=` | The dimensions a call may name, by interface or contract name. | `ValueError: dims [...] name no dimension of the action`. |
