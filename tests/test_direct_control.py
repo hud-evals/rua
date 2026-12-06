@@ -325,12 +325,34 @@ def test_the_frame_rate_is_the_one_the_spec_example_counts() -> None:
     assert RATE == 15
 
 
-async def test_a_part_that_takes_an_orientation_without_axes_stops_the_control_at_start() -> None:
+async def test_the_axes_format_refuses_a_part_without_axes_and_names_the_remedy() -> None:
     robot = SimpleNamespace(params={"contract": cube_contract()})
     embodiment = ContractEmbodiment(cube_contract(), gripper=(0.0, 1.0), max_speed=SPEED)
+    settings = read_settings({"rotation": "axes"})
 
-    with pytest.raises(ValueError, match=r"arm.*declares no axes"):
-        await DirectControl(embodiment).start(robot)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"rotation.*axes.*arm.*declare.*offsets.*euler"):
+        await DirectControl(embodiment, settings=settings).start(robot)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("rotation", ["offsets", "euler"])
+async def test_a_part_without_axes_turns_and_reads_back_under_offsets_and_euler(
+    world: World, tmp_path: Path, rotation: str
+) -> None:
+    agent, _ = await drive(
+        world,
+        tmp_path,
+        move({"t": 2.0, "arm": {"yaw": 60, "roll": 30}}),
+        settings=read_settings({"rotation": rotation}),
+        axes=False,
+    )
+
+    assert "fingers" not in agent.descriptions["move"]
+    (body,) = agent.bodies()
+    pose = body["parts"]["arm"]["pose"]
+    assert pose["yaw"] == pytest.approx(60, abs=0.5)
+    assert pose["roll"] == pytest.approx(30, abs=0.5)
+    reached = hand_of(world, world.actions[-1])
+    assert np.degrees(reached[5]) == pytest.approx(60, abs=0.5)
 
 
 async def test_the_axes_format_names_the_parts_arrows_in_the_tool_and_plays_them(

@@ -48,6 +48,20 @@ def rotates(part: Part) -> bool:
     return part.space == "ee_abs" and part.rotation is not None
 
 
+def check(spec: RobotSpec, rotation: str) -> None:
+    """Raise when ``rotation`` is ``axes`` and a rotating part declares no axes."""
+    if rotation != "axes":
+        return
+    for part in spec.parts:
+        if rotates(part) and part.axes is None:
+            raise ValueError(
+                f"setting 'rotation': the axes format needs {part.name} to declare two named "
+                "perpendicular body axes, such as "
+                "Part(..., axes=(Axis('fingers', (0, 0, 1)), Axis('jaw', (0, 1, 0)))); "
+                "use rotation 'offsets' or 'euler', or declare them"
+            )
+
+
 def keys(part: Part, rotation: str) -> tuple[str, ...]:
     """The names a keyframe's part object takes for its orientation."""
     return tuple(axis.name for axis in _axes(part)) if rotation == "axes" else ANGLES
@@ -101,11 +115,11 @@ def text(spec: RobotSpec, rotation: str) -> str:
             "began, so roll = pitch = yaw = 0 is that starting orientation."
         )
     zero = "; ".join(
-        f"{part.name}'s {_axes(part)[0].name} points along +x and its {_axes(part)[1].name} "
-        "along +y"
+        f"{part.name}'s {part.axes[0].name} points along +x and its {part.axes[1].name} along +y"
         for part in parts
+        if part.axes is not None
     )
-    return f"{about} At roll = pitch = yaw = 0, {zero}."
+    return f"{about} At roll = pitch = yaw = 0, {zero}." if zero else about
 
 
 def assign(
@@ -133,7 +147,7 @@ def assign(
         start = _matrix(_required(origin, part))
         turn = _rpy(now @ start.T)
         return _rpy(_matrix(_replace(turn, angles)) @ start)
-    frame = _frame(part)
+    frame = _own_frame(part)
     return _rpy(_matrix(_replace(_rpy(now @ frame), angles)) @ frame.T)
 
 
@@ -154,7 +168,7 @@ def show(
     if rotation == "offsets":
         angles = _rpy(now @ _matrix(_required(origin, part)).T)
     else:
-        angles = _rpy(now @ _frame(part))
+        angles = _rpy(now @ _own_frame(part))
     return {
         name: round(math.degrees(float(a)), 1) + 0.0 for name, a in zip(ANGLES, angles, strict=True)
     }
@@ -221,6 +235,11 @@ def _frame(part: Part) -> NDArray[np.float64]:
     """The canonical frame's columns in the part's own frame: first axis, second, their cross."""
     first, second = (np.array(axis.direction, dtype=np.float64) for axis in _axes(part))
     return np.column_stack([first, second, np.cross(first, second)])
+
+
+def _own_frame(part: Part) -> NDArray[np.float64]:
+    """The frame ``euler`` angles are in: the canonical one, or the embodiment's own."""
+    return np.eye(3) if part.axes is None else _frame(part)
 
 
 def _required(origin: NDArray[np.float64] | None, part: Part) -> NDArray[np.float64]:

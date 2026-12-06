@@ -83,6 +83,7 @@ async def drive(
     task: Task | None = None,
     cube_xy: list[float] | None = None,
     reference: Reference = "ee_abs",
+    axes: bool = True,
     **build: Any,
 ) -> tuple[ScriptedLLM, Trace]:
     def make() -> Logged:
@@ -91,7 +92,8 @@ async def drive(
 
     agent = ScriptedLLM(*calls)
     control = world.control = DirectControl(
-        cube_embodiment(reference), settings=settings or read_settings({"rotation": "euler"})
+        cube_embodiment(reference, axes=axes),
+        settings=settings or read_settings({"rotation": "euler"}),
     )
     async with arm_env(cube_sim(tmp_path, make, reference=reference), control, task) as env:
         args = {"cube_xy": cube_xy} if cube_xy else {}

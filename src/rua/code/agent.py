@@ -15,6 +15,7 @@ from hud.types import AgentType
 
 from rua.code.control import manual_text
 from rua.code.settings import read_code_settings
+from rua.direct import rotation
 from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported
 from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
 
@@ -99,8 +100,10 @@ def create_code_agent(
     if images_kept is not None and images_kept < 1:
         raise ValueError("images_kept must be at least 1, or None to keep every image")
     agent_type = _agent_type(model)
+    settings = read_code_settings(settings)
+    rotation.check(spec, settings["rotation"])
     options: dict[str, Any] = {
-        "system_prompt": overview(read_code_settings(settings), spec),
+        "system_prompt": overview(settings, spec),
         "max_steps": max_turns,
     }
     if images_kept is not None:

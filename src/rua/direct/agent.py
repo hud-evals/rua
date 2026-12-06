@@ -13,6 +13,7 @@ from hud.agents import create_agent
 from hud.types import AgentType
 from hud.utils.gateway import resolve_gateway_model
 
+from rua.direct import rotation
 from rua.direct.settings import MAX_OBSERVED, read_settings
 from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
 
@@ -97,6 +98,7 @@ def create_direct_agent(
         raise ValueError("image_turns must be at least 1, or None to keep every image")
     agent_type = _agent_type(model)
     settings = read_settings(settings)
+    rotation.check(spec, settings["rotation"])
     options: dict[str, Any] = {"system_prompt": overview(settings, spec), "max_steps": max_turns}
     if image_turns is not None:
         if agent_type is not AgentType.CLAUDE:

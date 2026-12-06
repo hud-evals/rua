@@ -153,12 +153,7 @@ class DirectControl:
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
         self.camera_text = describe_cameras(self._obs_space)
         self._spec = self.embodiment.spec()
-        for part in self._spec.parts:
-            if rotation.rotates(part) and part.axes is None:
-                raise ValueError(
-                    f"{part.name} takes an orientation but declares no axes. Give its Part two "
-                    "named perpendicular body axes, so every orientation is in one frame."
-                )
+        rotation.check(self._spec, self.settings["rotation"])
         self._max_ticks = max(1, math.ceil(self.settings["max_call_s"] * self._rate))
         self._offsets = self._frame_offsets()
 

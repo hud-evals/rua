@@ -103,13 +103,13 @@ def cube_contract(reference: Reference = "ee_abs") -> dict[str, Any]:
     }
 
 
-def cube_embodiment(reference: Reference = "ee_abs") -> ContractEmbodiment:
-    axes = (Axis("fingers", (1.0, 0.0, 0.0)), Axis("jaw", (0.0, 1.0, 0.0)))
+def cube_embodiment(reference: Reference = "ee_abs", *, axes: bool = True) -> ContractEmbodiment:
+    hand_axes = (Axis("fingers", (1.0, 0.0, 0.0)), Axis("jaw", (0.0, 1.0, 0.0)))
     return ContractEmbodiment(
         cube_contract(reference),
         gripper=(0.0, 1.0),
         max_speed=SPEED,
-        axes=axes if reference == "ee_abs" else None,
+        axes=hand_axes if axes and reference == "ee_abs" else None,
     )
 
 

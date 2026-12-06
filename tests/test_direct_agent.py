@@ -164,6 +164,19 @@ def test_a_claude_agent_keeps_the_images_of_ten_turns() -> None:
     assert agent.config.thinking == {"type": "adaptive"}
 
 
+def test_the_axes_format_refuses_a_spec_without_axes_before_any_turn() -> None:
+    spec = cube_embodiment(axes=False).spec()
+
+    with pytest.raises(ValueError, match=r"rotation.*axes.*arm.*declare.*offsets.*euler"):
+        create_direct_agent(
+            "claude-test",
+            spec=spec,
+            settings=read_settings(dict(rotation="axes")),
+            cameras=CAMERAS,
+            max_turns=5,
+        )
+
+
 def test_motion_frames_triple_the_image_limit() -> None:
     agent = create_direct_agent(
         "claude-test", spec=SPEC, settings=MOTION, cameras=CAMERAS, max_turns=5
