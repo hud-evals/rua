@@ -479,7 +479,15 @@ class CodeControl(DirectControl):
     def _body(self, obs: dict[str, Any]) -> dict[str, Any]:
         measured = self.embodiment.measure(obs["data"])
         report = self.embodiment.report(obs["data"])
-        reply = render(Outcome("completed", 0, 0.0), measured, report, [], self._spec)
+        reply = render(
+            Outcome("completed", 0, 0.0),
+            measured,
+            report,
+            [],
+            self._spec,
+            rotation=self.settings["rotation"],
+            origins=self.origins(measured),
+        )
         return json.loads(reply[0].text)  # type: ignore[union-attr]
 
     async def _open(self) -> _Session:

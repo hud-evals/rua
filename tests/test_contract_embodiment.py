@@ -15,7 +15,7 @@ from hud import Task
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.direct import DirectControl, Settings
+from rua.direct import Axis, DirectControl, Settings, rotation
 from rua.embodiments.contract import ContractEmbodiment
 
 from .sims import Arm, ScriptedLLM, arm_env, contract, displace, move
@@ -45,8 +45,10 @@ def quaternion_arm(parts: list[str], home: list[float]) -> Arm:
 
 
 def embodiment_of(arm: Arm, **given: Any) -> ContractEmbodiment:
-    options: dict[str, Any] = {"gripper": (0.0, 1.0), "max_speed": SPEED}
-    return ContractEmbodiment(arm.contract, **{**options, **given})
+    options: dict[str, Any] = {"gripper": (0.0, 1.0), "max_speed": SPEED, **given}
+    if rotation.rotates(ContractEmbodiment(arm.contract, **options).spec().parts[0]):
+        options["axes"] = (Axis("fingers", (1.0, 0.0, 0.0)), Axis("jaw", (0.0, 1.0, 0.0)))
+    return ContractEmbodiment(arm.contract, **options)
 
 
 @pytest.mark.parametrize(

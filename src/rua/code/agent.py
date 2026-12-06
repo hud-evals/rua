@@ -41,8 +41,9 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         "vetoed raises, the robot does not move, and the reason says why. Read the reason and "
         "move again. `robot.observe()` returns the state and the cameras and moves nothing.",
         "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
-        "This robot's parts, with each dimension's range and unit:\n" + "\n".join(part_lines(spec)),
-        frames_text(spec),
+        "This robot's parts, with each dimension's range and unit:\n"
+        + "\n".join(part_lines(spec, settings["rotation"])),
+        frames_text(spec, settings["rotation"]),
         "A reply has what the cell printed, its error, the value of its last expression, and a "
         "JSON body with the robot's state. Images appear only when a cell shows them, so look "
         "at the cameras with `show` before you decide where to move. The tool `view_image` shows "

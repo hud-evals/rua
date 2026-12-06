@@ -11,15 +11,17 @@ from __future__ import annotations
 import copy
 import json
 import re
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
 from hud.agents.openai.tools.strict_schema import ensure_strict_json_schema
 
-from rua.direct import Settings, read_settings
+from rua.direct import DirectControl, Settings, read_settings
+from rua.embodiments.contract import ContractEmbodiment
 
-from .cube_sim import RATE
+from .cube_sim import RATE, SPEED, cube_contract
 from .rig import World, drive, hand_of
 from .sims import move
 
@@ -289,3 +291,57 @@ async def test_done_ends_motion_for_the_episode(world: World, tmp_path: Path) ->
 
 def test_the_frame_rate_is_the_one_the_spec_example_counts() -> None:
     assert RATE == 15
+
+
+async def test_a_part_that_takes_an_orientation_without_axes_stops_the_control_at_start() -> None:
+    robot = SimpleNamespace(params={"contract": cube_contract()})
+    embodiment = ContractEmbodiment(cube_contract(), gripper=(0.0, 1.0), max_speed=SPEED)
+
+    with pytest.raises(ValueError, match=r"arm.*declares no axes"):
+        await DirectControl(embodiment).start(robot)  # type: ignore[arg-type]
+
+
+async def test_the_axes_format_names_the_parts_arrows_in_the_tool_and_plays_them(
+    world: World, tmp_path: Path
+) -> None:
+    down = {"x": 0.0, "y": 0.0, "z": -1.0}
+    sideways = {"x": 0.0, "y": 1.0, "z": 0.0}
+    agent, _ = await drive(
+        world,
+        tmp_path,
+        move({"t": 2.0, "arm": {"fingers": down, "jaw": sideways}}),
+        settings={"rotation": "axes"},
+    )
+
+    text = agent.descriptions["move"]
+    assert "fingers {x, y, z}, jaw {x, y, z}" in text
+    assert "roll" not in text.replace("rolls", "")
+    assert set(
+        agent.schemas["move"]["properties"]["keyframes"]["items"]["properties"]["arm"]["properties"]
+    ) >= {"fingers", "jaw"}
+    ensure_strict_json_schema(copy.deepcopy(agent.schemas["move"]))
+    reached = hand_of(world, world.actions[-1])
+    assert abs(np.degrees(reached[4]) - 90) < 0.5
+    (body,) = agent.bodies()
+    pose = body["parts"]["arm"]["pose"]
+    assert pose["fingers"] == pytest.approx(down, abs=0.01)
+    assert pose["jaw"] == pytest.approx(sideways, abs=0.01)
+    assert "roll" not in pose
+
+
+async def test_the_offsets_format_turns_the_start_orientation_and_reads_back_the_offset(
+    world: World, tmp_path: Path
+) -> None:
+    agent, _ = await drive(
+        world,
+        tmp_path,
+        move({"t": 2.0, "arm": {"yaw": 60}}),
+        move({"t": 2.0, "arm": {"yaw": 60, "roll": 30}}),
+        settings={"rotation": "offsets"},
+    )
+
+    assert "the part had when the episode began" in agent.descriptions["move"]
+    first, second = agent.bodies()
+    assert first["parts"]["arm"]["pose"]["yaw"] == pytest.approx(60, abs=0.5)
+    assert second["parts"]["arm"]["pose"]["roll"] == pytest.approx(30, abs=0.5)
+    assert second["parts"]["arm"]["pose"]["yaw"] == pytest.approx(60, abs=0.5)

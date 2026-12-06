@@ -40,8 +40,9 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         "are always in the one space its line below states, so a call never names a space.",
         _path(settings, spec),
         "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
-        "This robot's parts, with each dimension's range and unit:\n" + "\n".join(part_lines(spec)),
-        frames_text(spec),
+        "This robot's parts, with each dimension's range and unit:\n"
+        + "\n".join(part_lines(spec, settings["rotation"])),
+        frames_text(spec, settings["rotation"]),
         _reply(settings),
         "A call that is refused or vetoed does not move the robot, and its reply says why. Read "
         "the reason and plan again.",

@@ -19,6 +19,7 @@ FrameKind = Literal["base", "joint", "odom", "none"]
 
 ROTATION_AXES = ("roll", "pitch", "yaw")
 _POSE = ("x", "y", "z", *ROTATION_AXES)
+_AXIS_TOLERANCE = 1e-6
 
 FINGERS = ("TH", "FF", "MF", "RF", "LF")
 
@@ -105,12 +106,30 @@ class Dim:
 
 
 @dataclass(frozen=True)
+class Axis:
+    """A named direction fixed in a part's own frame, such as a gripper's ``fingers``.
+
+    ``direction`` is a unit vector in the frame the embodiment measures the part's roll, pitch
+    and yaw in.
+    """
+
+    name: str
+    direction: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
 class Part:
-    """A body part the agent names in a keyframe, with the space its numbers are in."""
+    """A body part the agent names in a keyframe, with the space its numbers are in.
+
+    ``axes`` are two perpendicular named body axes of a part that has a rotation (``ee_abs``
+    with roll, pitch and yaw). They define the part's canonical frame, in which direct control
+    gives and shows every orientation: x is the first axis, y the second, z their cross product.
+    """
 
     name: str
     space: SpaceKind
     dims: tuple[Dim, ...]
+    axes: tuple[Axis, Axis] | None = None
 
     @property
     def frame(self) -> FrameKind:
@@ -186,6 +205,8 @@ class RobotSpec:
             limit = "max_accel" if SPACES[part.space].velocity else "max_speed"
             if unlimited := [d.name for d in part.dims if math.isinf(getattr(d, limit))]:
                 raise ValueError(f"{part.name}: {unlimited} need a finite {limit}")
+            if part.axes is not None:
+                _check_axes(part)
             for group, index in part.groups:
                 for name in ("max_speed", "max_accel"):
                     if len({getattr(part.dims[i], name) for i in index}) > 1:
@@ -222,4 +243,29 @@ class RobotSpec:
         """The flat vector from every part's values, one entry per part."""
         return np.concatenate(
             [np.asarray(values[part.name], dtype=np.float64) for part in self.parts]
+        )
+
+
+def _check_axes(part: Part) -> None:
+    assert part.axes is not None
+    if part.space != "ee_abs" or part.rotation is None:
+        raise ValueError(
+            f"{part.name}: axes name directions of a rotation, and only an ee_abs part with roll, "
+            "pitch and yaw has one"
+        )
+    first, second = part.axes
+    taken = {dim.name for dim in part.dims}
+    if first.name == second.name:
+        raise ValueError(f"{part.name}: the two axes need different names, got {first.name!r}")
+    for axis in part.axes:
+        if not axis.name.isidentifier() or axis.name in taken:
+            raise ValueError(
+                f"{part.name}: axis name {axis.name!r} must be an identifier that is not one of "
+                f"the part's dimensions {sorted(taken)}"
+            )
+        if abs(math.hypot(*axis.direction) - 1.0) > _AXIS_TOLERANCE:
+            raise ValueError(f"{part.name}: axis {axis.name!r} must be a unit vector")
+    if abs(float(np.dot(first.direction, second.direction))) > _AXIS_TOLERANCE:
+        raise ValueError(
+            f"{part.name}: axes {first.name!r} and {second.name!r} must be perpendicular"
         )

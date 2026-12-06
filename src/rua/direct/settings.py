@@ -6,6 +6,8 @@ import os
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
+from rua.direct.rotation import FORMATS
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -24,11 +26,13 @@ SETTINGS: Settings = {
     "settle": False,
     "describe_cameras": True,
     "observe": False,
+    "rotation": "euler",
 }
 
 _CHOICES = {
     "path_density": ("keyframes", "per_tick"),
     "frame_unit": ("steps", "seconds"),
+    "rotation": FORMATS,
     "sandbox": ("auto", "bwrap", "none"),
 }
 _WORDS = {"1": True, "true": True, "yes": True, "on": True}

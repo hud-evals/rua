@@ -24,8 +24,9 @@ The G2 has two 7-joint arms, a waist and a head. The agent can look, lean and re
 ```python Spec
 import math
 
-from rua.direct import Dim, Part, RobotSpec
+from rua.direct import Axis, Dim, Part, RobotSpec
 
+AXES = (Axis("fingers", (1.0, 0.0, 0.0)), Axis("jaw", (0.0, 1.0, 0.0)))
 HAND_SPEED_M_S = 6.0
 WRIST_SPEED_RAD_S = 30.0
 BODY_SPEED_RAD_S = 1.0
@@ -44,6 +45,7 @@ def arm(name: str) -> Part:
                 for axis in ("roll", "pitch", "yaw")
             ),
         ),
+        AXES,
     )
 
 def hand(name: str) -> Part:

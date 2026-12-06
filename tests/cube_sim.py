@@ -15,7 +15,7 @@ import gymnasium
 import numpy as np
 from gymnasium import spaces
 
-from rua.direct import Task, look_at_pose
+from rua.direct import Axis, Task, look_at_pose
 from rua.direct.recording import last_above_first
 from rua.embodiments.contract import ContractEmbodiment
 from rua.orientation import euler_to_xyzw, slerp, xyzw_to_euler, xyzw_to_matrix
@@ -104,7 +104,13 @@ def cube_contract(reference: Reference = "ee_abs") -> dict[str, Any]:
 
 
 def cube_embodiment(reference: Reference = "ee_abs") -> ContractEmbodiment:
-    return ContractEmbodiment(cube_contract(reference), gripper=(0.0, 1.0), max_speed=SPEED)
+    axes = (Axis("fingers", (1.0, 0.0, 0.0)), Axis("jaw", (0.0, 1.0, 0.0)))
+    return ContractEmbodiment(
+        cube_contract(reference),
+        gripper=(0.0, 1.0),
+        max_speed=SPEED,
+        axes=axes if reference == "ee_abs" else None,
+    )
 
 
 def hand_at_joints(joints: NDArray[np.float64]) -> NDArray[np.float64]:

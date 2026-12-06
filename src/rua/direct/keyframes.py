@@ -8,11 +8,14 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from rua.direct import rotation
 from rua.direct.settings import MAX_OBSERVED
 from rua.direct.spaces import SPACES
 from rua.orientation import euler_to_xyzw, matrix_to_xyzw, xyzw_to_euler, xyzw_to_matrix
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from numpy.typing import NDArray
 
     from rua.direct.settings import Settings
@@ -53,6 +56,7 @@ def parse(
     settings: Settings,
     rate: float,
     held: NDArray[np.float64] | None = None,
+    origins: Mapping[str, NDArray[np.float64]] | None = None,
 ) -> Call | Refusal:
     """Resolve keyframes against ``start``, the measured value of every column.
 
@@ -63,6 +67,11 @@ def parse(
     offset part (``ee_delta``) is added to ``start``, not to the previous keyframe, so an offset
     left out stays at the measured pose. ``observe`` is a keyframe key only when
     ``settings['observe']`` is on, and at most ``MAX_OBSERVED`` keyframes may set it.
+
+    An ``ee_abs`` part's orientation keys follow ``settings['rotation']`` (see
+    ``rua.direct.rotation``) and are converted to the embodiment's own roll, pitch and yaw.
+    ``origins`` holds each part's roll, pitch and yaw at the episode's start, which the
+    ``offsets`` format needs.
     """
     held = np.array(start if held is None else held, dtype=np.float64)
     per_tick = settings["path_density"] == "per_tick"
@@ -105,7 +114,15 @@ def parse(
             raw = keyframe.get(part.name)
             if raw is None:
                 continue
-            error = _assign(command, spec.slices[part.name], part, raw, touched)
+            error = _assign(
+                command,
+                spec.slices[part.name],
+                part,
+                raw,
+                touched,
+                settings["rotation"],
+                (origins or {}).get(part.name),
+            )
             if error is not None:
                 return Refusal(f"{label}: {error}")
             named.add(part.name)
@@ -163,7 +180,13 @@ def parse(
 
 
 def _assign(
-    command: NDArray[np.float64], span: slice, part: Part, raw: object, touched: set[int]
+    command: NDArray[np.float64],
+    span: slice,
+    part: Part,
+    raw: object,
+    touched: set[int],
+    fmt: str,
+    origin: NDArray[np.float64] | None,
 ) -> str | None:
     """Write one part's values into ``command``. Returns the refusal reason on a bad value."""
     first = span.start
@@ -175,20 +198,32 @@ def _assign(
         values = raw
     else:
         return f"{part.name} must be an object of its dimensions, got {raw!r}."
+    turns = rotation.rotates(part)
+    angles = rotation.keys(part, fmt) if turns else ()
     names = [dim.name for dim in part.dims]
-    unknown = sorted(set(values) - set(names))
+    allowed = [name for name in names if not (turns and name in rotation.ANGLES)] + list(angles)
+    unknown = sorted(set(values) - set(allowed))
     if unknown:
         return (
-            f"{part.name} has no dimension {unknown[0]!r}. Its dimensions are {', '.join(names)}."
+            f"{part.name} has no dimension {unknown[0]!r}. Its dimensions are {', '.join(allowed)}."
         )
     for i, dim in enumerate(part.dims):
         value = values.get(dim.name)
-        if value is None:
+        if value is None or (turns and dim.name in rotation.ANGLES):
             continue
         if not _finite(value):
             return f"{part.name} {dim.name} must be a finite number, got {value!r}."
         command[first + i] = math.radians(value) if dim.is_angle else float(value)  # type: ignore[arg-type]
         touched.add(first + i)
+    given = {name: values[name] for name in angles if values.get(name) is not None}
+    if given:
+        assert part.rotation is not None
+        rows = [first + i for i in part.rotation]
+        result = rotation.assign(part, fmt, given, command[rows], origin)
+        if isinstance(result, str):
+            return result
+        command[rows] = result
+        touched.update(rows)
     return None
 
 

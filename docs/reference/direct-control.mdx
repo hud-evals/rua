@@ -34,7 +34,7 @@ A part or dimension a keyframe leaves out holds, and so does one set to null. A 
 |----------|------------|
 | Frame | Robot base: x forward, y left, z up. A mobile base's pose is in the odom frame, fixed where the episode began. |
 | Position | Metres |
-| Angles | Degrees. Roll, pitch, and yaw about the fixed base axes X, Y, then Z. The hand turns along the shortest arc between keyframe orientations. |
+| Angles | Degrees. An absolute part's orientation is given in the `rotation` setting's format (see [Settings](#settings)), always in the part's own canonical frame, so the same call means the same pose on every robot. The part turns along the shortest arc between keyframe orientations. |
 | `grip` | 0 open to 1 closed |
 
 `t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A `base_vel` part ramps linearly instead and holds its last keyframe's velocity after the call ends, so command 0 to stop.
@@ -149,6 +149,7 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 
 | Setting | Default |
 |------|---------|
+| `rotation` | `euler`: roll, pitch and yaw about the fixed base axes X, Y, then Z, in the part's canonical frame. `offsets`: roll, pitch and yaw as a rotation about the fixed base axes applied to the orientation the part had when the episode began. `axes`: one `{x, y, z}` direction per named axis of the part, absolute in the base frame; the second is projected perpendicular to the first, and a call is refused when it is more than 10 degrees from perpendicular. A part's canonical frame is set by its two named, perpendicular `Axis` declarations: at roll = pitch = yaw = 0 the first axis points along +x and the second along +y. A part that takes an absolute orientation but declares no axes stops `DirectControl` at start. Applies to absolute (`ee_abs`) parts only. |
 | `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
 | `frame_history` | `(0,)`: each camera now only. `RUA_DC_FRAME_HISTORY=-14,-7,0` also shows each camera 14 and 7 control steps ago, oldest first. `frame_unit` is `steps`, or `seconds`. |
 | `observe` | Off. When on, a keyframe can take `observe: true`, and the reply shows every camera at that keyframe's `t`. At most 5 keyframes of a call may observe. |

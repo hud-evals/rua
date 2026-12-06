@@ -243,6 +243,7 @@ def test_one_variable_per_setting_and_code_beats_the_variable():
         "RUA_DC_SETTLE": "1",
         "RUA_DC_DESCRIBE_CAMERAS": "off",
         "RUA_DC_OBSERVE": "1",
+        "RUA_DC_ROTATION": "axes",
     }
     assert read_settings(environ=environ) == {
         "path_density": "per_tick",
@@ -255,6 +256,7 @@ def test_one_variable_per_setting_and_code_beats_the_variable():
         "settle": True,
         "describe_cameras": False,
         "observe": True,
+        "rotation": "axes",
     }
     settings = read_settings({"notes": True, "max_call_s": 2}, environ)
     assert settings["notes"] is True
