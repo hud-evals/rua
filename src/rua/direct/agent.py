@@ -184,8 +184,8 @@ def _path(settings: Settings, spec: RobotSpec, step: str) -> str:
         f"A call is a list of keyframes: up to {settings['max_keyframes']}, covering at most "
         f"{settings['max_call_s']:g} s. Each keyframe has a time t, in seconds from the start of "
         "the call, and the values some parts should reach at that time. Everything a keyframe "
-        "names arrives together at its t. The robot moves smoothly through the keyframes and "
-        "comes to rest at the last one. Time sets speed: the same distance over more time is a "
+        "names arrives together at its t. Position parts move smoothly through the keyframes "
+        "and come to rest at the last one. Time sets speed: the same distance over more time is a "
         "slower move."
     )
 

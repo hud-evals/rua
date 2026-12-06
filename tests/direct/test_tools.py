@@ -121,6 +121,7 @@ def test_a_pause_does_not_promise_that_a_velocity_part_stops():
     assert "holds the whole robot" not in prompt
     assert "holds the robot still" not in tool
     assert "command 0 to stop it" in prompt
+    assert "The robot moves smoothly through the keyframes" not in prompt
 
 
 def test_a_per_tick_description_promises_no_easing_at_a_t(spec):
