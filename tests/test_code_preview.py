@@ -161,6 +161,24 @@ async def test_under_the_axes_format_a_preview_and_a_move_use_arrows(
     assert last["arm.fingers.z"] == pytest.approx(-1.0, abs=0.01)
 
 
+async def test_a_preview_as_the_first_call_under_offsets_plans_from_the_start_orientation(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    code = (
+        f"plan = robot.preview({REACH!r})\n"
+        f"result = robot.move({REACH!r})\n"
+        "import json\n"
+        "print(json.dumps({'ok': plan.ok, 'reason': plan.reason, 'end': plan.end['arm'],"
+        " 'pose': result.arm['pose']}))"
+    )
+    async with code_env(world, tmp_path, settings={"rotation": "offsets"}) as run:
+        agent, _ = await run(cell(code))
+
+    seen = json.loads(replies(agent)[0].text)
+    assert seen["ok"], seen["reason"]
+    assert seen["end"]["roll"] == pytest.approx(seen["pose"]["roll"], abs=0.1)
+
+
 async def test_a_preview_after_done_says_no_more_moves_are_accepted(
     world: CodeWorld, tmp_path: Path
 ) -> None:
