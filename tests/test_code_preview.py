@@ -132,6 +132,35 @@ async def test_an_ok_preview_describes_the_plan_the_move_then_plays(
     assert seen["z"] == pytest.approx(0.05, abs=0.005)
 
 
+async def test_under_the_axes_format_a_preview_and_a_move_use_arrows(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    arrows = {"fingers": {"x": 0, "y": 0, "z": -1}, "jaw": {"x": 0, "y": 1, "z": 0}}
+    frames = [{"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **arrows}}]
+    code = (
+        f"plan = robot.preview({frames!r})\n"
+        f"result = robot.move({frames!r})\n"
+        "import json\n"
+        "print(json.dumps({'columns': plan.columns, 'end': plan.end['arm'],"
+        " 'last': plan.path[-1].tolist(), 'pose': result.arm['pose']}))"
+    )
+    async with code_env(world, tmp_path, settings={"rotation": "axes"}) as run:
+        agent, _ = await run(cell(code))
+
+    seen = json.loads(replies(agent)[0].text)
+    assert seen["columns"] == [
+        "arm.x", "arm.y", "arm.z",
+        "arm.fingers.x", "arm.fingers.y", "arm.fingers.z",
+        "arm.jaw.x", "arm.jaw.y", "arm.jaw.z",
+        "gripper.grip",
+    ]  # fmt: skip
+    for shown in (seen["end"], seen["pose"]):
+        assert shown["fingers"] == pytest.approx(arrows["fingers"], abs=0.01)
+        assert shown["jaw"] == pytest.approx(arrows["jaw"], abs=0.01)
+    last = dict(zip(seen["columns"], seen["last"], strict=True))
+    assert last["arm.fingers.z"] == pytest.approx(-1.0, abs=0.01)
+
+
 async def test_a_preview_after_done_says_no_more_moves_are_accepted(
     world: CodeWorld, tmp_path: Path
 ) -> None:
