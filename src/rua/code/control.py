@@ -47,7 +47,7 @@ from rua.direct import control as direct
 from rua.direct.control import DirectControl, _SchemaTool
 from rua.direct.reply import Content, Outcome, render
 from rua.direct.settings import SETTINGS
-from rua.direct.tools import NOTE, bounds, describe, object_schema
+from rua.direct.tools import NOTE, bounds, describe, object_schema, part_lines
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -434,8 +434,14 @@ class CodeControl(DirectControl):
 
     def spec_payload(self) -> dict[str, Any]:
         """``robot.spec``: the move tool's text for the parts, and the parts as data."""
+        move_text = describe(self._spec, self.settings, cameras=self.camera_text).splitlines()[2:]
         text = "\n".join(
-            describe(self._spec, self.settings, cameras=self.camera_text).splitlines()[2:]
+            [
+                "Parts, with each dimension's range and unit:",
+                *part_lines(self._spec, self.settings["rotation"]),
+                "",
+                *move_text,
+            ]
         )
         parts = {
             part.name: {
