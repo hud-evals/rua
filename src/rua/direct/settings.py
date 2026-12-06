@@ -26,7 +26,8 @@ SETTINGS: Settings = {
     "settle": False,
     "describe_cameras": True,
     "observe": False,
-    "rotation": "euler",
+    "rotation": "offsets",
+    "gimbal_note": False,
 }
 
 _CHOICES = {
@@ -109,5 +110,10 @@ def _check(settings: Settings) -> None:
     history = settings["frame_history"]
     if not history or history[-1] != 0 or any(a >= b for a, b in pairwise(history)):
         raise ValueError("setting 'frame_history': must increase and end at 0 (now)")
+    if settings["gimbal_note"] and settings["rotation"] == "axes":
+        raise ValueError(
+            "setting 'gimbal_note': the axes rotation format has no roll, pitch or yaw to lock; "
+            "use rotation 'euler' or 'offsets', or turn gimbal_note off"
+        )
     if settings["max_call_s"] <= 0 or settings["max_keyframes"] < 1:
         raise ValueError("settings 'max_call_s' and 'max_keyframes' must be positive")

@@ -42,7 +42,7 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
         "This robot's parts, with each dimension's range and unit:\n"
         + "\n".join(part_lines(spec, settings["rotation"])),
-        frames_text(spec, settings["rotation"]),
+        frames_text(spec, settings),
         _reply(settings),
         "A call that is refused or vetoed does not move the robot, and its reply says why. Read "
         "the reason and plan again.",

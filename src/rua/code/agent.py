@@ -43,7 +43,7 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
         "This robot's parts, with each dimension's range and unit:\n"
         + "\n".join(part_lines(spec, settings["rotation"])),
-        frames_text(spec, settings["rotation"]),
+        frames_text(spec, settings),
         "A reply has what the cell printed, its error, the value of its last expression, and a "
         "JSON body with the robot's state. Images appear only when a cell shows them, so look "
         "at the cameras with `show` before you decide where to move. The tool `view_image` shows "

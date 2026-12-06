@@ -33,6 +33,16 @@ PERPENDICULAR_DEG = 10.0
 PARALLEL_DEG = 20.0
 
 
+GIMBAL_LOCK = (
+    "Gimbal lock: when pitch is near +90° or -90°, roll and yaw turn the hand about the same axis, "
+    "so one pose has many roll and yaw pairs. Near there, the readback may show roll and yaw "
+    "numbers different from what you sent even though the hand is where you asked; in that case, "
+    "trust the reply's gap and the images rather than the individual angles. Keep sending the "
+    "angles you meant, and to turn the wrist, change your own roll or yaw by the amount you want "
+    "rather than copying the readback."
+)
+
+
 def rotates(part: Part) -> bool:
     """Whether the part takes an orientation: an ``ee_abs`` part with roll, pitch and yaw."""
     return part.space == "ee_abs" and part.rotation is not None

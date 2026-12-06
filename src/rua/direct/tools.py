@@ -87,7 +87,7 @@ def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
         *part_lines(spec, settings["rotation"]),
         "",
         "Values: " + "; ".join(f"{space} is {MEANING[space]}" for space in _spaces(spec)) + ".",
-        frames_text(spec, settings["rotation"]),
+        frames_text(spec, settings),
         *([cameras] if cameras and settings["describe_cameras"] else []),
         _rules(spec, settings),
         "Example: " + json.dumps(_example(spec, settings)),
@@ -128,9 +128,10 @@ def motion_text(spec: RobotSpec, step: str = "keyframe") -> str:
     return " ".join(lines)
 
 
-def frames_text(spec: RobotSpec, rotation: str) -> str:
+def frames_text(spec: RobotSpec, settings: Settings) -> str:
     """The frames the spec's spaces use, how an orientation is given in the ``rotation``
-    format, and the units."""
+    format, the gimbal lock paragraph when ``gimbal_note`` is on, and the units."""
+    rotation = settings["rotation"]
     spaces = _spaces(spec)
     frames = []
     if any(SPACES[space].frame == "base" for space in spaces):
@@ -138,6 +139,8 @@ def frames_text(spec: RobotSpec, rotation: str) -> str:
         turning = orientation.text(spec, rotation)
         if turning:
             frames.append(turning)
+            if settings["gimbal_note"]:
+                frames.append(orientation.GIMBAL_LOCK)
         offset = any(p.space == "ee_delta" and p.rotation is not None for p in spec.parts)
         if offset and (rotation == "axes" or not turning):
             frames.append("Roll, pitch and yaw rotate about the fixed base axes X, then Y, then Z.")

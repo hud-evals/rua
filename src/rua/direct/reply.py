@@ -76,7 +76,7 @@ def render(
     spec: RobotSpec,
     observed: Sequence[Sequence[Frame]] = (),
     *,
-    rotation: str = "euler",
+    rotation: str,
     origins: Mapping[str, NDArray[np.float64]] | None = None,
 ) -> Content:
     """The reply: a JSON body with the status and every part's measured state, then each

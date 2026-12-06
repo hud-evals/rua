@@ -180,7 +180,7 @@ async def code_env(
         cameras = CubeCameras(lambda: cast("Logged", world.env), depth=depth)
     control = world.control = CodeControl(
         cube_embodiment(reference),
-        settings=settings,
+        settings={"rotation": "euler", **(settings or {})},
         cameras=cameras,
         workspace_root=tmp_path / "workspaces",
     )

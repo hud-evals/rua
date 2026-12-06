@@ -5,9 +5,11 @@ import math
 import numpy as np
 import pytest
 
-from rua.direct import SETTINGS, Call, Refusal, parse, read_settings
+from rua.direct import Call, Refusal, parse, read_settings
 from rua.orientation import euler_to_xyzw, xyzw_to_matrix
 from tests.direct.conftest import RATE, arm_spec, base_spec
+
+SETTINGS = read_settings({"rotation": "euler"})
 
 
 def run(keyframes, spec, start, settings=SETTINGS, note=None):
@@ -243,7 +245,8 @@ def test_one_variable_per_setting_and_code_beats_the_variable():
         "RUA_DC_SETTLE": "1",
         "RUA_DC_DESCRIBE_CAMERAS": "off",
         "RUA_DC_OBSERVE": "1",
-        "RUA_DC_ROTATION": "axes",
+        "RUA_DC_ROTATION": "euler",
+        "RUA_DC_GIMBAL_NOTE": "yes",
     }
     assert read_settings(environ=environ) == {
         "path_density": "per_tick",
@@ -256,7 +259,8 @@ def test_one_variable_per_setting_and_code_beats_the_variable():
         "settle": True,
         "describe_cameras": False,
         "observe": True,
-        "rotation": "axes",
+        "rotation": "euler",
+        "gimbal_note": True,
     }
     settings = read_settings({"notes": True, "max_call_s": 2}, environ)
     assert settings["notes"] is True

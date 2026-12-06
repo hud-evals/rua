@@ -78,6 +78,38 @@ async def test_the_description_names_each_part_with_its_units_and_ranges_and_no_
         )
 
 
+GIMBAL_PARAGRAPH = (
+    "Gimbal lock: when pitch is near +90° or -90°, roll and yaw turn the hand about the same axis, "
+    "so one pose has many roll and yaw pairs. Near there, the readback may show roll and yaw "
+    "numbers different from what you sent even though the hand is where you asked; in that case, "
+    "trust the reply's gap and the images rather than the individual angles. Keep sending the "
+    "angles you meant, and to turn the wrist, change your own roll or yaw by the amount you want "
+    "rather than copying the readback."
+)
+
+
+@pytest.mark.parametrize("rotation", ["euler", "offsets"])
+async def test_the_gimbal_note_adds_its_paragraph_to_the_description_only_when_on(
+    world: World, tmp_path: Path, rotation: str
+) -> None:
+    (tmp_path / "off").mkdir()
+    (tmp_path / "on").mkdir()
+    off, _ = await drive(world, tmp_path / "off", settings=read_settings(dict(rotation=rotation)))
+    on, _ = await drive(
+        world,
+        tmp_path / "on",
+        settings=read_settings(dict(rotation=rotation, gimbal_note=True)),
+    )
+
+    assert GIMBAL_PARAGRAPH not in off.descriptions["move"]
+    assert GIMBAL_PARAGRAPH in on.descriptions["move"]
+
+
+def test_the_gimbal_note_is_refused_under_the_axes_format_and_names_the_remedy() -> None:
+    with pytest.raises(ValueError, match=r"gimbal_note.*axes.*euler.*offsets"):
+        read_settings(dict(rotation="axes", gimbal_note=True))
+
+
 async def test_the_description_says_once_which_camera_is_fixed_and_where(
     world: World, tmp_path: Path
 ) -> None:
