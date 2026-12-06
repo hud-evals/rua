@@ -36,7 +36,7 @@ from rua.direct.curve import Veto, through, too_fast
 from rua.direct.frames import Frame, FrameHistory
 from rua.direct.keyframes import Refusal, parse
 from rua.direct.recording import Recording, Tick
-from rua.direct.reply import Content, Outcome, render
+from rua.direct.reply import Content, Outcome, ends_short, render
 from rua.direct.settings import read_settings
 from rua.direct.settle import Settle, Verdict, at_rest
 from rua.direct.tools import (
@@ -367,6 +367,7 @@ class DirectControl:
             self._episode.commands.update({name: values.copy() for name, values in last.items()})
         if not played and ended and outcome.status == "completed":
             outcome = Outcome("ended", 0, 0.0)
+        final = self.embodiment.measure(obs["data"])
         if played:
             outcome = Outcome(
                 "ended" if ended else "cut_short" if cut else "completed",
@@ -376,11 +377,13 @@ class DirectControl:
                 target=outcome.target,
                 settle=None if cut else verdict,
             )
+            if outcome.status == "completed" and ends_short(outcome, final, self._spec):
+                outcome = replace(outcome, status="stopped_short")
         frames, snapshots = self._frames(observed, played, history)
         self.record_request(first_tick, sent, outcome.status, outcome.reason, started_at)
         reply = render(
             outcome,
-            self.embodiment.measure(obs["data"]),
+            final,
             self.embodiment.report(obs["data"]),
             frames,
             self._spec,

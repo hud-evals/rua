@@ -17,9 +17,11 @@ RobotStepSource: TypeAlias = Literal["observation", "inference", "video_segment"
 FeatureRole: TypeAlias = Literal["state", "privileged", "measured"]
 _CONTRACT_ROLES: dict[str, FeatureRole] = {"observation": "state", "privileged": "privileged"}
 
-# How one robot request ended: played in full, stopped early, refused or vetoed before playing
-# anything, or ended with the episode.
-RequestStatus: TypeAlias = Literal["completed", "cut_short", "refused", "vetoed", "ended"]
+# How one robot request ended: played in full, played but ended short of a target, stopped early,
+# refused or vetoed before playing anything, or ended with the episode.
+RequestStatus: TypeAlias = Literal[
+    "completed", "stopped_short", "cut_short", "refused", "vetoed", "ended"
+]
 
 
 class StateFeature(BaseModel):
