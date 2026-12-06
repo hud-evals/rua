@@ -205,7 +205,8 @@ def _velocity_text(velocity: set[str], step: str) -> str:
 
 def frames_text(spec: RobotSpec, settings: Settings) -> str:
     """The frames the spec's spaces use, how an orientation is given in the ``rotation``
-    format, the gimbal lock paragraph when ``gimbal_note`` is on, and the units."""
+    format, the gimbal lock paragraph when ``gimbal_note`` is on and the format has
+    angles, and the units."""
     rotation = settings["rotation"]
     spaces = _spaces(spec)
     frames = []
@@ -214,7 +215,7 @@ def frames_text(spec: RobotSpec, settings: Settings) -> str:
         turning = orientation.text(spec, rotation)
         if turning:
             frames.append(turning)
-            if settings["gimbal_note"]:
+            if settings["gimbal_note"] and rotation != "axes":
                 frames.append(orientation.GIMBAL_LOCK)
         offset = any(p.space == "ee_delta" and p.rotation is not None for p in spec.parts)
         if offset and (rotation == "axes" or not turning):

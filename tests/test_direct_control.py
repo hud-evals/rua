@@ -72,7 +72,11 @@ async def test_the_description_names_each_part_and_what_its_numbers_mean_and_no_
     assert "fixed base axes X, then Y, then Z" in text
     assert "Example, " in text
     for description in agent.descriptions.values():
-        assert not re.search(r"budget|remaining|time limit|simulated|wait", description, re.I)
+        assert not re.search(
+            r"budget|remaining|time limit|simulated|wait",
+            description.replace(GIMBAL_PARAGRAPH, ""),
+            re.I,
+        )
 
 
 GIMBAL_PARAGRAPH = (
@@ -86,25 +90,28 @@ GIMBAL_PARAGRAPH = (
 
 
 @pytest.mark.parametrize("rotation", ["euler", "offsets"])
-async def test_the_gimbal_note_adds_its_paragraph_to_the_description_only_when_on(
+async def test_the_gimbal_note_is_in_the_description_by_default_and_off_when_switched_off(
     world: World, tmp_path: Path, rotation: str
 ) -> None:
     (tmp_path / "off").mkdir()
     (tmp_path / "on").mkdir()
-    off, _ = await drive(world, tmp_path / "off", settings=read_settings(dict(rotation=rotation)))
-    on, _ = await drive(
+    off, _ = await drive(
         world,
-        tmp_path / "on",
-        settings=read_settings(dict(rotation=rotation, gimbal_note=True)),
+        tmp_path / "off",
+        settings=read_settings(dict(rotation=rotation, gimbal_note=False)),
     )
+    on, _ = await drive(world, tmp_path / "on", settings=read_settings(dict(rotation=rotation)))
 
     assert GIMBAL_PARAGRAPH not in off.descriptions["move"]
     assert GIMBAL_PARAGRAPH in on.descriptions["move"]
 
 
-def test_the_gimbal_note_is_refused_under_the_axes_format_and_names_the_remedy() -> None:
-    with pytest.raises(ValueError, match=r"gimbal_note.*axes.*euler.*offsets"):
-        read_settings(dict(rotation="axes", gimbal_note=True))
+async def test_the_axes_format_has_no_angles_to_lock_so_it_never_carries_the_gimbal_note(
+    world: World, tmp_path: Path
+) -> None:
+    agent, _ = await drive(world, tmp_path, settings=read_settings(dict(rotation="axes")))
+
+    assert "Gimbal lock" not in agent.descriptions["move"]
 
 
 async def test_the_description_says_once_which_camera_is_fixed_and_where(

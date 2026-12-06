@@ -29,6 +29,7 @@ from rua.direct import (
     overview as direct_overview,
 )
 from rua.direct.agent import OPENAI_LIMITATION
+from rua.direct.rotation import GIMBAL_LOCK
 
 from .cube_sim import LIFT_TASK, cube_embodiment
 from .sims import arm_env, cube_sim, filled
@@ -311,7 +312,7 @@ def test_the_prompt_gives_the_number_of_calls_and_no_time_limit_on_the_episode()
         prompt = overview(settings, SPEC, SCRIPTED_MAX_TURNS)
 
         assert f"You have up to {SCRIPTED_MAX_TURNS} calls in this episode." in prompt
-        assert not re.search(r"budget|time limit|remaining", prompt, re.I)
+        assert not re.search(r"budget|time limit|remaining", prompt.replace(GIMBAL_LOCK, ""), re.I)
 
 
 def test_the_prompt_names_the_robot_when_the_spec_does() -> None:
@@ -388,4 +389,4 @@ async def test_the_model_is_served_move_and_done_and_nothing_else(
     names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
     assert names == {"move", "done"}
     served = str(fake.requests[0]["tools"]) + str(fake.requests[0]["system"])
-    assert not re.search(r"budget", served, re.I)
+    assert not re.search(r"budget", served.replace(GIMBAL_LOCK, ""), re.I)

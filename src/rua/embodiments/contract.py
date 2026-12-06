@@ -70,7 +70,7 @@ class ContractEmbodiment:
       kind.
     - ``dims`` - the dimensions a call may name, by interface or contract name. The rest hold.
     - ``axes`` - the arm's two perpendicular named body axes (``Axis``), unit vectors in the frame
-      the contract measures its orientation in. Required when the action has an orientation.
+      the contract measures its orientation in. Needed only by the ``axes`` rotation format.
 
     The arm's joints are named ``j1`` to ``jN``. A delta contract plays each step of the curve
     as the difference from the step before it, with a rotation as the world-frame change. That

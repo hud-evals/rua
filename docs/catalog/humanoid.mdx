@@ -73,6 +73,8 @@ SPEC = RobotSpec(
 
 ## Example calls
 
+The roll, pitch and yaw in these calls are absolute, which is the `euler` rotation format (`settings={"rotation": "euler"}`). Under the default `offsets` format they are offsets from the orientation the part had when the episode began.
+
 `wbc`: walk forward a little while raising the left hand.
 
 ```json move
