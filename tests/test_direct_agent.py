@@ -26,6 +26,7 @@ from rua.direct import (
     read_settings,
 )
 from rua.direct.agent import OPENAI_LIMITATION
+from rua.direct.rotation import GIMBAL_LOCK
 
 from .cube_sim import LIFT_TASK, cube_embodiment
 from .sims import arm_env, cube_sim, filled
@@ -304,7 +305,9 @@ def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> 
         prompt = overview(settings, SPEC)
 
         assert str(SCRIPTED_MAX_TURNS) not in prompt
-        assert not re.search(r"budget|\bturns?\b|limit|remaining|at most", prompt, re.I)
+        assert not re.search(
+            r"budget|\bturns?\b|limit|remaining|at most", prompt.replace(GIMBAL_LOCK, ""), re.I
+        )
         assert "example" not in prompt.lower()
         assert not re.search(r"\bmove\(|\{", prompt)
 
@@ -374,4 +377,4 @@ async def test_the_model_is_served_move_and_done_and_nothing_else(
     names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
     assert names == {"move", "done"}
     served = str(fake.requests[0]["tools"]) + str(fake.requests[0]["system"])
-    assert not re.search(r"budget|\bturns?\b", served, re.I)
+    assert not re.search(r"budget|\bturns?\b", served.replace(GIMBAL_LOCK, ""), re.I)
