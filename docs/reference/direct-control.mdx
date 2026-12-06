@@ -131,6 +131,19 @@ Gives a robot with several limbs one spec and one clock. Each member keeps its o
 
 The arm-against-arm check is off by default: arms that touch play, and the sim decides what happens. `HandClearance(min_distance_m)` vetoes the whole call at the first tick two hands would come closer than that distance. It sees hand points only, not elbows or forearms.
 
+### Following a hand path
+
+An embodiment that commands joints from hand poses can check the whole path before it plays with `rua.direct.hand_path`. It is plain NumPy and knows no robot or simulator: the embodiment supplies a `Chain` of `Joint`s (each joint's origin transform, axis and limits, with `urdf_origin` for URDF-style origins) and the path as 4 by 4 base-frame poses.
+
+| Function | What it does |
+|----------|--------------|
+| `follow(chain, targets, start)` | Returns the joints for every pose, each tracked from the one before by a damped, joint-limited differential IK step, or a `Stalled` at the first pose it cannot reach. A pose within `BAND` (3 mm and 1 degree) of the closest reachable joints still plays. |
+| `closest(chain, targets, stalled)` | Carries on from a `Stalled` through the later poses and returns the stop at the last one, so a veto can report the miss at the commanded pose. |
+| `joints_at(chain, pose, start)` | Joints for one measured pose, found along a ramp from `start`, for a robot whose state is a pose and not joints. |
+| `blocked_veto(chain, stalled, part, keyframe, time, target, reached)` | The `Veto` with its `Blocked` cause: the joint held at its limit, how far short the arm stopped, and whether another arm posture reaches the pose. |
+
+The follower is a NumPy rewrite of the differential IK formulation in [mink](https://github.com/kevinzakka/mink) (Apache-2.0, see `NOTICE`).
+
 ## Grading
 
 `DirectControl.recording` holds the episode's played ticks, each with its state and the env's `privileged` state, and the `done_reason` and `hindsight` the agent gave. An env template grades it outside the sim:
