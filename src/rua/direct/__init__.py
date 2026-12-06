@@ -5,7 +5,7 @@ from __future__ import annotations
 from .agent import create_direct_agent, overview, supports_image_turns
 from .cameras import describe_cameras, look_at_pose
 from .control import DirectControl
-from .curve import Curve, Veto, through, too_fast
+from .curve import Blocked, BlockingJoint, Curve, Veto, through, too_fast
 from .embodiment import Embodiment
 from .frames import Frame
 from .keyframes import Call, Refusal, parse
@@ -32,6 +32,8 @@ __all__ = [
     "SETTINGS",
     "SPACES",
     "Axis",
+    "Blocked",
+    "BlockingJoint",
     "Call",
     "Column",
     "Content",

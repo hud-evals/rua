@@ -491,7 +491,8 @@ class DirectControl:
         if veto is None:
             rows = self.embodiment.realize(curve, measured)
         if isinstance(rows, Veto):
-            return Outcome("vetoed", 0, 0.0, rows.reason), nothing, None, frozenset()
+            outcome = Outcome("vetoed", 0, 0.0, rows.reason, blocked=rows.blocked)
+            return outcome, nothing, None, frozenset()
         planned = Outcome("completed", 0, 0.0, named=call.named, target=curve.poses[-1])
         wanted = frozenset(
             max(1, round(t * self._rate))

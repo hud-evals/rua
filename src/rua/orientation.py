@@ -88,7 +88,7 @@ def find_orientations(names: list[str]) -> list[Orientation]:
 
 def euler_to_xyzw(roll: float, pitch: float, yaw: float) -> NDArray[np.float64]:
     """ROS roll, pitch, yaw (``Rz @ Ry @ Rx``) → unit xyzw quaternion."""
-    return matrix_to_xyzw(_euler_matrix(roll, pitch, yaw))
+    return matrix_to_xyzw(euler_to_matrix(roll, pitch, yaw))
 
 
 def xyzw_to_euler(xyzw: NDArray[np.float64]) -> tuple[float, float, float]:
@@ -202,7 +202,7 @@ def xyzw_to_matrix(xyzw: NDArray[np.float64]) -> NDArray[np.float64]:
     )
 
 
-def _euler_matrix(roll: float, pitch: float, yaw: float) -> NDArray[np.float64]:
+def euler_to_matrix(roll: float, pitch: float, yaw: float) -> NDArray[np.float64]:
     """R = Rz(yaw) @ Ry(pitch) @ Rx(roll)."""
     cx, sx = math.cos(roll), math.sin(roll)
     cy, sy = math.cos(pitch), math.sin(pitch)

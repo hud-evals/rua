@@ -132,7 +132,10 @@ class Composite:
                     if head in names
                     else f"{name}: {result.reason}"
                 )
-                return Veto(reason, result.min_duration_s)
+                blocked = result.blocked
+                if blocked is not None and blocked.part in names:
+                    blocked = replace(blocked, part=names[blocked.part])
+                return Veto(reason, result.min_duration_s, blocked)
             result = np.asarray(result, dtype=np.float64)
             if result.shape != (len(curve.times), len(self._columns[name])):
                 raise ValueError(
