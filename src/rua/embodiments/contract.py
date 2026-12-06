@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from rua.direct import Dim, Part, RobotSpec, Veto
+from rua.direct import Axis, Dim, Part, RobotSpec, Veto
 from rua.orientation import (
     euler_to_xyzw,
     find_orientations,
@@ -69,6 +69,8 @@ class ContractEmbodiment:
       ``joint_abs`` for a joint contract. By default ``ee_abs`` and ``joint_abs`` by the action
       kind.
     - ``dims`` - the dimensions a call may name, by interface or contract name. The rest hold.
+    - ``axes`` - the arm's two perpendicular named body axes (``Axis``), unit vectors in the frame
+      the contract measures its orientation in. Needed only by the ``axes`` rotation format.
 
     The arm's joints are named ``j1`` to ``jN``. A delta contract plays each step of the curve
     as the difference from the step before it, with a rotation as the world-frame change. That
@@ -85,6 +87,7 @@ class ContractEmbodiment:
         max_speed: Mapping[str, float],
         space: SpaceKind | None = None,
         dims: list[str] | None = None,
+        axes: tuple[Axis, Axis] | None = None,
     ) -> None:
         action = next(f for f in contract["features"].values() if f["role"] == "action")
         kind = action.get("state_type") or _TYPE_KINDS.get(action.get("type") or "", "")
@@ -118,7 +121,7 @@ class ContractEmbodiment:
         served = [full[i] for i in self._served]
         arm = tuple(dim for dim in served if dim.name != "grip")
         grip = tuple(dim for dim in served if dim.name == "grip")
-        parts = [Part("arm", space, arm)] if arm else []
+        parts = [Part("arm", space, arm, axes)] if arm else []
         parts += [Part("gripper", "grip", grip)] if grip else []
         self._spec = RobotSpec("single_arm", space, tuple(parts))
         self._checked = self._set_columns()

@@ -16,7 +16,7 @@ import numpy as np
 from assets import menagerie
 from mujoco_clash import ModelClash
 
-from rua.direct import Dim, Part, RobotSpec, Veto
+from rua.direct import Axis, Dim, Part, RobotSpec, Veto
 from rua.direct.curve import Curve, too_fast
 from rua.embodiments.composite import Composite
 from rua.orientation import (
@@ -49,6 +49,8 @@ HAND_POINT_IN_TCP = np.array([0.044, 0.0, 0.130])
 # The hand frame is the tcp_site frame turned 180 degrees about z, so a straight-down grasp that
 # the arm reaches naturally reads roll=180, pitch=0, yaw=0.
 HAND_FROM_TCP = np.diag([-1.0, -1.0, 1.0])
+# The fingertips point along the hand frame's +z and the fingers slide along its y axis.
+HAND_AXES = (Axis("fingers", (0.0, 0.0, 1.0)), Axis("jaw", (0.0, 1.0, 0.0)))
 
 GRIPPER_OPEN_M = 0.0375
 GRIPPER_CTRL_OPEN = 0.041
@@ -414,6 +416,7 @@ def _hand(space: Reference, mount: NDArray[np.float64] | None) -> Part:
             Dim("pitch", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
             Dim("yaw", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
         ),
+        HAND_AXES if space == "ee_abs" else None,
     )
 
 

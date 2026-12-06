@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,7 @@ import pytest
 from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings, sandbox
 from rua.code.agent import overview as code_overview
 from rua.direct import SETTINGS, overview
+from rua.direct.rotation import GIMBAL_LOCK
 
 from .code_rig import CodeWorld, cell, code_env, replies
 from .cube_sim import cube_embodiment
@@ -107,7 +109,11 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
     assert "`hindsight`" not in text
     assert "`hindsight`" in code_overview(read_code_settings({"hindsight": True}, {}), spec)
     assert "`done`" not in code_overview(read_code_settings({"notes": False}, {}), spec)
-    assert not re.search(r"budget|\bturns?\b|remaining|time limit|simulated|wait", text, re.I)
+    assert not re.search(
+        r"budget|\bturns?\b|remaining|time limit|simulated|wait",
+        text.replace(GIMBAL_LOCK, ""),
+        re.I,
+    )
     assert overview(SETTINGS, spec) != text
 
 
@@ -128,3 +134,13 @@ async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_pat
 @pytest.fixture
 def world() -> CodeWorld:
     return CodeWorld()
+
+
+async def test_robot_spec_parts_name_the_arrows_under_the_axes_format(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    code = "import json\nprint(json.dumps(list(robot.spec.parts['arm']['dims'])))"
+    async with code_env(world, tmp_path, settings={"rotation": "axes"}) as run:
+        agent, _ = await run(cell(code))
+
+    assert json.loads(replies(agent)[0].text) == ["x", "y", "z", "fingers", "jaw"]

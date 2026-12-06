@@ -25,7 +25,9 @@ The spec of one arm in hand pose. Angles are radians in a spec and degrees in a 
 ```python Spec
 import math
 
-from rua.direct import Dim, Part, RobotSpec
+from rua.direct import Axis, Dim, Part, RobotSpec
+
+AXES = (Axis("fingers", (1.0, 0.0, 0.0)), Axis("jaw", (0.0, 1.0, 0.0)))
 
 SPEC = RobotSpec(
     "single_arm",
@@ -42,6 +44,7 @@ SPEC = RobotSpec(
                 Dim("pitch", "rad", -math.pi, math.pi, max_speed=math.pi, wraps=True),
                 Dim("yaw", "rad", -math.pi, math.pi, max_speed=math.pi, wraps=True),
             ),
+            AXES,
         ),
         Part("gripper", "grip", (Dim("grip", "1", 0.0, 1.0, max_speed=2.0),)),
     ),

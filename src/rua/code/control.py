@@ -44,6 +44,7 @@ from rua.code.preview import serve_preview
 from rua.code.settings import read_code_settings, served_services
 from rua.code.step import Stepper, serve_step
 from rua.direct import control as direct
+from rua.direct import rotation as orientation
 from rua.direct.control import DirectControl, _SchemaTool
 from rua.direct.reply import Content, Outcome, render
 from rua.direct.settings import SETTINGS
@@ -437,6 +438,7 @@ class CodeControl(DirectControl):
         text = "\n".join(
             describe(self._spec, self.settings, cameras=self.camera_text).splitlines()[2:]
         )
+        arrows = self.settings["rotation"] == "axes"
         parts = {
             part.name: {
                 "space": part.space,
@@ -448,7 +450,16 @@ class CodeControl(DirectControl):
                         "unit": _UNITS[dim.unit],
                     }
                     for dim in part.dims
-                },
+                    if not (arrows and orientation.rotates(part) and dim.name in orientation.ANGLES)
+                }
+                | (
+                    {
+                        axis.name: {"low": -1.0, "high": 1.0, "unit": "direction"}
+                        for axis in (part.axes or ())
+                    }
+                    if arrows and orientation.rotates(part)
+                    else {}
+                ),
             }
             for part in self._spec.parts
         }
@@ -479,7 +490,15 @@ class CodeControl(DirectControl):
     def _body(self, obs: dict[str, Any]) -> dict[str, Any]:
         measured = self.embodiment.measure(obs["data"])
         report = self.embodiment.report(obs["data"])
-        reply = render(Outcome("completed", 0, 0.0), measured, report, [], self._spec)
+        reply = render(
+            Outcome("completed", 0, 0.0),
+            measured,
+            report,
+            [],
+            self._spec,
+            rotation=self.settings["rotation"],
+            origins=self.origins(measured),
+        )
         return json.loads(reply[0].text)  # type: ignore[union-attr]
 
     async def _open(self) -> _Session:

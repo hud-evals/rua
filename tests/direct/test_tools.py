@@ -10,6 +10,7 @@ from hud.agents.openai.tools.strict_schema import ensure_strict_json_schema
 from jsonschema import ValidationError, validate
 
 from rua.direct import SETTINGS, Dim, Part, RobotSpec, read_settings
+from rua.direct.rotation import GIMBAL_LOCK
 from rua.direct.tools import describe, move_schema
 from tests.direct.conftest import arm_spec, base_spec
 
@@ -181,4 +182,8 @@ def test_the_description_has_a_line_per_part_and_an_example_naming_every_part_ty
 
 def test_the_description_states_no_budget():
     text = describe(whole_robot(), SETTINGS, cameras="")
-    assert not re.search(r"budget|\bturns?\b|remaining|time limit|simulated|wait", text, re.I)
+    assert not re.search(
+        r"budget|\bturns?\b|remaining|time limit|simulated|wait",
+        text.replace(GIMBAL_LOCK, ""),
+        re.I,
+    )

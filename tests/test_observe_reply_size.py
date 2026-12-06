@@ -70,7 +70,9 @@ def image_bytes(content: list) -> int:
 
 
 def reply(snapshots: list[list[Frame]], frames: list[Frame]) -> tuple[dict, list]:
-    content = render(Outcome("completed", 75, 5.0), MEASURED, {}, frames, SPEC, snapshots)
+    content = render(
+        Outcome("completed", 75, 5.0), MEASURED, {}, frames, SPEC, snapshots, rotation="euler"
+    )
     return json.loads(content[0].text), content
 
 

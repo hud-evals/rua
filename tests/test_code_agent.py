@@ -17,6 +17,7 @@ from rua.code import read_code_settings
 from rua.code.agent import create_code_agent, overview
 from rua.code.control import manual_text
 from rua.direct.agent import OPENAI_LIMITATION
+from rua.direct.rotation import GIMBAL_LOCK
 
 from .code_rig import CodeWorld, code_env
 from .cube_sim import LIFT_TASK, cube_embodiment
@@ -122,5 +123,5 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
     assert manual_text(read_code_settings({}, {})).strip() in system
     served = str(fake.requests[0]["tools"]) + system
     assert "MANUAL.md" in served
-    assert not re.search(r"budget|\bturns?\b", served, re.I)
+    assert not re.search(r"budget|\bturns?\b", served.replace(GIMBAL_LOCK, ""), re.I)
     assert fake.images_in(fake.requests[len(CELLS)]) == 1

@@ -26,9 +26,10 @@ The full reference, `base_vel + ee_abs`:
 ```python Spec
 import math
 
-from rua.direct import Dim, Part, RobotSpec
+from rua.direct import Axis, Dim, Part, RobotSpec
 
 DEG = math.pi / 180
+AXES = (Axis("fingers", (1.0, 0.0, 0.0)), Axis("jaw", (0.0, 1.0, 0.0)))
 
 SPEC = RobotSpec(
     "mobile_manipulator",
@@ -56,6 +57,7 @@ SPEC = RobotSpec(
                     for axis in ("roll", "pitch", "yaw")
                 ),
             ),
+            AXES,
         ),
         Part("gripper", "grip", (Dim("grip", "1", 0.0, 1.0, max_speed=2.0),)),
     ),

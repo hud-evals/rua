@@ -26,6 +26,7 @@ from rua.direct import (
     read_settings,
 )
 from rua.direct.agent import OPENAI_LIMITATION
+from rua.direct.rotation import GIMBAL_LOCK
 
 from .cube_sim import LIFT_TASK, cube_embodiment
 from .sims import arm_env, cube_sim, filled
@@ -164,6 +165,19 @@ def test_a_claude_agent_keeps_the_images_of_ten_turns() -> None:
     assert agent.config.thinking == {"type": "adaptive"}
 
 
+def test_the_axes_format_refuses_a_spec_without_axes_before_any_turn() -> None:
+    spec = cube_embodiment(axes=False).spec()
+
+    with pytest.raises(ValueError, match=r"rotation.*axes.*arm.*declare.*offsets.*euler"):
+        create_direct_agent(
+            "claude-test",
+            spec=spec,
+            settings=read_settings(dict(rotation="axes")),
+            cameras=CAMERAS,
+            max_turns=5,
+        )
+
+
 def test_motion_frames_triple_the_image_limit() -> None:
     agent = create_direct_agent(
         "claude-test", spec=SPEC, settings=MOTION, cameras=CAMERAS, max_turns=5
@@ -291,7 +305,9 @@ def test_the_prompt_names_no_budget_and_no_time_limit_and_gives_no_example() -> 
         prompt = overview(settings, SPEC)
 
         assert str(SCRIPTED_MAX_TURNS) not in prompt
-        assert not re.search(r"budget|\bturns?\b|limit|remaining|at most", prompt, re.I)
+        assert not re.search(
+            r"budget|\bturns?\b|limit|remaining|at most", prompt.replace(GIMBAL_LOCK, ""), re.I
+        )
         assert "example" not in prompt.lower()
         assert not re.search(r"\bmove\(|\{", prompt)
 
@@ -361,4 +377,4 @@ async def test_the_model_is_served_move_and_done_and_nothing_else(
     names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
     assert names == {"move", "done"}
     served = str(fake.requests[0]["tools"]) + str(fake.requests[0]["system"])
-    assert not re.search(r"budget|\bturns?\b", served, re.I)
+    assert not re.search(r"budget|\bturns?\b", served.replace(GIMBAL_LOCK, ""), re.I)

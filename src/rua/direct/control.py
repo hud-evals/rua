@@ -30,6 +30,7 @@ from jsonschema import ValidationError, validate
 from mcp.types import TextContent
 
 from rua.capabilities import RobotClient
+from rua.direct import rotation
 from rua.direct.cameras import describe_cameras
 from rua.direct.curve import Veto, through, too_fast
 from rua.direct.frames import Frame, FrameHistory
@@ -101,6 +102,8 @@ class _Episode:
 
     # Each part's last setpoint. A call holds what it leaves out here, not at the measured state.
     commands: dict[str, NDArray[np.float64]] = field(default_factory=dict)
+    # Each rotating part's roll, pitch and yaw the first time the episode measured it.
+    origins: dict[str, NDArray[np.float64]] = field(default_factory=dict)
 
 
 class DirectControl:
@@ -150,6 +153,7 @@ class DirectControl:
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
         self.camera_text = describe_cameras(self._obs_space)
         self._spec = self.embodiment.spec()
+        rotation.check(self._spec, self.settings["rotation"])
         self._max_ticks = max(1, math.ceil(self.settings["max_call_s"] * self._rate))
         self._offsets = self._frame_offsets()
 
@@ -187,6 +191,18 @@ class DirectControl:
             await self._serving
         self._serving = None
         self._capability = None
+
+    def origins(
+        self, measured: Mapping[str, NDArray[np.float64]]
+    ) -> dict[str, NDArray[np.float64]]:
+        """Each rotating part's roll, pitch and yaw at the episode's start, taken from
+        ``measured`` the first time the episode asks."""
+        for part in self._spec.parts:
+            if rotation.rotates(part) and part.name not in self._episode.origins:
+                rows = part.rotation
+                assert rows is not None
+                self._episode.origins[part.name] = np.array(measured[part.name])[list(rows)]
+        return self._episode.origins
 
     def begin_episode(self) -> None:
         """Start a new episode: no commands, no frames, an empty recording."""
@@ -304,6 +320,7 @@ class DirectControl:
                 if len(history) == 0:
                     history.push(self._cameras_of(obs))
                 measured = self.embodiment.measure(obs["data"])
+                self.origins(measured)
                 outcome, rows, poses, wanted = self._plan(keyframes, note, obs, measured, invalid)
                 observed: dict[int, dict[str, NDArray[np.uint8]]] = {}
                 watch = None
@@ -368,6 +385,8 @@ class DirectControl:
             frames,
             self._spec,
             snapshots,
+            rotation=self.settings["rotation"],
+            origins=self._episode.origins,
         )
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
@@ -462,6 +481,7 @@ class DirectControl:
             held=held,
             settings=self.settings,
             rate=self._rate,
+            origins=self._episode.origins,
         )
         if isinstance(call, Refusal):
             return Outcome("refused", 0, 0.0, call.reason), nothing, None, frozenset()

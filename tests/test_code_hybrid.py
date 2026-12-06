@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from hud import Run
     from hud.capabilities import MCPClient
 
-HYBRID = read_code_settings({"hybrid": True}, {})
+HYBRID = read_code_settings({"hybrid": True, "rotation": "euler"}, {})
 DOWN = {"roll": 180, "pitch": 0, "yaw": 0}
 ABOVE = {"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}, "gripper": 0.0}
 LOWER = {"t": 1.0, "arm": {"z": 0.05}}

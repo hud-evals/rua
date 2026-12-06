@@ -14,7 +14,7 @@ from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 from PIL import Image
 
-from rua.direct import DirectControl, Settings
+from rua.direct import DirectControl, Settings, read_settings
 
 from .cube_sim import STATE_KEY, CubeSim, Reference, cube_embodiment
 from .sims import ScriptedLLM, arm_env, cube_sim
@@ -83,6 +83,7 @@ async def drive(
     task: Task | None = None,
     cube_xy: list[float] | None = None,
     reference: Reference = "ee_abs",
+    axes: bool = True,
     **build: Any,
 ) -> tuple[ScriptedLLM, Trace]:
     def make() -> Logged:
@@ -90,7 +91,10 @@ async def drive(
         return world.env
 
     agent = ScriptedLLM(*calls)
-    control = world.control = DirectControl(cube_embodiment(reference), settings=settings)
+    control = world.control = DirectControl(
+        cube_embodiment(reference, axes=axes),
+        settings=settings or read_settings({"rotation": "euler"}),
+    )
     async with arm_env(cube_sim(tmp_path, make, reference=reference), control, task) as env:
         args = {"cube_xy": cube_xy} if cube_xy else {}
         trace = await rollout(

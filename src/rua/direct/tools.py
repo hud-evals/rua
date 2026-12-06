@@ -6,6 +6,7 @@ import json
 import math
 from typing import TYPE_CHECKING, Any
 
+from rua.direct import rotation as orientation
 from rua.direct.settings import MAX_OBSERVED
 from rua.direct.spaces import SPACES
 
@@ -46,7 +47,7 @@ def move_schema(spec: RobotSpec, settings: Settings) -> dict[str, Any]:
     """
     keyframe: dict[str, Any] = {
         "type": "object",
-        "properties": {part.name: _part_schema(part) for part in spec.parts},
+        "properties": {part.name: _part_schema(part, settings["rotation"]) for part in spec.parts},
         "additionalProperties": False,
     }
     array: dict[str, Any] = {"type": "array", "minItems": 1, "items": keyframe}
@@ -83,10 +84,10 @@ def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
         "the camera frames.",
         "",
         "Parts:",
-        *part_lines(spec),
+        *part_lines(spec, settings["rotation"]),
         "",
         "Values: " + "; ".join(f"{space} is {MEANING[space]}" for space in _spaces(spec)) + ".",
-        frames_text(spec),
+        frames_text(spec, settings),
         *([cameras] if cameras and settings["describe_cameras"] else []),
         _rules(spec, settings),
         "Example: " + json.dumps(_example(spec, settings)),
@@ -94,12 +95,13 @@ def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
     return "\n".join(lines)
 
 
-def part_lines(spec: RobotSpec) -> list[str]:
-    """One line per part: its name, space, frame, and dimensions with ranges and units."""
+def part_lines(spec: RobotSpec, rotation: str) -> list[str]:
+    """One line per part: its name, space, frame, and dimensions with ranges and units. A
+    part's orientation is listed in the ``rotation`` format."""
     lines = []
     for part in spec.parts:
         frame = "" if part.frame == "none" else f", {part.frame} frame"
-        lines.append(f"- {part.name} ({part.space}{frame}): {_dims(part)}")
+        lines.append(f"- {part.name} ({part.space}{frame}): {_dims(part, rotation)}")
     return lines
 
 
@@ -126,15 +128,23 @@ def motion_text(spec: RobotSpec, step: str = "keyframe") -> str:
     return " ".join(lines)
 
 
-def frames_text(spec: RobotSpec) -> str:
-    """The frames the spec's spaces use, and the units."""
+def frames_text(spec: RobotSpec, settings: Settings) -> str:
+    """The frames the spec's spaces use, how an orientation is given in the ``rotation``
+    format, the gimbal lock paragraph when ``gimbal_note`` is on and the format has
+    angles, and the units."""
+    rotation = settings["rotation"]
     spaces = _spaces(spec)
     frames = []
     if any(SPACES[space].frame == "base" for space in spaces):
-        frames.append(
-            "The base frame is ROS style, with x forward, y left and z up. Roll, pitch and yaw "
-            "rotate about the fixed base axes X, then Y, then Z."
-        )
+        frames.append("The base frame is ROS style, with x forward, y left and z up.")
+        turning = orientation.text(spec, rotation)
+        if turning:
+            frames.append(turning)
+            if settings["gimbal_note"] and rotation != "axes":
+                frames.append(orientation.GIMBAL_LOCK)
+        offset = any(p.space == "ee_delta" and p.rotation is not None for p in spec.parts)
+        if offset and (rotation == "axes" or not turning):
+            frames.append("Roll, pitch and yaw rotate about the fixed base axes X, then Y, then Z.")
     if "base_abs" in spaces or "base_vel" in spaces:
         frames.append("The odom frame is where the base started the episode, fixed in the world.")
     frames.append("Distances are in metres and angles in degrees.")
@@ -174,7 +184,7 @@ def bounds(part: Part, dim: Dim) -> tuple[float, float]:
     return dim.low, dim.high
 
 
-def _part_schema(part: Part) -> dict[str, Any]:
+def _part_schema(part: Part, rotation: str) -> dict[str, Any]:
     if part.space == "grip":
         return {
             "type": ["number", "null"],
@@ -182,7 +192,7 @@ def _part_schema(part: Part) -> dict[str, Any]:
             "maximum": 1,
             "description": f"{part.space}: 0 open, 1 closed",
         }
-    properties = {}
+    properties: dict[str, Any] = {}
     for dim in part.dims:
         low, high = bounds(part, dim)
         properties[dim.name] = {
@@ -191,6 +201,10 @@ def _part_schema(part: Part) -> dict[str, Any]:
             "maximum": round(high, 6),
             "description": _UNITS[dim.unit],
         }
+    if orientation.rotates(part):
+        for name in orientation.ANGLES:
+            del properties[name]
+        properties.update(orientation.properties(part, rotation))
     frame = "" if part.frame == "none" else f", {part.frame} frame"
     return {
         "type": ["object", "null"],
@@ -200,14 +214,19 @@ def _part_schema(part: Part) -> dict[str, Any]:
     }
 
 
-def _dims(part: Part) -> str:
+def _dims(part: Part, rotation: str) -> str:
     if part.space == "grip":
         return "a bare number from 0 (open) to 1 (closed)"
+    arrows = rotation == "axes" and orientation.rotates(part)
     out = []
     for dim in part.dims:
+        if arrows and dim.name in orientation.ANGLES:
+            continue
         low, high = bounds(part, dim)
         unit = f" {_UNITS[dim.unit]}" if _UNITS[dim.unit] else ""
         out.append(f"{dim.name} [{low:.4g}, {high:.4g}]{unit}")
+    if arrows:
+        out.append(orientation.dims_text(part))
     return ", ".join(out)
 
 

@@ -13,6 +13,7 @@ import numpy as np
 from mcp.types import ImageContent, TextContent
 from PIL import Image
 
+from rua.direct import rotation as orientation
 from rua.orientation import euler_to_xyzw, xyzw_to_matrix
 
 if TYPE_CHECKING:
@@ -76,6 +77,9 @@ def render(
     frames: Sequence[Frame],
     spec: RobotSpec,
     observed: Sequence[Sequence[Frame]] = (),
+    *,
+    rotation: str,
+    origins: Mapping[str, NDArray[np.float64]] | None = None,
 ) -> Content:
     """The reply: a JSON body with the status and every part's measured state, then each
     camera frame after its caption, oldest first. The parts the call named carry their gap to
@@ -84,7 +88,10 @@ def render(
     ``observed`` are the observed keyframes' snapshots, each every camera at one tick, oldest
     first. They are JPEG, scaled down together until the reply's images fit
     ``REPLY_IMAGE_BUDGET``. When even the smallest scale does not fit, no snapshot is shown and
-    the status is ``observe_failed``, with the reason."""
+    the status is ``observe_failed``, with the reason.
+
+    An ``ee_abs`` part's orientation is shown in the ``rotation`` format, the ``offsets`` format
+    from each part's roll, pitch and yaw in ``origins`` at the episode's start."""
     images = [_Image(frame, _png(frame.pixels), "image/png", "") for frame in frames]
     status, reason = outcome.status, outcome.reason
     if observed:
@@ -104,7 +111,7 @@ def render(
     if reason is not None:
         body["reason"] = reason
     if outcome.blocked is not None:
-        body["blocked"] = _blocked(outcome.blocked, spec)
+        body["blocked"] = _blocked(outcome.blocked, spec, rotation, origins or {})
     if outcome.settle is not None:
         body["settle"] = outcome.settle
     body["elapsed_s"] = round(outcome.seconds, 2)
@@ -113,7 +120,9 @@ def render(
     parts: dict[str, Any] = {}
     for part in spec.parts:
         entry: dict[str, Any] = {} if part.frame == "none" else {"frame": part.frame}
-        entry[_VALUES[part.space]] = _values(part, measured[part.name])
+        entry[_VALUES[part.space]] = _values(
+            part, measured[part.name], rotation, (origins or {}).get(part.name)
+        )
         entry.update(report.get(part.name, {}))
         if part.name in outcome.named and part.name in targets:
             entry["gap"] = _gap(part, targets[part.name], measured[part.name])
@@ -129,9 +138,11 @@ def render(
     return content
 
 
-def _blocked(blocked: Blocked, spec: RobotSpec) -> dict[str, Any]:
-    """The veto's structured cause: where on the path, the joint at its limit, and the signed
-    miss and the pose reached on the part's dimensions."""
+def _blocked(
+    blocked: Blocked, spec: RobotSpec, rotation: str, origins: Mapping[str, NDArray[np.float64]]
+) -> dict[str, Any]:
+    """The veto's structured cause: where on the path, the joint at its limit, the signed miss of
+    each linear dimension, the orientation miss as an angle, and the pose reached."""
     part = next((part for part in spec.parts if part.name == blocked.part), None)
     if part is None:
         raise ValueError(
@@ -146,11 +157,23 @@ def _blocked(blocked: Blocked, spec: RobotSpec) -> dict[str, Any]:
     }
     if blocked.joint is not None:
         out["joint"] = _joint(blocked.joint)
-    out["miss"] = {
-        dim.name: _show(dim, _diff(dim, goal, now))
+    miss = [
+        _diff(dim, goal, now)
         for dim, goal, now in zip(part.dims, blocked.target, blocked.reached, strict=True)
+    ]
+    out["miss"] = {
+        dim.name: _show(dim, value)
+        for dim, value in zip(part.dims, miss, strict=True)
+        if not (orientation.rotates(part) and dim.name in orientation.ANGLES)
     }
-    out["reached"] = _values(part, blocked.reached)
+    if orientation.rotates(part):
+        out["miss"]["rot_deg"] = round(
+            math.degrees(
+                _rotation_gap(part, blocked.target, blocked.reached, [abs(m) for m in miss])
+            ),
+            1,
+        )
+    out["reached"] = _values(part, blocked.reached, rotation, origins.get(part.name))
     return out
 
 
@@ -197,11 +220,18 @@ def _caption(frame: Frame, size: str = "") -> str:
     return f"camera {frame.camera} at {frame.offset_s:.2f} s:"
 
 
-def _values(part: Part, vector: NDArray[np.float64]) -> dict[str, float] | float:
-    shown = {
-        dim.name: _show(dim, _wrap(float(value)) if dim.wraps else float(value))
-        for dim, value in zip(part.dims, vector, strict=True)
-    }
+def _values(
+    part: Part, vector: NDArray[np.float64], fmt: str, origin: NDArray[np.float64] | None
+) -> dict[str, Any] | float:
+    turns = orientation.rotates(part)
+    shown: dict[str, Any] = {}
+    for dim, value in zip(part.dims, vector, strict=True):
+        if not (turns and dim.name in orientation.ANGLES):
+            shown[dim.name] = _show(dim, _wrap(float(value)) if dim.wraps else float(value))
+    if turns:
+        rows = part.rotation
+        assert rows is not None
+        shown.update(orientation.show(part, fmt, vector[list(rows)], origin))
     return shown["grip"] if part.space == "grip" else shown
 
 

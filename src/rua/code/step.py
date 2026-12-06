@@ -169,7 +169,14 @@ class Stepper:
         spec, rate = control._spec, control.rate  # noqa: SLF001
         per_tick = {**control.settings, "path_density": "per_tick"}
         call = parse(
-            [targets], None, spec=spec, start=previous, held=previous, settings=per_tick, rate=rate
+            [targets],
+            None,
+            spec=spec,
+            start=previous,
+            held=previous,
+            settings=per_tick,
+            rate=rate,
+            origins=control.origins(measured),
         )
         if isinstance(call, Refusal):
             raise wire.RequestError("Refused", re.sub(r"^keyframe 1: ", "", call.reason))

@@ -13,6 +13,7 @@ from hud.agents import create_agent
 from hud.types import AgentType
 from hud.utils.gateway import resolve_gateway_model
 
+from rua.direct import rotation
 from rua.direct.settings import MAX_OBSERVED, read_settings
 from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
 
@@ -40,8 +41,9 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         "are always in the one space its line below states, so a call never names a space.",
         _path(settings, spec),
         "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
-        "This robot's parts, with each dimension's range and unit:\n" + "\n".join(part_lines(spec)),
-        frames_text(spec),
+        "This robot's parts, with each dimension's range and unit:\n"
+        + "\n".join(part_lines(spec, settings["rotation"])),
+        frames_text(spec, settings),
         _reply(settings),
         "A call that is refused or vetoed does not move the robot, and its reply says why. Read "
         "the reason and plan again.",
@@ -96,6 +98,7 @@ def create_direct_agent(
         raise ValueError("image_turns must be at least 1, or None to keep every image")
     agent_type = _agent_type(model)
     settings = read_settings(settings)
+    rotation.check(spec, settings["rotation"])
     options: dict[str, Any] = {"system_prompt": overview(settings, spec), "max_steps": max_turns}
     if image_turns is not None:
         if agent_type is not AgentType.CLAUDE:

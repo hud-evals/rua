@@ -25,11 +25,13 @@ The `grip` reference. With `joint_abs` the `hand` part holds the 16 finger joint
 ```python Spec
 import math
 
-from rua.direct import Dim, Part, RobotSpec
+from rua.direct import Axis, Dim, Part, RobotSpec
 
 HAND_SPEED_M_S = 0.9
 WRIST_SPEED_RAD_S = 2.5
 GRIP_SPEED_PER_S = 6.5
+
+AXES = (Axis("palm", (0.0, 0.0, 1.0)), Axis("fingers", (1.0, 0.0, 0.0)))
 
 SPEC = RobotSpec(
     "dexterous_arm",
@@ -46,6 +48,7 @@ SPEC = RobotSpec(
                 Dim("pitch", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
                 Dim("yaw", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
             ),
+            AXES,
         ),
         Part("hand", "grip", (Dim("grip", "1", 0.0, 1.0, GRIP_SPEED_PER_S),)),
     ),
@@ -54,12 +57,14 @@ SPEC = RobotSpec(
 
 ## Example calls
 
+The roll, pitch and yaw in these calls are absolute, which is the `euler` rotation format (`settings={"rotation": "euler"}`). Under the default `offsets` format they are offsets from the orientation the part had when the episode began.
+
 Hover palm down over the ball, close on it, then lift with the arm alone:
 
 ```json move
 {
   "keyframes": [
-    {"t": 2.0, "arm": {"x": 0.45, "y": 0.0, "z": 0.12, "roll": 180, "pitch": 0, "yaw": 0}},
+    {"t": 2.0, "arm": {"x": 0.45, "y": 0.0, "z": 0.12, "roll": 0, "pitch": 90, "yaw": 0}},
     {"t": 3.0, "hand": 0.95},
     {"t": 4.5, "arm": {"z": 0.27}}
   ],

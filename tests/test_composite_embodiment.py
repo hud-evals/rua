@@ -88,8 +88,9 @@ class Stalls:
     """The two contract arms, except that every call stops at its last tick: ``left_arm`` is
     held 4 cm short in z by a wrist joint at its limit."""
 
-    def __init__(self, robot: Composite) -> None:
+    def __init__(self, robot: Composite, short: list[float] | None = None) -> None:
         self.robot = robot
+        self.short = short or [0.0, 0.0, 0.04]
 
     def spec(self) -> RobotSpec:
         return self.robot.spec()
@@ -110,7 +111,7 @@ class Stalls:
             int(curve.keyframes_at(curve.times[last : last + 1])[0]),
             float(curve.times[last]),
             target,
-            target - np.array([0.0, 0.0, 0.04]),
+            target - np.array(self.short),
             joint,
         )
         return Veto("left_arm, keyframe 1: path blocked.", blocked=blocked)
@@ -267,6 +268,40 @@ async def test_a_veto_with_a_cause_reaches_the_agent_as_a_blocked_object() -> No
         "joint": {"name": "joint6", "at": -179.9, "limit": -179.9, "unit": "deg"},
         "miss": {"x": 0.0, "y": 0.0, "z": 0.04},
         "reached": {"x": 0.4, "y": 0.1, "z": 0.26},
+    }
+
+
+async def test_a_blocked_orientation_is_shown_as_an_angle_and_in_the_rotation_format() -> None:
+    names = [
+        f"{arm}.{name}"
+        for arm in ("left", "right")
+        for name in ("ee.x", "ee.y", "ee.z", *(f"ee_euler.r{a}" for a in "xyz"), "gripper")
+    ]
+    start = [0.3, 0.2, 0.2, 0.0, 0.0, 0.0, -1.0]
+    sim = Arm(
+        contract(
+            "ee_abs",
+            [-1.0, -1.0, 0.0, *[-4.0] * 3, -1.0] * 2,
+            [1.0] * 3 + [4.0] * 3 + [1.0] + [1.0] * 7,
+            names,
+        ),
+        [*start, 0.3, -0.2, 0.2, 0.0, 0.0, 0.0, -1.0],
+    )
+    short = [0.0, 0.0, 0.0, math.radians(30), 0.0, 0.0]
+    robot = Stalls(contract_arms(sim.contract, gripper=(-1.0, 1.0), max_speed=SPEED), short)
+    agent = ScriptedLLM(move({"t": 2.0, "left_arm": {"roll": 90}}))
+    async with arm_env(sim, DirectControl(robot)) as env:
+        await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    (body,) = agent.bodies()
+    assert body["blocked"]["miss"] == {"x": 0.0, "y": 0.0, "z": 0.0, "rot_deg": 30.0}
+    assert body["blocked"]["reached"] == {
+        "x": 0.3,
+        "y": 0.2,
+        "z": 0.2,
+        "roll": 60.0,
+        "pitch": 0.0,
+        "yaw": 0.0,
     }
 
 

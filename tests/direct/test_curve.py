@@ -6,8 +6,10 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from rua.direct import SETTINGS, Call, Veto, parse, read_settings, through, too_fast
+from rua.direct import Call, Veto, parse, read_settings, through, too_fast
 from tests.direct.conftest import RATE, arm_spec, base_spec, pose_dims
+
+SETTINGS = read_settings({"rotation": "euler"})
 
 SPEC_PATH = [
     {"t": 1.5, "arm": {"z": 0.25}},
