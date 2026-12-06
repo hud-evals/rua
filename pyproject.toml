@@ -5,7 +5,7 @@ description = "HUD robotics SDK: robot agents, environments and telemetry on the
 readme = "README.md"
 requires-python = ">=3.11, <3.13"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "HUD", email = "founders@hud.ai" }]
 keywords = ["hud", "benchmark", "evaluation", "robotics", "agents"]
 classifiers = [
@@ -60,7 +60,7 @@ path = "src/rua/__init__.py"
 packages = ["src/rua"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/rua", "tests", "README.md", "LICENSE", "pyproject.toml"]
+include = ["src/rua", "tests", "README.md", "LICENSE", "NOTICE", "pyproject.toml"]
 
 [tool.ruff]
 target-version = "py311"
