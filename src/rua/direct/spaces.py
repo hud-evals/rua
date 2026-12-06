@@ -83,7 +83,8 @@ class Dim:
 
     A position dimension needs ``max_speed``; its ``max_accel`` is optional. A velocity dimension
     needs ``max_accel``, the limit on how fast its value changes; its range caps the speed.
-    Infinity leaves a limit unchecked.
+    Infinity leaves a limit unchecked. A grip dimension needs no limit: its jaws move at their
+    own rate and a call is never vetoed for how fast it closes them.
 
     Each limit is the fastest speed the sim's controller can actually follow. If nobody has
     measured that, use the robot's rated joint speed. Never a cautious comfort value: a slow
@@ -180,12 +181,14 @@ class RobotSpec:
     """The parts of a robot, fixed for the run. The shown reference says how it is commanded.
 
     The curve, the vetoes and settle run on one flat vector with a column per (part, dimension)
-    in part order. ``split`` and ``flatten`` convert between it and ``{part: values}``.
+    in part order. ``split`` and ``flatten`` convert between it and ``{part: values}``. ``name``
+    is how the prompt introduces the robot to the agent, such as ``"Name (two arms)"``.
     """
 
     robot_class: str
     reference: str
     parts: tuple[Part, ...]
+    name: str | None = None
 
     def __post_init__(self) -> None:
         if self.robot_class not in CLASSES:
@@ -203,7 +206,8 @@ class RobotSpec:
             if part.space == "grip" and dims != ["grip"]:
                 raise ValueError(f"{part.name}: a grip part has exactly one dimension, grip")
             limit = "max_accel" if SPACES[part.space].velocity else "max_speed"
-            if unlimited := [d.name for d in part.dims if math.isinf(getattr(d, limit))]:
+            unlimited = [d.name for d in part.dims if math.isinf(getattr(d, limit))]
+            if unlimited and part.space != "grip":
                 raise ValueError(f"{part.name}: {unlimited} need a finite {limit}")
             if part.axes is not None:
                 _check_axes(part)
