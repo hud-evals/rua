@@ -10,6 +10,7 @@ from hud.agents.openai.tools.strict_schema import ensure_strict_json_schema
 from jsonschema import ValidationError, validate
 
 from rua.direct import SETTINGS, Dim, Part, RobotSpec, read_settings
+from rua.direct.agent import overview
 from rua.direct.rotation import GIMBAL_LOCK
 from rua.direct.tools import describe, move_schema
 from tests.direct.conftest import arm_spec, base_spec
@@ -110,6 +111,16 @@ def test_observe_is_in_the_schema_and_description_only_when_observe_is_on(spec):
     assert "give rows with only observe" in describe(
         spec, read_settings(dict(path_density="per_tick", observe=True)), cameras=""
     )
+
+
+def test_a_pause_does_not_promise_that_a_velocity_part_stops():
+    base = base_spec()
+    prompt = overview(SETTINGS, base, max_turns=5)
+    tool = describe(base, SETTINGS, cameras="")
+
+    assert "holds the whole robot" not in prompt
+    assert "holds the robot still" not in tool
+    assert "command 0 to stop it" in prompt
 
 
 def test_a_per_tick_description_promises_no_easing_at_a_t(spec):

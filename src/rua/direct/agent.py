@@ -14,6 +14,7 @@ from hud.utils.gateway import resolve_gateway_model
 
 from rua.direct import rotation
 from rua.direct.settings import MAX_OBSERVED, read_settings
+from rua.direct.spaces import SPACES
 from rua.direct.tools import (
     TAKES,
     frames_text,
@@ -200,9 +201,10 @@ def _holding(settings: Settings, spec: RobotSpec) -> str:
     if examples:
         text += f" For example, {', and '.join(examples)}."
     text += " The world is paused between calls: time passes only while a call plays."
+    moving = any(SPACES[part.space].velocity for part in spec.parts)
     if settings["path_density"] == "keyframes":
         text += (
-            ' To pause, send a keyframe that names nothing: [{"t": 2}] holds the whole robot '
+            ' To pause, send a keyframe that names nothing: [{"t": 2}] holds every position part '
             "still for 2 s, then shows you the cameras. Inside a call, a part that a keyframe "
             "leaves out stays at its previous value through that keyframe's time."
         )
@@ -211,6 +213,8 @@ def _holding(settings: Settings, spec: RobotSpec) -> str:
             " To pause, send rows that name nothing. Inside a call, a part that a row leaves "
             "out stays at its previous value through that row."
         )
+    if moving:
+        text += " A velocity part keeps moving while you pause: command 0 to stop it."
     return text
 
 

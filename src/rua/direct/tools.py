@@ -318,7 +318,7 @@ def _rules(spec: RobotSpec, settings: Settings) -> str:
             "t is above 0 and increases. A call takes up to "
             f"{settings['max_keyframes']} keyframes and at most {settings['max_call_s']:g} s of "
             "motion. A part or dimension left out or null keeps its last command, and a keyframe "
-            "that names nothing holds the robot still."
+            "that names nothing holds every position part still."
         ]
     else:
         rules = [
