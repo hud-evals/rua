@@ -236,8 +236,9 @@ def _replies(settings: Settings, spec: RobotSpec, step: str) -> str:
     if "ee_abs" in spaces or "ee_delta" in spaces:
         lines.append(
             "- stopped_short: the call played, but a hand ended well short of its target. "
-            "Something stopped it, such as the table, an object or another arm. most_along in "
-            "its gap names the axis it missed most along."
+            "Something stopped it, such as the table, an object or another arm. When it missed in "
+            "position, most_along in its gap names the axis it missed most along; rot_deg shows "
+            "an orientation miss."
         )
     lines += [
         f"- cut_short: a call plays at most {limit} s, so a call with {step}s past {limit} s "
