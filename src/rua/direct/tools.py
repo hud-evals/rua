@@ -100,7 +100,7 @@ def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
         frames_text(spec, settings),
         "",
         "How the motion is computed",
-        path_text(spec),
+        path_text(spec) if settings["path_density"] == "keyframes" else motion_text(spec, "row"),
         "",
         "Rules",
         _rules(spec, settings),

@@ -112,6 +112,15 @@ def test_observe_is_in_the_schema_and_description_only_when_observe_is_on(spec):
     )
 
 
+def test_a_per_tick_description_promises_no_easing_at_a_t(spec):
+    keyframes = describe(spec, SETTINGS, cameras="")
+    rows = describe(spec, read_settings(dict(path_density="per_tick")), cameras="")
+
+    assert "easing in and out" in keyframes
+    assert "easing in and out" not in rows
+    assert "at its t" not in rows
+
+
 def test_an_out_of_range_value_names_its_path(spec):
     call = {"keyframes": [{"t": 1}, {"t": 2, "arm": {"x": 0.95}}]}
     with pytest.raises(ValidationError) as caught:

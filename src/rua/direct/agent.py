@@ -105,7 +105,7 @@ def create_direct_agent(
 ) -> GatewayAgent:
     """A HUD gateway agent with the direct-control prompt, a turn cap and an image horizon.
 
-    ``max_turns`` caps the model's turns. The prompt never mentions it. ``image_turns`` keeps
+    ``max_turns`` caps the model's turns, and the prompt states it. ``image_turns`` keeps
     the images of that many recent turns and replaces older ones with a text stub. Every text
     block stays. The limit counts images, as many as ``image_turns`` replies carry at most:
     ``cameras`` times the ``frame_history`` frames plus, with ``observe`` on, a snapshot of every
