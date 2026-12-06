@@ -16,7 +16,19 @@ from hud import Task
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.direct import SETTINGS, Call, Dim, DirectControl, Part, RobotSpec, Veto, parse, through
+from rua.direct import (
+    SETTINGS,
+    Blocked,
+    BlockingJoint,
+    Call,
+    Dim,
+    DirectControl,
+    Part,
+    RobotSpec,
+    Veto,
+    parse,
+    through,
+)
 from rua.embodiments.collision import HandClearance
 from rua.embodiments.composite import Composite, contract_arms
 from rua.embodiments.contract import ContractEmbodiment
@@ -70,6 +82,38 @@ class Jammed:
 
     def realize(self, curve: Any, measured: Any) -> Veto:
         return Veto("the fingers are jammed", 1.5)
+
+
+class Stalls:
+    """The two contract arms, except that every call stops at its last tick: ``left_arm`` is
+    held 4 cm short in z by a wrist joint at its limit."""
+
+    def __init__(self, robot: Composite) -> None:
+        self.robot = robot
+
+    def spec(self) -> RobotSpec:
+        return self.robot.spec()
+
+    def measure(self, state: Any) -> Any:
+        return self.robot.measure(state)
+
+    def report(self, state: Any) -> Any:
+        return self.robot.report(state)
+
+    def realize(self, curve: Any, measured: Any) -> Veto:
+        last = len(curve.times) - 1
+        target = curve.poses[last, self.spec().slices["left_arm"]]
+        joint = BlockingJoint("joint6", -math.radians(179.9), -math.radians(179.9), "rad")
+        blocked = Blocked(
+            "path_blocked",
+            "left_arm",
+            int(curve.keyframes_at(curve.times[last : last + 1])[0]),
+            float(curve.times[last]),
+            target,
+            target - np.array([0.0, 0.0, 0.04]),
+            joint,
+        )
+        return Veto("left_arm, keyframe 1: path blocked.", blocked=blocked)
 
 
 def test_two_contract_arms_give_an_arm_and_a_hand_per_side_in_the_order_given() -> None:
@@ -157,6 +201,21 @@ def test_a_veto_naming_no_part_is_prefixed_with_its_member_and_keeps_its_time() 
     assert veto == Veto("left: the fingers are jammed", 1.5)
 
 
+def test_a_member_veto_with_a_cause_keeps_it_under_the_composite_part_name() -> None:
+    blocked = Blocked("unreachable", "gripper", 1, 0.5, np.zeros(1), np.ones(1))
+
+    class Stalled(Jammed):
+        def realize(self, curve: Any, measured: Any) -> Veto:
+            return Veto("gripper, keyframe 1: stalled", blocked=blocked)
+
+    robot = Composite({"left": Stalled(), "right": Jammed()}, columns={"left": [0], "right": [1]})
+
+    veto = plan(robot, np.zeros(2), {"t": 1.0, "left_hand": 1.0})
+
+    assert isinstance(veto, Veto) and veto.blocked is not None
+    assert (veto.reason, veto.blocked.part) == ("left_hand, keyframe 1: stalled", "left_hand")
+
+
 def test_members_need_two_or_more_and_columns_that_cover_the_action_once() -> None:
     with pytest.raises(ValueError, match="at least two"):
         Composite({"left": Jammed()}, columns={"left": [0]})
@@ -183,6 +242,32 @@ async def drive(*calls: Any, **options: Any) -> tuple[Arm, ScriptedLLM]:
     async with arm_env(sim, DirectControl(robot)) as env:
         await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
     return sim, agent
+
+
+async def test_a_veto_with_a_cause_reaches_the_agent_as_a_blocked_object() -> None:
+    names = [
+        f"{arm}.{name}" for arm in ("left", "right") for name in ("ee.x", "ee.y", "ee.z", "gripper")
+    ]
+    sim = Arm(
+        contract("ee_abs", [-1.0, -1.0, 0.0, -1.0] * 2, [1.0] * 8, names),
+        [0.3, 0.2, 0.2, -1.0, 0.3, -0.2, 0.2, -1.0],
+    )
+    robot = Stalls(contract_arms(sim.contract, gripper=(-1.0, 1.0), max_speed=SPEED))
+    agent = ScriptedLLM(move({"t": 2.0, "left_arm": {"x": 0.4, "y": 0.1, "z": 0.3}}))
+    async with arm_env(sim, DirectControl(robot)) as env:
+        await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    (body,) = agent.bodies()
+    assert (body["status"], body["steps"], sim.actions) == ("vetoed", 0, [])
+    assert body["blocked"] == {
+        "kind": "path_blocked",
+        "part": "left_arm",
+        "keyframe": 1,
+        "t": 2.0,
+        "joint": {"name": "joint6", "at": -179.9, "limit": -179.9, "unit": "deg"},
+        "miss": {"x": 0.0, "y": 0.0, "z": 0.04},
+        "reached": {"x": 0.4, "y": 0.1, "z": 0.26},
+    }
 
 
 async def test_one_keyframe_moves_both_arms_and_hands_and_the_reply_has_every_part() -> None:

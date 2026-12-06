@@ -5,7 +5,7 @@ from __future__ import annotations
 import itertools
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
@@ -56,11 +56,40 @@ class Curve:
 
 
 @dataclass(frozen=True)
+class BlockingJoint:
+    """A joint held at its limit. ``unit`` is ``rad`` or ``m``."""
+
+    name: str
+    value: float
+    limit: float
+    unit: Literal["rad", "m"]
+
+
+@dataclass(frozen=True)
+class Blocked:
+    """Where a hand path stopped being followable, on one part's dimensions.
+
+    ``path_blocked`` means the pose at ``t`` is reachable in another configuration but not
+    continuously from the current one. ``unreachable`` means no configuration was found.
+    ``target`` is the setpoint at ``t`` and ``reached`` the closest the part got to it.
+    """
+
+    kind: Literal["path_blocked", "unreachable"]
+    part: str
+    keyframe: int
+    t: float
+    target: NDArray[np.float64]
+    reached: NDArray[np.float64]
+    joint: BlockingJoint | None = None
+
+
+@dataclass(frozen=True)
 class Veto:
     """An unsafe call. Nothing plays and the agent replans."""
 
     reason: str
     min_duration_s: float | None = None
+    blocked: Blocked | None = None
 
 
 def through(

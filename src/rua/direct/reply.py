@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
+    from rua.direct.curve import Blocked, BlockingJoint
     from rua.direct.frames import Frame
     from rua.direct.settle import Verdict
     from rua.direct.spaces import Dim, Part, RobotSpec, SpaceKind
@@ -65,6 +66,7 @@ class Outcome:
     named: frozenset[str] = field(default_factory=frozenset)
     target: NDArray[np.float64] | None = None
     settle: Verdict | None = None
+    blocked: Blocked | None = None
 
 
 def render(
@@ -101,6 +103,8 @@ def render(
     body: dict[str, Any] = {"status": status}
     if reason is not None:
         body["reason"] = reason
+    if outcome.blocked is not None:
+        body["blocked"] = _blocked(outcome.blocked, spec)
     if outcome.settle is not None:
         body["settle"] = outcome.settle
     body["elapsed_s"] = round(outcome.seconds, 2)
@@ -123,6 +127,42 @@ def render(
         content.append(TextContent(type="text", text=_caption(image.frame, image.size)))
         content.append(ImageContent(type="image", data=image.data, mime_type=image.mime))
     return content
+
+
+def _blocked(blocked: Blocked, spec: RobotSpec) -> dict[str, Any]:
+    """The veto's structured cause: where on the path, the joint at its limit, and the signed
+    miss and the pose reached on the part's dimensions."""
+    part = next((part for part in spec.parts if part.name == blocked.part), None)
+    if part is None:
+        raise ValueError(
+            f"a veto names the part {blocked.part!r}, the robot's parts are "
+            f"{[part.name for part in spec.parts]}"
+        )
+    out: dict[str, Any] = {
+        "kind": blocked.kind,
+        "part": blocked.part,
+        "keyframe": blocked.keyframe,
+        "t": round(blocked.t, 2),
+    }
+    if blocked.joint is not None:
+        out["joint"] = _joint(blocked.joint)
+    out["miss"] = {
+        dim.name: _show(dim, _diff(dim, goal, now))
+        for dim, goal, now in zip(part.dims, blocked.target, blocked.reached, strict=True)
+    }
+    out["reached"] = _values(part, blocked.reached)
+    return out
+
+
+def _joint(joint: BlockingJoint) -> dict[str, Any]:
+    angle = joint.unit == "rad"
+    places = _PLACES[joint.unit]
+    return {
+        "name": joint.name,
+        "at": round(math.degrees(joint.value) if angle else joint.value, places) + 0.0,
+        "limit": round(math.degrees(joint.limit) if angle else joint.limit, places) + 0.0,
+        "unit": "deg" if angle else "m",
+    }
 
 
 def _encode_snapshots(snapshots: Sequence[Sequence[Frame]], spent: int) -> list[_Image] | None:

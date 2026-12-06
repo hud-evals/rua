@@ -49,6 +49,14 @@ A reply opens with a JSON block, then a caption and an image per camera. By defa
 
 `status` is `completed`, `cut_short`, `refused`, `vetoed` or `ended`. `reason` is set on a refusal or veto. Each part reports its measured state, and the gap to its target when the call named it. Readouts of something no part commands go under `state`.
 
+A veto for a hand path that cannot be followed adds a `blocked` object, when the embodiment can say why:
+
+```json
+{"status": "vetoed", "reason": "left_arm, keyframe 1 at t=0.12 s: path blocked. joint6 is at its -179.9 deg limit, 4.1 deg of roll short.", "blocked": {"kind": "path_blocked", "part": "left_arm", "keyframe": 1, "t": 0.12, "joint": {"name": "joint6", "at": -179.9, "limit": -179.9, "unit": "deg"}, "miss": {"x": 0.0, "y": 0.0, "z": 0.0, "roll": -4.1, "pitch": 0.0, "yaw": 0.0}, "reached": {"x": 0.3, "y": 0.2, "z": 0.2, "roll": -180.0, "pitch": 0.0, "yaw": 0.0}}, "elapsed_s": 0.0, "steps": 0}
+```
+
+`kind` is `path_blocked` when the pose at `t` is reachable in another configuration but not continuously from the current one, and `unreachable` when none was found. `part`, `keyframe` and `t` say where on the path it stopped. `joint` is the joint held at its limit, left out when no single joint is. `miss` is the signed gap per dimension, target minus reached, and `reached` is the closest the part got at `t`: where the path stopped, not a pose to aim for. Contract embodiments have no model of the arm and never set it.
+
 | Case | Result |
 |------|--------|
 | Bad call: an unknown part or dimension, a value outside the schema's range, a missing or non-increasing `t`, more than `max_keyframes` keyframes | Refused with a JSON reply and the camera frames, not a tool error. Nothing plays and the robot holds. The reason names the part and keyframe. |
@@ -80,7 +88,7 @@ An **embodiment** is the one object that knows a robot. `DirectControl(embodimen
 | `spec()` | Returns the `RobotSpec`: the parts and the space each is commanded in. |
 | `measure(state)` | Returns each part's value in its own dimensions, from an observation's state. |
 | `report(state)` | Returns extra readouts per part, such as a hand pose for an arm commanded in joints. |
-| `realize(curve, measured)` | Returns the controller rows for the whole robot, or the first `Veto`. |
+| `realize(curve, measured)` | Returns the controller rows for the whole robot, or the first `Veto`. A veto may carry a `Blocked` cause: kind, part, keyframe and time, the blocking joint, the target and the pose reached. |
 
 Values are in metres, radians and a grip from 0 open to 1 closed. rua ships two embodiments.
 
