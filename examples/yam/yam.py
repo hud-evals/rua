@@ -416,7 +416,7 @@ def _hand(space: Reference, mount: NDArray[np.float64] | None) -> Part:
             Dim("pitch", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
             Dim("yaw", "rad", -math.pi, math.pi, WRIST_SPEED_RAD_S, wraps=True),
         ),
-        HAND_AXES,
+        HAND_AXES if space == "ee_abs" else None,
     )
 
 
