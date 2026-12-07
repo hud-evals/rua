@@ -8,7 +8,7 @@ the controller was sent and what the agent was told.
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import pytest
@@ -88,9 +88,15 @@ class Stalls:
     """The two contract arms, except that every call stops at its last tick: ``left_arm`` is
     held 4 cm short in z by a wrist joint at its limit."""
 
-    def __init__(self, robot: Composite, short: list[float] | None = None) -> None:
+    def __init__(
+        self,
+        robot: Composite,
+        short: list[float] | None = None,
+        kind: Literal["path_blocked", "unreachable"] = "path_blocked",
+    ) -> None:
         self.robot = robot
         self.short = short or [0.0, 0.0, 0.04]
+        self.kind = kind
 
     def spec(self) -> RobotSpec:
         return self.robot.spec()
@@ -106,7 +112,7 @@ class Stalls:
         target = curve.poses[last, self.spec().slices["left_arm"]]
         joint = BlockingJoint("joint6", -math.radians(179.9), -math.radians(179.9), "rad")
         blocked = Blocked(
-            "path_blocked",
+            self.kind,
             "left_arm",
             int(curve.keyframes_at(curve.times[last : last + 1])[0]),
             float(curve.times[last]),
@@ -114,7 +120,7 @@ class Stalls:
             target - np.array(self.short),
             joint,
         )
-        return Veto("left_arm, keyframe 1: path blocked.", blocked=blocked)
+        return Veto("", blocked=blocked)
 
 
 def test_two_contract_arms_give_an_arm_and_a_hand_per_side_in_the_order_given() -> None:
@@ -207,14 +213,14 @@ def test_a_member_veto_with_a_cause_keeps_it_under_the_composite_part_name() -> 
 
     class Stalled(Jammed):
         def realize(self, curve: Any, measured: Any) -> Veto:
-            return Veto("gripper, keyframe 1: stalled", blocked=blocked)
+            return Veto("", blocked=blocked)
 
     robot = Composite({"left": Stalled(), "right": Jammed()}, columns={"left": [0], "right": [1]})
 
     veto = plan(robot, np.zeros(2), {"t": 1.0, "left_hand": 1.0})
 
     assert isinstance(veto, Veto) and veto.blocked is not None
-    assert (veto.reason, veto.blocked.part) == ("left_hand, keyframe 1: stalled", "left_hand")
+    assert (veto.reason, veto.blocked.part) == ("", "left_hand")
 
 
 def test_members_need_two_or_more_and_columns_that_cover_the_action_once() -> None:
@@ -269,6 +275,33 @@ async def test_a_veto_with_a_cause_reaches_the_agent_as_a_blocked_object() -> No
         "miss": {"x": 0.0, "y": 0.0, "z": 0.04},
         "reached": {"x": 0.4, "y": 0.1, "z": 0.26},
     }
+    assert body["reason"] == (
+        "left_arm, keyframe 1 at t=2.00 s: refused. On this move the hand only gets to "
+        "x=0.4, y=0.1, z=0.26, 40 mm short. The arm could hold the target in another posture, "
+        "but not by moving straight from this one."
+    )
+
+
+async def test_a_blocked_pose_no_posture_reaches_says_so_in_the_reason() -> None:
+    names = [
+        f"{arm}.{name}" for arm in ("left", "right") for name in ("ee.x", "ee.y", "ee.z", "gripper")
+    ]
+    sim = Arm(
+        contract("ee_abs", [-1.0, -1.0, 0.0, -1.0] * 2, [1.0] * 8, names),
+        [0.3, 0.2, 0.2, -1.0, 0.3, -0.2, 0.2, -1.0],
+    )
+    base = contract_arms(sim.contract, gripper=(-1.0, 1.0), max_speed=SPEED)
+    robot = Stalls(base, kind="unreachable")
+    agent = ScriptedLLM(move({"t": 2.0, "left_arm": {"x": 0.4, "y": 0.1, "z": 0.3}}))
+    async with arm_env(sim, DirectControl(robot)) as env:
+        await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    (body,) = agent.bodies()
+    assert body["blocked"]["kind"] == "unreachable"
+    assert body["reason"] == (
+        "left_arm, keyframe 1 at t=2.00 s: refused. On this move the hand only gets to "
+        "x=0.4, y=0.1, z=0.26, 40 mm short. No arm posture reaches the target."
+    )
 
 
 async def test_a_blocked_orientation_is_shown_as_an_angle_and_in_the_rotation_format() -> None:
@@ -303,6 +336,11 @@ async def test_a_blocked_orientation_is_shown_as_an_angle_and_in_the_rotation_fo
         "pitch": 0.0,
         "yaw": 0.0,
     }
+    assert body["reason"] == (
+        "left_arm, keyframe 1 at t=2.00 s: refused. On this move the hand only gets to "
+        "x=0.3, y=0.2, z=0.2, roll=60.0, pitch=0.0, yaw=0.0, 0 mm and 30.0° short. The arm "
+        "could hold the target in another posture, but not by moving straight from this one."
+    )
 
 
 async def test_one_keyframe_moves_both_arms_and_hands_and_the_reply_has_every_part() -> None:

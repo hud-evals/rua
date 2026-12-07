@@ -238,7 +238,7 @@ def test_a_hand_pose_found_along_a_ramp_where_a_single_jump_stalls() -> None:
     assert miss(chain, joints, pose) < TOLERANCE.position_m
 
 
-def test_a_blocked_veto_names_the_joint_and_the_other_arm_posture() -> None:
+def test_a_blocked_veto_names_the_joint_and_where_it_stopped() -> None:
     chain = planar(0.3, low=-3.14, high=3.14)
     targets = np.array([chain.fk(np.array([angle])) for angle in np.linspace(-3.1, -3.4, 30)])
     stalled = follow(chain, targets, np.array([-3.1]))
@@ -254,12 +254,9 @@ def test_a_blocked_veto_names_the_joint_and_the_other_arm_posture() -> None:
     assert veto.blocked.joint is not None
     assert (veto.blocked.joint.name, veto.blocked.joint.unit) == ("j1", "rad")
     assert veto.blocked.joint.limit == pytest.approx(-3.14)
-    assert "arm, keyframe 2 at t=1.50 s: path blocked" in veto.reason
-    assert "j1 is held at its -179.9 deg limit" in veto.reason
-    assert "another arm configuration" in veto.reason
 
 
-def test_a_blocked_veto_for_a_pose_no_posture_reaches_says_how_far_short() -> None:
+def test_a_blocked_veto_for_a_pose_no_posture_reaches_is_unreachable() -> None:
     chain = planar(0.3, 0.2)
     stalled = follow(chain, along_x(0.9, 0.9, 1), np.array([0.3, 0.3]))
     assert isinstance(stalled, Stalled)
@@ -267,8 +264,7 @@ def test_a_blocked_veto_for_a_pose_no_posture_reaches_says_how_far_short() -> No
     veto = blocked_veto(chain, stalled, "left_arm", 1, 0.0, np.zeros(6), np.zeros(6))
 
     assert veto.blocked is not None and veto.blocked.kind == "unreachable"
-    assert veto.reason.startswith("left_arm, keyframe 1 at t=0.00 s: pose unreachable.")
-    assert f"{np.linalg.norm(stalled.error[:3]) * 1000:.0f} mm and" in veto.reason
+    assert veto.blocked.joint is None
 
 
 def test_a_blocked_veto_gives_a_prismatic_limit_in_metres() -> None:
@@ -279,4 +275,3 @@ def test_a_blocked_veto_gives_a_prismatic_limit_in_metres() -> None:
 
     assert veto.blocked is not None and veto.blocked.joint is not None
     assert (veto.blocked.joint.unit, veto.blocked.joint.limit) == ("m", 0.4)
-    assert "slide is held at its 0.400 m limit" in veto.reason

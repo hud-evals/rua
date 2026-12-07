@@ -85,7 +85,11 @@ class Blocked:
 
 @dataclass(frozen=True)
 class Veto:
-    """An unsafe call. Nothing plays and the agent replans."""
+    """An unsafe call. Nothing plays and the agent replans.
+
+    ``reason`` is empty when ``blocked`` is set: ``veto_reason`` words a blocked veto from its
+    cause, in the agent's rotation format.
+    """
 
     reason: str
     min_duration_s: float | None = None

@@ -127,11 +127,6 @@ _SEARCH_SEEDS = 16
 _RAMP_STEPS = 40
 _ANOTHER_CONFIGURATION_RAD = 0.1
 
-_ANOTHER_WAY = (
-    "The pose is reachable in another arm configuration: add a keyframe at an intermediate pose "
-    "so the arm changes configuration on the way."
-)
-
 
 def urdf_origin(xyz: tuple[float, float, float], rpy: tuple[float, float, float]) -> Matrix:
     """A URDF ``<origin>`` as a 4 by 4 transform."""
@@ -225,11 +220,12 @@ def blocked_veto(
     target: NDArray[np.float64],
     reached: NDArray[np.float64],
 ) -> Veto:
-    """A veto naming where the path stopped and why.
+    """A veto whose ``Blocked`` cause says where the path stopped and why.
 
-    It names the joint held at its limit, if any, and whether another posture reaches the pose.
-    ``target`` and ``reached`` are the setpoint at ``time`` and the closest pose the arm got to,
-    on the part's own dimensions.
+    The cause names the joint held at its limit, if any, and whether another posture reaches the
+    pose. ``target`` and ``reached`` are the setpoint at ``time`` and the closest pose the arm got
+    to, on the part's own dimensions. The reason is left empty: ``veto_reason`` words it in the
+    agent's rotation format.
     """
     joint = None
     if stalled.joint is not None:
@@ -237,29 +233,8 @@ def blocked_veto(
         value = float(stalled.joints[stalled.joint])
         limit = link.high if abs(value - link.high) < abs(value - link.low) else link.low
         joint = BlockingJoint(link.name, value, limit, "m" if link.kind == "prismatic" else "rad")
-    short = (
-        f"{np.linalg.norm(stalled.error[:3]) * 1000:.0f} mm and "
-        f"{np.degrees(np.linalg.norm(stalled.error[3:])):.1f} deg short"
-    )
-    where = f"{part}, keyframe {keyframe} at t={time:.2f} s"
-    if not stalled.reachable_elsewhere:
-        reason = (
-            f"{where}: pose unreachable. No arm configuration reaches it; "
-            f"the closest the arm got is {short}."
-        )
-        return Veto(
-            reason, blocked=Blocked("unreachable", part, keyframe, time, target, reached, joint)
-        )
-    if joint is None:
-        cause = "The arm cannot follow it from its current configuration."
-    elif joint.unit == "m":
-        cause = f"{joint.name} is held at its {joint.limit:.3f} m limit."
-    else:
-        cause = f"{joint.name} is held at its {np.degrees(joint.limit):.1f} deg limit."
-    reason = f"{where}: path blocked, {short}. {cause} {_ANOTHER_WAY}"
-    return Veto(
-        reason, blocked=Blocked("path_blocked", part, keyframe, time, target, reached, joint)
-    )
+    kind = "path_blocked" if stalled.reachable_elsewhere else "unreachable"
+    return Veto("", blocked=Blocked(kind, part, keyframe, time, target, reached, joint))
 
 
 def _axis_angle(axis: Matrix, angle: float) -> Matrix:

@@ -29,6 +29,7 @@ from rua.code import wire
 from rua.direct.curve import through, too_fast
 from rua.direct.frames import FrameHistory
 from rua.direct.keyframes import Refusal, parse
+from rua.direct.reply import veto_reason
 from rua.direct.settle import at_rest
 from rua.direct.tools import move_schema
 from rua.orientation import (
@@ -189,7 +190,10 @@ class Stepper:
             raise wire.RequestError("Vetoed", reason)
         rows = control.embodiment.realize(curve, measured)
         if not isinstance(rows, np.ndarray):
-            raise wire.RequestError("Vetoed", _stepwise(rows.reason, rate))
+            reason = veto_reason(
+                rows, spec, control.settings["rotation"], control.origins(measured)
+            )
+            raise wire.RequestError("Vetoed", _stepwise(reason, rate))
         return row[0], rows[0]
 
     def _too_sharp(self, new: NDArray[np.float64], previous: NDArray[np.float64]) -> str | None:
