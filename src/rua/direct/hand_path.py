@@ -219,13 +219,16 @@ def blocked_veto(
     time: float,
     target: NDArray[np.float64],
     reached: NDArray[np.float64],
+    note: str = "",
 ) -> Veto:
     """A veto whose ``Blocked`` cause says where the path stopped and why.
 
     The cause names the joint held at its limit, if any, and whether another posture reaches the
     pose. ``target`` and ``reached`` are the setpoint at ``time`` and the closest pose the arm got
-    to, on the part's own dimensions. The reason is left empty: ``veto_reason`` words it in the
-    agent's rotation format.
+    to, on the part's own dimensions. ``stalled`` should be the ``closest`` stall to the keyframe's
+    pose, so the miss is the one the keyframe ends with. The reason leaves the pose and the miss
+    out, since the part's dimensions and the agent's rotation format are not known here;
+    ``veto_reason`` words them.
     """
     joint = None
     if stalled.joint is not None:
@@ -234,7 +237,8 @@ def blocked_veto(
         limit = link.high if abs(value - link.high) < abs(value - link.low) else link.low
         joint = BlockingJoint(link.name, value, limit, "m" if link.kind == "prismatic" else "rad")
     kind = "path_blocked" if stalled.reachable_elsewhere else "unreachable"
-    return Veto("", blocked=Blocked(kind, part, keyframe, time, target, reached, joint))
+    blocked = Blocked(kind, part, keyframe, time, target, reached, joint, note)
+    return Veto(blocked.reason(), blocked=blocked)
 
 
 def _axis_angle(axis: Matrix, angle: float) -> Matrix:

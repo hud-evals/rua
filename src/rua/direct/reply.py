@@ -170,12 +170,9 @@ def veto_reason(
     if blocked is None:
         return veto.reason
     part = _part(blocked, spec)
-    pose = ", ".join(
-        f"{name}={value}"
-        for name, value in _values(
-            part, blocked.reached, rotation, (origins or {}).get(part.name)
-        ).items()
-    )
+    shown = _values(part, blocked.reached, rotation, (origins or {}).get(part.name))
+    assert isinstance(shown, dict)
+    pose = ", ".join(f"{name}={value}" for name, value in shown.items())
     mm, rad = _shortfall(part, blocked)
     short = " and ".join(
         text
@@ -185,16 +182,7 @@ def veto_reason(
         )
         if text is not None
     )
-    posture = (
-        "The arm could hold the target in another posture, but not by moving straight from "
-        "this one."
-        if blocked.kind == "path_blocked"
-        else "No arm posture reaches the target."
-    )
-    return (
-        f"{blocked.part}, keyframe {blocked.keyframe} at t={blocked.t:.2f} s: refused. On this "
-        f"move the hand only gets to {pose}, {short} short. {posture}"
-    )
+    return blocked.reason(f"{pose}, {short} short")
 
 
 def _part(blocked: Blocked, spec: RobotSpec) -> Part:

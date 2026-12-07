@@ -120,7 +120,7 @@ class Stalls:
             target - np.array(self.short),
             joint,
         )
-        return Veto("", blocked=blocked)
+        return Veto("left_arm, keyframe 1: path blocked.", blocked=blocked)
 
 
 def test_two_contract_arms_give_an_arm_and_a_hand_per_side_in_the_order_given() -> None:
@@ -213,14 +213,14 @@ def test_a_member_veto_with_a_cause_keeps_it_under_the_composite_part_name() -> 
 
     class Stalled(Jammed):
         def realize(self, curve: Any, measured: Any) -> Veto:
-            return Veto("", blocked=blocked)
+            return Veto("gripper, keyframe 1: stalled", blocked=blocked)
 
     robot = Composite({"left": Stalled(), "right": Jammed()}, columns={"left": [0], "right": [1]})
 
     veto = plan(robot, np.zeros(2), {"t": 1.0, "left_hand": 1.0})
 
     assert isinstance(veto, Veto) and veto.blocked is not None
-    assert (veto.reason, veto.blocked.part) == ("", "left_hand")
+    assert (veto.reason, veto.blocked.part) == ("left_hand, keyframe 1: stalled", "left_hand")
 
 
 def test_members_need_two_or_more_and_columns_that_cover_the_action_once() -> None:

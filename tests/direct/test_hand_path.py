@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from rua.direct import Blocked, Veto
+from rua.direct import Blocked, Curve, Veto
 from rua.direct.hand_path import (
     BAND,
     TOLERANCE,
@@ -254,6 +254,13 @@ def test_a_blocked_veto_names_the_joint_and_where_it_stopped() -> None:
     assert veto.blocked.joint is not None
     assert (veto.blocked.joint.name, veto.blocked.joint.unit) == ("j1", "rad")
     assert veto.blocked.joint.limit == pytest.approx(-3.14)
+    assert veto.reason.startswith(
+        "arm, keyframe 2 at t=1.50 s: refused. On this move the hand stops "
+    )
+    assert veto.reason.endswith(
+        "short of the target. The arm could hold the target in another posture, but not by moving "
+        "straight from this one."
+    )
 
 
 def test_a_blocked_veto_for_a_pose_no_posture_reaches_is_unreachable() -> None:
@@ -265,6 +272,7 @@ def test_a_blocked_veto_for_a_pose_no_posture_reaches_is_unreachable() -> None:
 
     assert veto.blocked is not None and veto.blocked.kind == "unreachable"
     assert veto.blocked.joint is None
+    assert veto.reason.endswith("No arm posture reaches the target.")
 
 
 def test_a_blocked_veto_gives_a_prismatic_limit_in_metres() -> None:
@@ -275,3 +283,25 @@ def test_a_blocked_veto_gives_a_prismatic_limit_in_metres() -> None:
 
     assert veto.blocked is not None and veto.blocked.joint is not None
     assert (veto.blocked.joint.unit, veto.blocked.joint.limit) == ("m", 0.4)
+
+
+def test_a_blocked_veto_says_the_embodiments_note_after_its_own_sentence() -> None:
+    stalled = Stalled(3, np.array([0.39]), np.zeros(6), 0, False)
+    slide = Chain((Joint("slide", np.eye(4), X, 0.0, 0.4, "prismatic"),))
+
+    veto = blocked_veto(slide, stalled, "base", 1, 0.8, np.zeros(1), np.zeros(1), "Hold still.")
+
+    assert veto.reason.endswith("No arm posture reaches the target. Hold still.")
+
+
+def test_a_curve_gives_the_last_tick_of_the_keyframe_a_tick_heads_for() -> None:
+    times = np.arange(1, 11) / 4
+    curve = Curve(
+        times,
+        np.zeros((10, 1)),
+        np.zeros(1),
+        2.5,
+        knots=np.array([0.0, 1.0, 2.5]),
+    )
+
+    assert [curve.keyframe_end(tick) for tick in (0, 3, 4, 9)] == [(1, 3), (1, 3), (2, 9), (2, 9)]

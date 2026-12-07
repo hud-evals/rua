@@ -140,7 +140,7 @@ An embodiment that commands joints from hand poses can check the whole path befo
 | `follow(chain, targets, start)` | Returns the joints for every pose, each tracked from the one before by a damped, joint-limited differential IK step, or a `Stalled` at the first pose it cannot reach. A pose within `BAND` (3 mm and 1 degree) of the closest reachable joints still plays. |
 | `closest(chain, targets, stalled)` | Carries on from a `Stalled` through the later poses and returns the stop at the last one, so a veto can report the miss at the commanded pose. |
 | `joints_at(chain, pose, start)` | Joints for one measured pose, found along a ramp from `start`, for a robot whose state is a pose and not joints. |
-| `blocked_veto(chain, stalled, part, keyframe, time, target, reached)` | The `Veto` with its `Blocked` cause: the joint held at its limit, where the arm stopped, and whether another arm posture reaches the pose. Its `reason` is empty; `veto_reason` words it in the agent's rotation format. |
+| `blocked_veto(chain, stalled, part, keyframe, time, target, reached, note)` | The `Veto` with its `Blocked` cause: the joint held at its limit, where the arm stopped, and whether another arm posture reaches the pose. Pass the stall from `closest`, with `Curve.keyframe_end` giving the keyframe's last tick, so the miss is the one the keyframe ends with. Its `reason` leaves the pose and the miss out; `note` is an embodiment's own sentence added after it. `veto_reason` words it again with the pose reached and the miss, in the agent's rotation format. |
 
 The follower is a NumPy rewrite of the differential IK formulation in [mink](https://github.com/kevinzakka/mink) (Apache-2.0, see `NOTICE`).
 
