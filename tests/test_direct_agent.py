@@ -324,14 +324,50 @@ def test_the_prompt_names_the_robot_when_the_spec_does() -> None:
     assert "a robot through tool calls" in overview(SETTINGS, SPEC)
 
 
-def test_the_prompt_says_once_that_a_hand_moves_in_a_straight_line_and_may_be_refused() -> None:
-    joints = cube_embodiment("joint_abs").spec()
+def test_the_prompt_says_a_hand_moves_in_straight_lines_and_a_move_may_be_refused() -> None:
+    prompt = overview(SETTINGS, SPEC)
 
-    assert overview(SETTINGS, SPEC).count("Each move takes the hand in a straight line") == 1
-    assert "refused before it plays, and the refusal says how close the hand can get" in overview(
-        SETTINGS, SPEC
+    assert prompt.count("a hand moves in straight lines") == 1
+    assert "Each move starts from the arm's current posture" in prompt
+    assert "refused before it plays, and the refusal says how close the hand can get" in prompt
+    assert "When trying to change posture, for example to reach a pose" in prompt
+    assert "Be careful" not in prompt
+
+
+def test_the_prompt_for_joints_has_no_hand_path_posture_or_reach_text() -> None:
+    joints = cube_embodiment("joint_abs").spec()
+    prompt = overview(SETTINGS, joints)
+
+    assert "joint values for arm" in prompt
+    assert '"arm": {"joint1"' in prompt or '"arm": {"j' in prompt
+    for gone in ("straight line", "posture", "can't reach", "how close the hand"):
+        assert gone not in prompt
+    assert "a joint held back by the table, an object or another arm shows in the gap" in (
+        prompt.replace("A joint", "a joint")
     )
-    assert "straight line" not in overview(SETTINGS, joints)
+    assert "max_deg" in prompt
+
+
+def test_a_keyframe_is_explained_with_its_values_and_an_example() -> None:
+    prompt = overview(SETTINGS, SPEC)
+
+    assert "A keyframe has a time t, in seconds after the call starts, and the values for the" in (
+        prompt.replace("\n", " ")
+    )
+    assert "a pose for arm, a closure for gripper" in prompt
+    assert re.search(r'For example, \{"t": 2\.0, "arm": \{[^}]*\}\} puts arm at x = ', prompt)
+    assert "Look at the part positions and the images" in prompt
+    assert "smoothly" not in prompt
+    assert "most_along in its gap is the axis with the largest miss" in prompt
+
+
+def test_the_ten_second_cut_is_plain_and_the_next_call_is_the_one_to_adjust() -> None:
+    prompt = overview(SETTINGS, SPEC)
+
+    assert "keyframes past 10 s are not played. The call stops there" in prompt
+    assert "Adjust the next call." in prompt
+    assert "send it again" not in prompt
+    assert "To grasp" not in prompt
 
 
 def test_done_is_in_the_prompt_only_when_notes_are_on() -> None:

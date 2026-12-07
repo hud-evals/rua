@@ -90,6 +90,9 @@ def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
     """What each space moves, the frames, how the path is computed, the keyframe rules, and an
     example that names every part type. ``cameras``, the words for where each camera is, follow
     the parts when the setting ``describe_cameras`` is on."""
+    motion = (
+        path_text(spec) if settings["path_density"] == "keyframes" else motion_text(spec, "row")
+    )
     lines = [
         "Move the robot through timed keyframes, then reply with where every part is and "
         f"{reply_images(settings)}.",
@@ -98,9 +101,7 @@ def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
         *moves_lines(spec),
         *([cameras] if cameras and settings["describe_cameras"] else []),
         frames_text(spec, settings),
-        "",
-        "How the motion is computed",
-        path_text(spec) if settings["path_density"] == "keyframes" else motion_text(spec, "row"),
+        *(["", "How the motion is computed", motion] if motion else []),
         "",
         "Rules",
         _rules(spec, settings),
@@ -145,25 +146,36 @@ def path_text(spec: RobotSpec) -> str:
     """How a part moves through the keyframes of a call and ends it."""
     velocity = {part.name for part in spec.parts if SPACES[part.space].velocity}
     sentences = []
-    if len(velocity) < len(spec.parts):
-        turns = (
-            "; rotations turn along the shortest arc on the same timing"
-            if any(part.rotation for part in spec.parts)
-            else ""
-        )
-        sentences.append(
-            "The path starts from each part's last command and passes through every keyframe at "
-            "its t, easing in and out without overshoot, and slows to a stop at the last "
-            f"keyframe and wherever a value repeats or turns back{turns}."
-        )
+    if len(velocity) < len(spec.parts) and any(part.rotation for part in spec.parts):
+        sentences.append("A rotation turns along the shortest arc between keyframes.")
     if velocity:
         sentences.append(_velocity_text(velocity, "keyframe"))
     if "grip" in space_groups(spec):
         sentences.append(
-            "A grip is commanded on the same timing, but its jaws move at their own rate, so a "
-            "close or open can still be finishing when a call ends and the next call carries on."
+            "A grip is commanded at the keyframe times too, but its jaws move at their own rate, "
+            "so a close or open can still be finishing when a call ends and the next call "
+            "carries on."
         )
     return " ".join(sentences)
+
+
+def example_text(spec: RobotSpec, settings: Settings) -> str:
+    """The first keyframe of the example in words: the call it is, and what it asks for."""
+    first = _example(spec, settings)[0]
+    asks = []
+    for name, value in first.items():
+        if name == "t":
+            continue
+        if isinstance(value, dict):
+            reach = " and ".join(f"{dim} = {number:g}" for dim, number in value.items())
+        else:
+            reach = f"{value:g}"
+        asks.append(f"{name} at {reach}")
+    put = " and ".join(asks)
+    return (
+        f"For example, {json.dumps(first)} puts {put} when {first['t']:g} s of the call have "
+        "passed."
+    )
 
 
 def part_lines(spec: RobotSpec, rotation: str) -> list[str]:
@@ -390,6 +402,8 @@ def _sample(part: Part, which: int, only: int = 2) -> dict[str, float]:
     values = {}
     for dim in part.dims[:only]:
         low, high = bounds(part, dim)
+        if dim.is_angle:
+            low, high = max(low, -180.0), min(high, 180.0)
         if part.space == "base_vel":
             value = 0.0 if which else 0.25 * high
         else:

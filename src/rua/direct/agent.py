@@ -17,6 +17,7 @@ from rua.direct.settings import MAX_OBSERVED, read_settings
 from rua.direct.spaces import SPACES
 from rua.direct.tools import (
     TAKES,
+    example_text,
     frames_text,
     motion_text,
     part_lines,
@@ -39,12 +40,21 @@ OPENAI_LIMITATION = (
 )
 
 _POSTURE = (
-    "Each move takes the hand in a straight line from where it is now, and the arm keeps its "
-    "current posture. From some postures a pose can't be reached in a straight line, even "
-    "though the arm could hold it in another posture. Such a move is refused before it plays, "
-    "and the refusal says how close the hand can get. Be careful when changing postures, as "
-    "some would require large swings."
+    "Each move starts from the arm's current posture. From some postures a pose can't be "
+    "reached in a straight line, even though the arm could hold it in another posture. Such a "
+    "move is refused before it plays, and the refusal says how close the hand can get. When "
+    "trying to change posture, for example to reach a pose the current posture can't, some "
+    "changes need large swings."
 )
+
+_VALUES: dict[str, str] = {
+    "ee_abs": "a pose",
+    "ee_delta": "an offset",
+    "joint_abs": "joint values",
+    "grip": "a closure",
+    "base_vel": "a velocity",
+    "base_abs": "a base pose",
+}
 
 
 def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
@@ -71,14 +81,14 @@ def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
     paragraphs = [
         f"You are controlling a robot{robot} through tool calls. You move it with `move`. Each "
         f"reply tells you where every part is and shows {reply_images(settings)}, taken when the "
-        "move ended. Look at both, then choose the next call from where the robot really is."
-        + observe,
+        "move ended. Look at the part positions and the images, then choose the next call from "
+        "where the robot really is." + observe,
         "\n".join(commanded),
         _path(settings, spec, step),
         *([_POSTURE] if {"ee_abs", "ee_delta"} & space_groups(spec).keys() else []),
         "Holding and pausing\n" + _holding(settings, spec),
         "Replies\n" + _replies(settings, spec, step),
-        "How to move\n" + _how_to_move(spec, step),
+        "How to move\n" + _how_to_move(step),
     ]
     if settings["notes"]:
         paragraphs.append("Give each call a short note: what you see and why you chose this move.")
@@ -184,18 +194,26 @@ def _names(names: list[str]) -> str:
 
 
 def _path(settings: Settings, spec: RobotSpec, step: str) -> str:
+    spaces = space_groups(spec)
     if settings["path_density"] == "per_tick":
         return (
             "A call is a list of rows. Each row is one control step, played in order. "
             f"{motion_text(spec, step)} The robot may end a call short of its target."
         )
+    values = ", ".join(f"{_VALUES[space]} for {_names(names)}" for space, names in spaces.items())
+    straight = (
+        ", and a hand moves in straight lines: from where it is now to the first keyframe's "
+        "pose, then on to each next one"
+        if {"ee_abs", "ee_delta"} & spaces.keys()
+        else ""
+    )
     return (
         f"A call is a list of keyframes: up to {settings['max_keyframes']}, covering at most "
-        f"{settings['max_call_s']:g} s. Each keyframe has a time t, in seconds from the start of "
-        "the call, and the values some parts should reach at that time. Everything a keyframe "
-        "names arrives together at its t. Position parts move smoothly through the keyframes "
-        "and come to rest at the last one. Time sets speed: the same distance over more time is a "
-        "slower move."
+        f"{settings['max_call_s']:g} s. A keyframe has a time t, in seconds after the call "
+        f"starts, and the values for the parts it names: {values}. Every part a keyframe names "
+        f"reaches that keyframe's values at its t{straight}. Position parts come to rest at the "
+        f"last keyframe. {example_text(spec, settings)} Time sets speed: the same distance over "
+        "more time is a slower move."
     )
 
 
@@ -232,6 +250,8 @@ def _replies(settings: Settings, spec: RobotSpec, step: str) -> str:
     detail = []
     if "ee_abs" in spaces or "ee_delta" in spaces:
         detail.append("millimetres (pos_mm) and degrees (rot_deg) for a hand")
+    if "joint_abs" in spaces:
+        detail.append("max_deg (degrees) and worst (the joint that missed most) for joints")
     if "grip" in spaces:
         detail.append("a number for a grip")
     gap = "how far it ended from the call's last " + step
@@ -242,40 +262,46 @@ def _replies(settings: Settings, spec: RobotSpec, step: str) -> str:
         f"For each part the call named, gap is {gap}. It is a size, not a direction.",
         "- completed: the call played.",
     ]
-    if "ee_abs" in spaces or "ee_delta" in spaces:
+    posed = "ee_abs" in spaces or "ee_delta" in spaces
+    if "joint_abs" in spaces:
+        lines[1] += (
+            " A joint held back by the table, an object or another arm shows in the gap, "
+            "and the status stays completed."
+        )
+    if posed:
         lines.append(
             "- stopped_short: the call played, but a hand ended well short of its target. "
             "Something stopped it, such as the table, an object or another arm. When it missed in "
-            "position, most_along in its gap names the axis it missed most along; rot_deg shows "
+            "position, most_along in its gap is the axis with the largest miss; rot_deg shows "
             "an orientation miss."
         )
     lines += [
-        f"- cut_short: a call plays at most {limit} s, so a call with {step}s past {limit} s "
-        f"played only its first {limit} s. The gap says how far is left.",
+        f"- cut_short: a call plays at most {limit} s, so {step}s past {limit} s are not played. "
+        "The call stops there, and the gap says how far each part is from the last "
+        f"{step}.",
         "- ended: the episode is over and nothing more will move.",
         "- refused or vetoed: nothing moved, and the reason says what to change. Refused means "
         "the call itself was malformed, such as a value out of range. Vetoed means the robot "
-        "can't do it as asked: a part too fast (the reason gives the least time that works), or "
-        "a pose it can't reach (the reason says how close the hand gets, and whether another arm "
-        "posture reaches the target). Adjust the call and send it again.",
+        "can't do it as asked: a part too fast (the reason gives the least time that works)"
+        + (
+            ", or a pose it can't reach (the reason says how close the hand gets, and whether "
+            "another arm posture reaches the target). Adjust the next call."
+            if posed
+            else ". Adjust the next call."
+        ),
     ]
     return "\n".join(lines)
 
 
-def _how_to_move(spec: RobotSpec, step: str) -> str:
-    lines = [
-        f"- In free space, away from objects, longer moves through several {step}s are fine.",
-        "- Near objects and wherever contact is possible, move slower and look more often.",
-        "- Especially near contact, look, and consider making the contact its own call.",
-        "- After any contact (grasp, placement or release), look before the next step.",
-    ]
-    if "grip" in space_groups(spec):
-        lines.append(
-            f"- To grasp, arrive with the jaws open, close in a later {step}, then check the gap."
+def _how_to_move(step: str) -> str:
+    return "\n".join(
+        (
+            f"- In free space, away from objects, longer moves through several {step}s are fine.",
+            "- Near objects and wherever contact is possible, move slower and look more often.",
+            "- Especially near contact, look, and consider making the contact its own call.",
+            "- After any contact (grasp, placement or release), look before the next step.",
+            "- Take extra care with delicate moves: pours, tilts, insertions, turning a held "
+            "object, and anything that could tip or knock something over. Consider going slower "
+            "and using several calls, looking after each.",
         )
-    lines.append(
-        "- Take extra care with delicate moves: pours, tilts, insertions, turning a held "
-        "object, and anything that could tip or knock something over. Consider going slower "
-        "and using several calls, looking after each."
     )
-    return "\n".join(lines)

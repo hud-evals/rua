@@ -124,12 +124,13 @@ def test_a_pause_does_not_promise_that_a_velocity_part_stops():
     assert "The robot moves smoothly through the keyframes" not in prompt
 
 
-def test_a_per_tick_description_promises_no_easing_at_a_t(spec):
+def test_the_motion_section_states_only_what_the_solver_does(spec):
     keyframes = describe(spec, SETTINGS, cameras="")
     rows = describe(spec, read_settings(dict(path_density="per_tick")), cameras="")
 
-    assert "easing in and out" in keyframes
-    assert "easing in and out" not in rows
+    assert "A rotation turns along the shortest arc between keyframes." in keyframes
+    for invented in ("easing", "slows to a stop", "The path starts"):
+        assert invented not in keyframes
     assert "at its t" not in rows
 
 
