@@ -10,7 +10,7 @@ tool, `move`; rua checks every move against the robot's limits, plays it on the 
 did, and records the run on a replayable HUD trace. Docs: https://docs.rua.hud.ai. Source: https://github.com/hud-evals/rua.
 Every docs page is also Markdown (add `.md` to its URL); https://docs.rua.hud.ai/llms.txt lists them all.
 
-rua is in alpha and has no preferred robot or simulator. This file matches rua 0.4.0.
+rua is in alpha and has no preferred robot or simulator. This file matches rua 0.4.1.
 
 ## Install
 
