@@ -202,10 +202,6 @@ body::after {
   #content-container {
     max-width: 100% !important;
   }
-  #content {
-    max-width: 76rem !important;
-    margin-inline: auto;
-  }
 }
 
 /* Embodiment catalogue: one card per robot type. --accent is the type's hue at the hub's series

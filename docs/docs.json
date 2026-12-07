@@ -1,7 +1,7 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "name": "rua",
-  "theme": "aspen",
+  "theme": "maple",
   "logo": {
     "light": "/logo/rua_logo.svg",
     "dark": "/logo/rua_logo_dark.svg",
