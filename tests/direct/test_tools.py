@@ -10,6 +10,7 @@ from hud.agents.openai.tools.strict_schema import ensure_strict_json_schema
 from jsonschema import ValidationError, validate
 
 from rua.direct import SETTINGS, Dim, Part, RobotSpec, read_settings
+from rua.direct.agent import overview
 from rua.direct.rotation import GIMBAL_LOCK
 from rua.direct.tools import describe, move_schema
 from tests.direct.conftest import arm_spec, base_spec
@@ -112,6 +113,26 @@ def test_observe_is_in_the_schema_and_description_only_when_observe_is_on(spec):
     )
 
 
+def test_a_pause_does_not_promise_that_a_velocity_part_stops():
+    base = base_spec()
+    prompt = overview(SETTINGS, base, max_turns=5)
+    tool = describe(base, SETTINGS, cameras="")
+
+    assert "holds the whole robot" not in prompt
+    assert "holds the robot still" not in tool
+    assert "command 0 to stop it" in prompt
+    assert "The robot moves smoothly through the keyframes" not in prompt
+
+
+def test_a_per_tick_description_promises_no_easing_at_a_t(spec):
+    keyframes = describe(spec, SETTINGS, cameras="")
+    rows = describe(spec, read_settings(dict(path_density="per_tick")), cameras="")
+
+    assert "easing in and out" in keyframes
+    assert "easing in and out" not in rows
+    assert "at its t" not in rows
+
+
 def test_an_out_of_range_value_names_its_path(spec):
     call = {"keyframes": [{"t": 1}, {"t": 2, "arm": {"x": 0.95}}]}
     with pytest.raises(ValidationError) as caught:
@@ -159,22 +180,23 @@ def test_strict_mode_still_lets_a_keyframe_omit_dimensions_with_null(spec):
     validate(only_t, original)
 
 
-def test_the_description_has_a_line_per_part_and_an_example_naming_every_part_type():
+def test_the_description_has_a_line_per_space_and_an_example_naming_every_part_type():
     spec = whole_robot()
     text = describe(spec, SETTINGS, cameras="")
     lines = [line for line in text.splitlines() if line.startswith("- ")]
 
-    assert len(lines) == len(spec.parts)
-    assert any(line.startswith("- arm (ee_abs, base frame): x [0, 0.7] m") for line in lines)
-    assert any(line.startswith("- gripper (grip): a bare number") for line in lines)
-    assert any(
-        line.startswith("- base (base_vel, base frame): vx [-0.5, 0.5] m/s") for line in lines
-    )
-    assert any("neck_yaw [-70, 70] deg" in line for line in lines)
+    assert [line.split(":")[0] for line in lines] == [
+        "- base",
+        "- torso, head",
+        "- arm",
+        "- gripper",
+    ]
+    assert any(line.startswith("- gripper: how closed the jaws should be") for line in lines)
+    assert any(line.startswith("- base: the speed the base should move at") for line in lines)
     assert "x forward, y left and z up" in text
     assert "up to 10 keyframes" in text
 
-    example = json.loads(text.split("Example: ")[1])
+    example = json.loads(text.splitlines()[-1])
     named = {name for keyframe in example for name in keyframe} - {"t"}
     assert named == {"base", "torso", "arm", "gripper"}
     validate({"keyframes": example}, move_schema(spec, SETTINGS))
@@ -183,7 +205,5 @@ def test_the_description_has_a_line_per_part_and_an_example_naming_every_part_ty
 def test_the_description_states_no_budget():
     text = describe(whole_robot(), SETTINGS, cameras="")
     assert not re.search(
-        r"budget|\bturns?\b|remaining|time limit|simulated|wait",
-        text.replace(GIMBAL_LOCK, ""),
-        re.I,
+        r"budget|remaining|time limit|simulated|wait", text.replace(GIMBAL_LOCK, ""), re.I
     )

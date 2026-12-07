@@ -47,7 +47,7 @@ A reply opens with a JSON block, then a caption and an image per camera. By defa
 {"status": "completed", "elapsed_s": 2.0, "steps": 30, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3005, "y": 0.0, "z": 0.1501, "roll": -180.0, "pitch": -0.3, "yaw": 0.0}, "joints": {"j1": 0.0, "j2": 106.1, "j3": 99.6, "j4": -83.2, "j5": -0.0, "j6": 0.0}, "gap": {"pos_mm": 0.5, "rot_deg": 0.3}}, "gripper": {"grip": 0.94, "gap": 0.06}}}
 ```
 
-`status` is `completed`, `cut_short`, `refused`, `vetoed` or `ended`. `reason` is set on a refusal or veto. Each part reports its measured state, and the gap to its target when the call named it. Readouts of something no part commands go under `state`. The orientation in this example is shown in the `euler` rotation format; under the default `offsets` it reads as an offset from the start orientation.
+`status` is `completed`, `stopped_short`, `cut_short`, `refused`, `vetoed` or `ended`. A call is `stopped_short` when it played but a hand it named ended more than 10 mm or 3 degrees from its target, as when the table or an object stops it. When the miss is in position, the gap's `most_along` names the axis it missed most along; an orientation miss shows in `rot_deg`. `reason` is set on a refusal or veto. Each part reports its measured state, and the gap to its target when the call named it. Readouts of something no part commands go under `state`. The orientation in this example is shown in the `euler` rotation format; under the default `offsets` it reads as an offset from the start orientation.
 
 A veto for a hand path that cannot be followed adds a `blocked` object, when the embodiment can say why:
 
@@ -71,9 +71,9 @@ The speed check runs on the whole curve, not on the average speed between keyfra
 
 ## Robot specs
 
-A `RobotSpec` lists each part's dimensions with a range and limits. A position dimension needs `max_speed`, and its `max_accel` is optional. A `base_vel` dimension needs `max_accel`, and its range caps the speed.
+A `RobotSpec` lists each part's dimensions with a range and limits. A position dimension needs `max_speed`, and its `max_accel` is optional. A grip dimension may leave `max_speed` unlimited. A spec may carry a `name`, which the system prompt uses to name the robot. A `base_vel` dimension needs `max_accel`, and its range caps the speed.
 
-A part's hand position (`x`, `y`, `z`) or base velocity (`vx`, `vy`, `vz`) is one group, and its `roll`, `pitch`, `yaw` are another. A group's members share one `max_speed` and one `max_accel`, and the limit caps the norm. Joints and grip are limited one by one.
+A part's hand position (`x`, `y`, `z`) or base velocity (`vx`, `vy`, `vz`) is one group, and its `roll`, `pitch`, `yaw` are another. A group's members share one `max_speed` and one `max_accel`, and the limit caps the norm. Joints are limited one by one. A grip is never vetoed for speed, since its jaws move at their own rate: its `max_speed` may be left unlimited, and a call that closes it quickly plays.
 
 Each limit is the fastest speed the sim's controller can actually follow. If nobody has measured that, use the robot's rated joint speed. Never use a cautious comfort value: a slow limit makes the agent slow, and a benchmark then measures the limit, not the agent.
 
@@ -109,7 +109,7 @@ Any other kind raises a `ValueError` that lists the supported ones. The arm is t
 | `contract` | The robot contract, as the bridge publishes it. |
 | `state` | Maps the observation's state to the robot's pose in the action's own layout. Default: the one state vector as wide as the action. |
 | `gripper` | The controller's `(open, closed)` values of the grip column. Required when the action has one. |
-| `max_speed` | Required. Speed limits by quantity: `position` (m/s), `rotation` and `joint` (rad/s), and `grip` (per second) when the action has a grip column. |
+| `max_speed` | Required. Speed limits by quantity: `position` (m/s), `rotation` and `joint` (rad/s), and `grip` (per second) when the action has a grip column, which sets the jaws' rate in the spec but never vetoes a call. |
 | `space` | The arm's space, from the table above. |
 | `dims` | The dimensions a call may name. Needed when the action has a column with no standard name. |
 | `base_from_native` | A 4 by 4 transform from the controller's world frame to the base frame. Default: the same frame. |
@@ -194,13 +194,13 @@ create_direct_agent(
 ) -> GatewayAgent
 ```
 
-Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Direct Control's system prompt. `spec` comes from `embodiment.spec()`. The prompt names no budget, turn count or time limit.
+Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Direct Control's system prompt. `spec` comes from `embodiment.spec()`. The prompt gives the number of calls, `max_turns`, and names no time limit. It describes each part by how its numbers are commanded, so it follows the robot's spec.
 
 | Parameter | Description |
 |-----------|-------------|
 | `cameras` | The number of cameras a reply shows. With `frame_history`, it sets how many images a turn carries. |
 | `settings` | The [settings](#settings) the env's `DirectControl` gets. Default: none, so each is read from its variable. |
-| `max_turns` | The model's turn cap. |
+| `max_turns` | The model's turn cap, which the prompt states as the number of calls. |
 | `image_turns` | The images of the most recent turns that stay in the model's context. Older images become a text stub. Default 10, capped at 100 images. `None` keeps every image. |
 | `kwargs` | Go to `hud.agents.create_agent`. |
 

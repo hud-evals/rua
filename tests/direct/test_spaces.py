@@ -80,6 +80,13 @@ def test_a_spec_that_breaks_the_rules_is_refused_at_construction(robot_class, pa
         RobotSpec(robot_class, "ee_abs", parts)
 
 
+def test_a_grip_may_leave_its_speed_unlimited_and_an_arm_may_not():
+    jaws = Part("gripper", "grip", (Dim("grip", "1", 0, 1),))
+    assert RobotSpec("single_arm", "ee_abs", (*arm_spec().parts[:1], jaws)).parts[1] is jaws
+    with pytest.raises(ValueError, match="max_speed"):
+        RobotSpec("single_arm", "ee_abs", (Part("arm", "joint_abs", (Dim("j1", "rad", -1, 1),)),))
+
+
 def test_finger_joints_take_shadow_names_with_j1_at_the_tip():
     assert FINGERS == ("TH", "FF", "MF", "RF", "LF")
     assert [finger_joint("FF", n) for n in (1, 4)] == ["FFJ1", "FFJ4"]

@@ -114,7 +114,7 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
         text.replace(GIMBAL_LOCK, ""),
         re.I,
     )
-    assert overview(SETTINGS, spec) != text
+    assert overview(SETTINGS, spec, max_turns=5) != text
 
 
 async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_path: Path) -> None:
@@ -134,6 +134,19 @@ async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_pat
 @pytest.fixture
 def world() -> CodeWorld:
     return CodeWorld()
+
+
+async def test_robot_spec_prints_each_part_with_its_ranges_and_units_and_the_frames(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell("print(robot.spec)"))
+
+    text = replies(agent)[0].text
+    assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text
+    assert "- gripper (grip): 0 (open) to 1 (closed)" in text
+    assert "x forward, y left and z up" in text
+    assert "Example, " in text
 
 
 async def test_robot_spec_parts_name_the_arrows_under_the_axes_format(

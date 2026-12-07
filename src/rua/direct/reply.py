@@ -37,6 +37,9 @@ _VALUES: dict[SpaceKind, str] = {
     "base_vel": "vel_base",
     "base_abs": "pose_odom",
 }
+#: How far a pose may end from its target before the call counts as stopped short.
+SHORT_MM = 10.0
+SHORT_DEG = 3.0
 _PLACES = {"m": 4, "rad": 1, "1": 2, "m/s": 4, "rad/s": 1}
 #: Base64 bytes of images a reply may carry once it has observed snapshots. Our own choice: the
 #: reply is one JSON body, which the MCP client reads whole, so mcp's 1 MiB cap on a streamed
@@ -136,6 +139,23 @@ def render(
         content.append(TextContent(type="text", text=_caption(image.frame, image.size)))
         content.append(ImageContent(type="image", data=image.data, mime_type=image.mime))
     return content
+
+
+def ends_short(
+    outcome: Outcome, measured: Mapping[str, NDArray[np.float64]], spec: RobotSpec
+) -> bool:
+    """Whether a pose part the call named ended farther from its target than ``SHORT_MM`` or
+    ``SHORT_DEG``."""
+    if outcome.target is None:
+        return False
+    targets = spec.split(outcome.target)
+    for part in spec.parts:
+        if part.name in outcome.named and part.space in ("ee_abs", "ee_delta"):
+            gap = _gap(part, targets[part.name], measured[part.name])
+            assert isinstance(gap, dict)
+            if gap.get("pos_mm", 0.0) > SHORT_MM or gap.get("rot_deg", 0.0) > SHORT_DEG:
+                return True
+    return False
 
 
 def _blocked(
@@ -262,6 +282,8 @@ def _gap(
         linear = [i for i, dim in enumerate(part.dims) if not dim.is_angle]
         if linear:
             out["pos_mm"] = round(1000 * math.hypot(*(miss[i] for i in linear)), 1)
+            if out["pos_mm"] > SHORT_MM:
+                out["most_along"] = part.dims[max(linear, key=miss.__getitem__)].name
         angles = [i for i, dim in enumerate(part.dims) if dim.is_angle]
         if angles:
             out["rot_deg"] = round(math.degrees(_rotation_gap(part, target, measured, miss)), 1)

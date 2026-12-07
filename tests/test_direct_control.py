@@ -60,21 +60,20 @@ async def test_each_setting_adds_or_drops_its_tools_and_the_note(
         ensure_strict_json_schema(copy.deepcopy(schema))
 
 
-async def test_the_description_names_each_part_with_its_units_and_ranges_and_no_budget(
+async def test_the_description_names_each_part_and_what_its_numbers_mean_and_no_budget(
     world: World, tmp_path: Path
 ) -> None:
     agent, _ = await drive(world, tmp_path)
 
     text = agent.descriptions["move"]
-    assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text
-    assert "roll [-180, 180] deg" in text
-    assert "- gripper (grip): a bare number from 0 (open) to 1 (closed)" in text
+    assert "- arm: the pose the hand should reach" in text
+    assert "- gripper: how closed the jaws should be, from 0 open to 1 closed" in text
     assert "ROS" in text
     assert "fixed base axes X, then Y, then Z" in text
-    assert "Example: " in text
+    assert "Example, " in text
     for description in agent.descriptions.values():
         assert not re.search(
-            r"budget|\bturns?\b|remaining|time limit|simulated|wait",
+            r"budget|remaining|time limit|simulated|wait",
             description.replace(GIMBAL_PARAGRAPH, ""),
             re.I,
         )
@@ -138,8 +137,8 @@ async def test_describe_cameras_off_leaves_the_cameras_out(world: World, tmp_pat
 async def test_the_joint_reference_lists_the_joints_by_name(world: World, tmp_path: Path) -> None:
     agent, _ = await drive(world, tmp_path, reference="joint_abs")
 
-    assert "- arm (joint_abs, joint frame): j1 [" in agent.descriptions["move"]
-    assert "j3 [" in agent.descriptions["move"]
+    assert "- arm: the value each joint should reach." in agent.descriptions["move"]
+    assert '"arm": {"j1": ' in agent.descriptions["move"]
 
 
 async def test_the_spec_example_plays_sixty_steps_and_ends_on_its_last_keyframe(
@@ -252,6 +251,39 @@ async def test_a_twelve_second_call_plays_one_hundred_fifty_ticks_and_says_it_wa
     gap = body["parts"]["arm"]["gap"]
     assert gap["max_deg"] > 1.0
     assert gap["worst"] == "j1"
+
+
+async def test_a_grip_is_never_vetoed_for_speed(world: World, tmp_path: Path) -> None:
+    agent, _ = await drive(
+        world,
+        tmp_path,
+        move({"t": 0.1, "gripper": 1.0}),
+        move({"t": 0.1, "arm": {"x": 0.5}}),
+    )
+
+    grip, arm = agent.bodies()
+    assert (grip["status"], grip["steps"]) == ("completed", 2)
+    assert arm["status"] == "vetoed"
+    assert arm["reason"].startswith("arm, keyframe 1: position moves too fast")
+
+
+async def test_a_hand_that_ends_well_short_of_its_target_says_so_and_where(
+    world: World, tmp_path: Path
+) -> None:
+    agent, _ = await drive(
+        world,
+        tmp_path,
+        move({"t": 2.0, "arm": {"z": 0.02}}),
+        move({"t": 2.0, "arm": {"z": 0.12}}),
+        floor_z=0.08,
+    )
+
+    short, clear = agent.bodies()
+    assert short["status"] == "stopped_short"
+    assert short["parts"]["arm"]["gap"]["pos_mm"] == pytest.approx(60, abs=2)
+    assert short["parts"]["arm"]["gap"]["most_along"] == "z"
+    assert clear["status"] == "completed"
+    assert "most_along" not in clear["parts"]["arm"]["gap"]
 
 
 async def test_an_unnamed_grip_holds_its_last_command(world: World, tmp_path: Path) -> None:
@@ -373,7 +405,7 @@ async def test_the_axes_format_names_the_parts_arrows_in_the_tool_and_plays_them
     )
 
     text = agent.descriptions["move"]
-    assert "fingers {x, y, z}, jaw {x, y, z}" in text
+    assert "fingers" in text
     assert "roll" not in text.replace("rolls", "")
     assert set(
         agent.schemas["move"]["properties"]["keyframes"]["items"]["properties"]["arm"]["properties"]

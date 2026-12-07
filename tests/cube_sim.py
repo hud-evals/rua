@@ -129,9 +129,15 @@ class CubeSim(gymnasium.Env):  # type: ignore[type-arg]
     instruction = "Lift the cube 5 cm."
 
     def __init__(
-        self, *, reference: Reference = "ee_abs", max_steps: int = 900, image_size: int = 256
+        self,
+        *,
+        reference: Reference = "ee_abs",
+        max_steps: int = 900,
+        image_size: int = 256,
+        floor_z: float = HAND_FLOOR_Z,
     ) -> None:
         self.reference = reference
+        self.floor_z = floor_z
         self.max_steps = max_steps
         self._size = image_size
         contract = cube_contract(reference)["features"]["action"]["stats"]
@@ -189,7 +195,7 @@ class CubeSim(gymnasium.Env):  # type: ignore[type-arg]
             self.joints = self.joints + FOLLOW * (command[:3] - self.joints)
             target = hand_at_joints(command)
         self.hand = self.hand + FOLLOW * (target - self.hand)
-        self.hand[2] = max(self.hand[2], HAND_FLOOR_Z)
+        self.hand[2] = max(self.hand[2], self.floor_z)
         self.grip += FOLLOW * (command[-1] - self.grip)
         self._move_cube()
         self._steps += 1
