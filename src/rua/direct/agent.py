@@ -38,6 +38,14 @@ OPENAI_LIMITATION = (
     "and behave differently; fixing that needs a hud-python change."
 )
 
+_POSTURE = (
+    "Each move takes the hand in a straight line from where it is now, and the arm keeps its "
+    "current posture. From some postures a pose can't be reached in a straight line, even "
+    "though the arm could hold it in another posture. Such a move is refused before it plays, "
+    "and the refusal says how close the hand can get. Be careful when changing postures, as "
+    "some would require large swings."
+)
+
 
 def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
     """The system prompt: the tool, how each part is commanded, what a reply says, how to move,
@@ -67,6 +75,7 @@ def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
         + observe,
         "\n".join(commanded),
         _path(settings, spec, step),
+        *([_POSTURE] if {"ee_abs", "ee_delta"} & space_groups(spec).keys() else []),
         "Holding and pausing\n" + _holding(settings, spec),
         "Replies\n" + _replies(settings, spec, step),
         "How to move\n" + _how_to_move(spec, step),
@@ -247,9 +256,8 @@ def _replies(settings: Settings, spec: RobotSpec, step: str) -> str:
         "- refused or vetoed: nothing moved, and the reason says what to change. Refused means "
         "the call itself was malformed, such as a value out of range. Vetoed means the robot "
         "can't do it as asked: a part too fast (the reason gives the least time that works), or "
-        "a pose it can't reach (the reason names the joint or the edge of reach that blocks it, "
-        "and says whether another arm configuration reaches it). Adjust the call and send it "
-        "again.",
+        "a pose it can't reach (the reason says how close the hand gets, and whether another arm "
+        "posture reaches the target). Adjust the call and send it again.",
     ]
     return "\n".join(lines)
 
