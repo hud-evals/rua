@@ -171,18 +171,19 @@ def veto_reason(
         return veto.reason
     part = _part(blocked, spec)
     shown = _values(part, blocked.reached, rotation, (origins or {}).get(part.name))
-    assert isinstance(shown, dict)
+    if not isinstance(shown, dict):
+        shown = {part.dims[0].name: shown}
     pose = ", ".join(f"{name}={value}" for name, value in shown.items())
     mm, rad = _shortfall(part, blocked)
-    short = " and ".join(
+    short = [
         text
         for text in (
             None if mm is None else f"{mm:.0f} mm",
             None if rad is None else f"{math.degrees(rad):.1f}°",
         )
         if text is not None
-    )
-    return blocked.reason(f"{pose}, {short} short")
+    ]
+    return blocked.reason(f"{pose}, {' and '.join(short)} short" if short else pose)
 
 
 def _part(blocked: Blocked, spec: RobotSpec) -> Part:
@@ -202,7 +203,7 @@ def _shortfall(part: Part, blocked: Blocked) -> tuple[float | None, float | None
         _diff(dim, goal, now)
         for dim, goal, now in zip(part.dims, blocked.target, blocked.reached, strict=True)
     ]
-    linear = [m for m, dim in zip(miss, part.dims, strict=True) if not dim.is_angle]
+    linear = [m for m, dim in zip(miss, part.dims, strict=True) if dim.unit == "m"]
     mm = 1000 * math.hypot(*linear) if linear else None
     rad = (
         _rotation_gap(part, blocked.target, blocked.reached, [abs(m) for m in miss])
