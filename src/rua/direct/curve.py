@@ -54,6 +54,12 @@ class Curve:
         last = len(self.knots) - 1
         return np.minimum(np.searchsorted(self.knots[1:], times - 1e-9) + 1, last)
 
+    def keyframe_end(self, tick: int) -> tuple[int, int]:
+        """The keyframe number heading the tick at index ``tick`` and that keyframe's last tick."""
+        numbers = self.keyframes_at(self.times)
+        number = int(numbers[tick])
+        return number, int(np.flatnonzero(numbers == number)[-1])
+
 
 @dataclass(frozen=True)
 class BlockingJoint:
@@ -71,7 +77,8 @@ class Blocked:
 
     ``path_blocked`` means the pose at ``t`` is reachable in another configuration but not
     continuously from the current one. ``unreachable`` means no configuration was found.
-    ``target`` is the setpoint at ``t`` and ``reached`` the closest the part got to it.
+    ``target`` is the setpoint at ``t`` and ``reached`` the closest the part got to it. ``note``
+    is an embodiment's own explanation, said after the standard sentence.
     """
 
     kind: Literal["path_blocked", "unreachable"]
@@ -81,11 +88,36 @@ class Blocked:
     target: NDArray[np.float64]
     reached: NDArray[np.float64]
     joint: BlockingJoint | None = None
+    note: str = ""
+
+    def reason(self, reached: str | None = None) -> str:
+        """The refusal text. ``reached`` is the pose reached and the miss in words, left out when
+        the reader's rotation format is not known."""
+        where = (
+            f"the hand only gets to {reached}"
+            if reached is not None
+            else "the hand stops short of the target"
+        )
+        posture = (
+            "The arm could hold the target in another posture, but not by moving straight from "
+            "this one."
+            if self.kind == "path_blocked"
+            else "No arm posture reaches the target."
+        )
+        text = (
+            f"{self.part}, keyframe {self.keyframe} at t={self.t:.2f} s: refused. On this move "
+            f"{where}. {posture}"
+        )
+        return f"{text} {self.note}" if self.note else text
 
 
 @dataclass(frozen=True)
 class Veto:
-    """An unsafe call. Nothing plays and the agent replans."""
+    """An unsafe call. Nothing plays and the agent replans.
+
+    ``reason`` of a blocked veto does not know the agent's rotation format and so leaves the pose
+    out; ``veto_reason`` words it with the pose.
+    """
 
     reason: str
     min_duration_s: float | None = None

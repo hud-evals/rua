@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from rua.direct.curve import Blocked, BlockingJoint
+    from rua.direct.curve import Blocked, BlockingJoint, Veto
     from rua.direct.frames import Frame
     from rua.direct.settle import Verdict
     from rua.direct.spaces import Dim, Part, RobotSpec, SpaceKind
@@ -158,17 +158,67 @@ def ends_short(
     return False
 
 
-def _blocked(
-    blocked: Blocked, spec: RobotSpec, rotation: str, origins: Mapping[str, NDArray[np.float64]]
-) -> dict[str, Any]:
-    """The veto's structured cause: where on the path, the joint at its limit, the signed miss of
-    each linear dimension, the orientation miss as an angle, and the pose reached."""
+def veto_reason(
+    veto: Veto,
+    spec: RobotSpec,
+    rotation: str,
+    origins: Mapping[str, NDArray[np.float64]] | None = None,
+) -> str:
+    """What the agent reads for ``veto``. A blocked veto says where the hand gets to, in the
+    ``rotation`` format, and how far short that is."""
+    blocked = veto.blocked
+    if blocked is None:
+        return veto.reason
+    part = _part(blocked, spec)
+    shown = _values(part, blocked.reached, rotation, (origins or {}).get(part.name))
+    if not isinstance(shown, dict):
+        shown = {part.dims[0].name: shown}
+    pose = ", ".join(f"{name}={value}" for name, value in shown.items())
+    mm, rad = _shortfall(part, blocked)
+    short = [
+        text
+        for text in (
+            None if mm is None else f"{mm:.0f} mm",
+            None if rad is None else f"{math.degrees(rad):.1f}°",
+        )
+        if text is not None
+    ]
+    return blocked.reason(f"{pose}, {' and '.join(short)} short" if short else pose)
+
+
+def _part(blocked: Blocked, spec: RobotSpec) -> Part:
     part = next((part for part in spec.parts if part.name == blocked.part), None)
     if part is None:
         raise ValueError(
             f"a veto names the part {blocked.part!r}, the robot's parts are "
             f"{[part.name for part in spec.parts]}"
         )
+    return part
+
+
+def _shortfall(part: Part, blocked: Blocked) -> tuple[float | None, float | None]:
+    """How far ``blocked.reached`` is from the target: millimetres of position and radians of
+    orientation, each None for a part without that kind of dimension."""
+    miss = [
+        _diff(dim, goal, now)
+        for dim, goal, now in zip(part.dims, blocked.target, blocked.reached, strict=True)
+    ]
+    linear = [m for m, dim in zip(miss, part.dims, strict=True) if dim.unit == "m"]
+    mm = 1000 * math.hypot(*linear) if linear else None
+    rad = (
+        _rotation_gap(part, blocked.target, blocked.reached, [abs(m) for m in miss])
+        if orientation.rotates(part)
+        else None
+    )
+    return mm, rad
+
+
+def _blocked(
+    blocked: Blocked, spec: RobotSpec, rotation: str, origins: Mapping[str, NDArray[np.float64]]
+) -> dict[str, Any]:
+    """The veto's structured cause: where on the path, the joint at its limit, the signed miss of
+    each linear dimension, the orientation miss as an angle, and the pose reached."""
+    part = _part(blocked, spec)
     out: dict[str, Any] = {
         "kind": blocked.kind,
         "part": blocked.part,
@@ -187,12 +237,9 @@ def _blocked(
         if not (orientation.rotates(part) and dim.name in orientation.ANGLES)
     }
     if orientation.rotates(part):
-        out["miss"]["rot_deg"] = round(
-            math.degrees(
-                _rotation_gap(part, blocked.target, blocked.reached, [abs(m) for m in miss])
-            ),
-            1,
-        )
+        _, rad = _shortfall(part, blocked)
+        assert rad is not None
+        out["miss"]["rot_deg"] = round(math.degrees(rad), 1)
     out["reached"] = _values(part, blocked.reached, rotation, origins.get(part.name))
     return out
 

@@ -324,6 +324,16 @@ def test_the_prompt_names_the_robot_when_the_spec_does() -> None:
     assert "a robot through tool calls" in overview(SETTINGS, SPEC)
 
 
+def test_the_prompt_says_once_that_a_hand_moves_in_a_straight_line_and_may_be_refused() -> None:
+    joints = cube_embodiment("joint_abs").spec()
+
+    assert overview(SETTINGS, SPEC).count("Each move takes the hand in a straight line") == 1
+    assert "refused before it plays, and the refusal says how close the hand can get" in overview(
+        SETTINGS, SPEC
+    )
+    assert "straight line" not in overview(SETTINGS, joints)
+
+
 def test_done_is_in_the_prompt_only_when_notes_are_on() -> None:
     assert "`done`" in overview(read_settings(dict(notes=True)), SPEC)
     assert "`done`" not in overview(read_settings(dict(notes=False)), SPEC)

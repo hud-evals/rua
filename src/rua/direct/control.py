@@ -36,7 +36,7 @@ from rua.direct.curve import Veto, through, too_fast
 from rua.direct.frames import Frame, FrameHistory
 from rua.direct.keyframes import Refusal, parse
 from rua.direct.recording import Recording, Tick
-from rua.direct.reply import Content, Outcome, ends_short, render
+from rua.direct.reply import Content, Outcome, ends_short, render, veto_reason
 from rua.direct.settings import read_settings
 from rua.direct.settle import Settle, Verdict, at_rest
 from rua.direct.tools import (
@@ -494,7 +494,8 @@ class DirectControl:
         if veto is None:
             rows = self.embodiment.realize(curve, measured)
         if isinstance(rows, Veto):
-            outcome = Outcome("vetoed", 0, 0.0, rows.reason, blocked=rows.blocked)
+            reason = veto_reason(rows, spec, self.settings["rotation"], self._episode.origins)
+            outcome = Outcome("vetoed", 0, 0.0, reason, blocked=rows.blocked)
             return outcome, nothing, None, frozenset()
         planned = Outcome("completed", 0, 0.0, named=call.named, target=curve.poses[-1])
         wanted = frozenset(

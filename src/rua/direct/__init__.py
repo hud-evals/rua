@@ -10,7 +10,7 @@ from .embodiment import Embodiment
 from .frames import Frame
 from .keyframes import Call, Refusal, parse
 from .recording import Measure, Recording, Task, Tick, grade
-from .reply import Content, Outcome, render
+from .reply import Content, Outcome, render, veto_reason
 from .settings import SETTINGS, Settings, read_settings
 from .spaces import (
     CLASSES,
@@ -66,4 +66,5 @@ __all__ = [
     "supports_image_turns",
     "through",
     "too_fast",
+    "veto_reason",
 ]
