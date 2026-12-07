@@ -3,49 +3,6 @@
    - Apfel Grotezk (subheadings, the hub's brand grotesk) via @fontsource over jsDelivr. */
 @import url("https://cdn.jsdelivr.net/npm/@fontsource/apfel-grotezk@5.2.5/index.css");
 
-/* Light-mode prose: rua.hud.ai's paper theme (warm near-black text, warm muted gray,
-   warm hairlines). Hex values are the hub's oklch tokens. */
-html:not(.dark) {
-  --tw-prose-body: #2b241e;
-  --tw-prose-headings: #1a1511;
-  --tw-prose-bold: #1a1511;
-  --tw-prose-links: #1a1511;
-  --tw-prose-quotes: #5a493d;
-  --tw-prose-counters: #5a493d;
-  --tw-prose-bullets: #d1c9bc;
-  --tw-prose-hr: #e4ddd1;
-  --tw-prose-th-borders: #e4ddd1;
-  --tw-prose-td-borders: #eee9df;
-}
-
-.dark {
-  --tw-prose-body: #d4d0d5;
-  --tw-prose-headings: #fafafa;
-  --tw-prose-links: #e4e4e7;
-  --tw-prose-bold: #f4f4f5;
-  --tw-prose-counters: #a89ea9;
-  --tw-prose-bullets: #a89ea9;
-  --tw-prose-quotes: #d4d0d5;
-  --tw-prose-code: #e4e4e7;
-  --tw-prose-th-borders: #3a303c;
-  --tw-prose-td-borders: #261d28;
-}
-
-/* Sidebar page tags: quiet gray, not the primary accent. */
-.nav-tag-pill-text {
-  color: #5a493d !important;
-  background-color: rgba(90, 73, 61, 0.12) !important;
-  font-weight: 500 !important;
-}
-.dark .nav-tag-pill-text {
-  color: #a89ea9 !important;
-  background-color: rgba(168, 158, 169, 0.16) !important;
-}
-
-body {
-  font-family: "Geist", ui-sans-serif, system-ui, sans-serif;
-}
-
 /* Three-tier type, matching the hub: Lora serif titles, Apfel Grotezk subheadings, Geist body.
    Scoped to the content area so nav/sidebar chrome is untouched. */
 #page-title,
@@ -68,19 +25,6 @@ body {
 .dark ::selection {
   background-color: rgba(255, 69, 201, 0.3);
   color: #fafafa;
-}
-
-/* Icon-only social links: Mintlify requires a `label`, so it stays for accessibility
-   but the visible text is hidden. */
-.navbar-link {
-  font-size: 0 !important;
-}
-.navbar-link a {
-  gap: 0 !important;
-}
-.navbar-link svg,
-.navbar-link i {
-  font-size: 1rem !important;
 }
 
 /* Film grain, as on the hub's accent surfaces: generated inline so the docs need no asset. */
@@ -124,16 +68,7 @@ body::after {
   border-color: rgba(255, 255, 255, 0.1);
 }
 
-/* Blockquotes: a pink left rule, like a pull-quote. */
-#content blockquote {
-  border-left: 2px solid #bb086f;
-  padding-left: 1rem;
-}
-
-/* Tables and rules: warm hairline borders. */
-#content hr {
-  border-color: #e4ddd1;
-}
+/* Tables: warm hairline borders. */
 #content table {
   border: 1px solid #e4ddd1;
   border-radius: 8px;
@@ -323,7 +258,6 @@ html:not(.dark) .emb-dark {
   transform: translateX(3px);
 }
 
-#content a.emb-single-arm { --accent: #bb086f; }
 #content a.emb-bimanual { --accent: #b84c51; }
 #content a.emb-dexterous-hand { --accent: #ad5d00; }
 #content a.emb-upper-body { --accent: #9856a7; }
