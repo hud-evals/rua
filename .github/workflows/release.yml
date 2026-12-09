@@ -22,19 +22,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
-      - name: Check the tag matches the package version
+      - run: uv build
+      - name: Check the built version is the tag
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/rua/__init__.py)
-          if [ "$TAG" != "v$version" ]; then
-            echo "::error::tag $TAG does not match rua.__version__ $version"
+          wheel=$(basename dist/*.whl)
+          if [ "${wheel#rua-${TAG#v}-}" = "$wheel" ]; then
+            echo "::error::$wheel was not built from tag $TAG"
             exit 1
           fi
-      - run: uv build
       - run: uvx twine check dist/*
       - name: Install the wheel in a clean venv and import it
         run: |

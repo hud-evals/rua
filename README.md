@@ -8,7 +8,7 @@
   <a href="https://pypi.org/project/rua/"><img src="https://img.shields.io/pypi/v/rua?color=bb086f" alt="PyPI"></a>
   <a href="https://pypi.org/project/rua/"><img src="https://img.shields.io/pypi/pyversions/rua" alt="Python versions"></a>
   <a href="https://github.com/hud-evals/rua/actions/workflows/ci.yml"><img src="https://github.com/hud-evals/rua/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/hud-evals/rua/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License"></a>
+  <a href="https://github.com/hud-evals/rua/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License"></a>
   <a href="https://docs.rua.hud.ai"><img src="https://img.shields.io/badge/docs-docs.rua.hud.ai-bb086f" alt="Docs"></a>
   <a href="https://discord.gg/wkjtmHYYjm"><img src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
@@ -259,4 +259,4 @@ Bug reports and pull requests are welcome. See [CONTRIBUTING.md](https://github.
 
 ## License
 
-Apache-2.0. See [LICENSE](https://github.com/hud-evals/rua/blob/main/LICENSE).
+MIT. See [LICENSE](https://github.com/hud-evals/rua/blob/main/LICENSE).

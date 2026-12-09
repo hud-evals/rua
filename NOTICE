@@ -1,7 +1,6 @@
-rua
-Copyright 2025-2026 Human Union Data, Inc
+rua is licensed under the MIT License (see LICENSE). Copyright (c) 2025-2026 Human Union Data, Inc
 
-This product includes software derived from mink (https://github.com/kevinzakka/mink),
+Third-party notice. This product includes software derived from mink (https://github.com/kevinzakka/mink),
 Copyright (c) Kevin Zakka and mink contributors, licensed under the Apache License, Version 2.0:
 the differential IK formulation in src/rua/direct/hand_path.py (frame task, configuration limit
 as a bound on the joint step, damped quadratic program), rewritten in NumPy with its own
