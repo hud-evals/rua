@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any, ClassVar, Literal, TypeAlias, cast
 
+import numpy as np
 from hud.types import ImageContent, Step
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # Schema tag of the robot step stream; the platform's trace viewer dispatches on it.
 ROBOT_STEP_SCHEMA = "hud.robot.step.v1"
@@ -24,6 +25,11 @@ RequestStatus: TypeAlias = Literal[
 ]
 
 
+def float32_shortest(values: Any) -> list[float]:
+    """``values`` rounded to float32, each as the shortest decimal that reads back as itself."""
+    return [float(str(x)) for x in np.asarray(values, dtype=np.float32).ravel()]
+
+
 class StateFeature(BaseModel):
     """An observation feature group's values and, when the contract has them, their labels."""
 
@@ -32,6 +38,11 @@ class StateFeature(BaseModel):
     names: list[str] = Field(default_factory=list[str])
     values: list[float] = Field(default_factory=list[float])
     role: FeatureRole | None = None
+
+    @field_validator("values")
+    @classmethod
+    def _float32(cls, values: list[float]) -> list[float]:
+        return float32_shortest(values)
 
 
 class ObservationStep(Step[RobotStepSource]):
@@ -130,6 +141,11 @@ class InferenceStep(Step[RobotStepSource]):
     reason: str | None = None
     played: int | None = None
 
+    @field_validator("chunk")
+    @classmethod
+    def _float32(cls, chunk: list[list[float]]) -> list[list[float]]:
+        return [float32_shortest(row) for row in chunk]
+
 
 class VideoSegmentStep(Step[RobotStepSource]):
     """One CMAF (fragmented MP4) fragment of a camera's H.264 stream."""
@@ -140,6 +156,8 @@ class VideoSegmentStep(Step[RobotStepSource]):
     camera: str = ""
     # Position in the camera's stream; ``index`` 0 is the init segment.
     index: int = 0
+    # Control ticks per second of video time, which the viewer maps onto the video; the encoded
+    # frame rate may be lower.
     fps: int = 10
     # A ``video`` content block (base64 MP4), which ingest offloads to S3 like an image.
     segment: dict[str, Any] = Field(default_factory=dict[str, Any])

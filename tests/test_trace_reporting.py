@@ -10,6 +10,7 @@ import asyncio
 import base64
 import io
 import itertools
+import json
 import threading
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
@@ -27,7 +28,7 @@ from rua.direct import DirectControl
 from rua.sim import GymBridge
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
-from .cube_sim import cube_embodiment
+from .cube_sim import CubeSim, cube_contract, cube_embodiment
 from .sims import ScriptedLLM, arm_env, cube_sim, filled, move
 
 if TYPE_CHECKING:
@@ -62,7 +63,7 @@ def recorded(trace: Trace) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     )
 
 
-async def test_every_played_tick_streams_to_the_trace_as_video_and_state_at_a_low_rate(
+async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_frame(
     tmp_path: Path,
 ) -> None:
     sim = cube_sim(tmp_path, reference="joint_abs")
@@ -77,18 +78,53 @@ async def test_every_played_tick_streams_to_the_trace_as_video_and_state_at_a_lo
     observations, segments = recorded(trace)
     starts = [datetime.fromisoformat(obs["started_at"]) for obs in observations]
     ticks = 2 * 15
-    # The opening scene, then one frame per tick of both moves: the recording keeps every
-    # frame however far the encoder falls behind.
+    # The opening scene, then one frame per tick of both moves: the sim runs below the video's
+    # frame rate, so the recording keeps every frame however far the encoder falls behind.
     assert frames_in(segments) == {"observation/front": 1 + ticks, "observation/wrist": 1 + ticks}
-    # State is thinned to a few spans a second, and every move ends on its last tick.
-    assert [obs["tick"] for obs in observations] == [0, 8, 15, 23, 30]
+    assert {segment["fps"] for segment in segments} == {15}
+    assert [obs["tick"] for obs in observations] == list(range(1 + ticks))
     assert observations[-1]["state"]
     # The viewer's clock is the stamps' span: the video's length, not the calls' latency.
     assert [(b - a).total_seconds() for a, b in itertools.pairwise(starts)] == pytest.approx(
-        [8 / 15, 7 / 15, 8 / 15, 7 / 15], abs=1e-5
+        [1 / 15] * ticks, abs=1e-5
     )
     # Each call's body places it on the video.
     assert [(body["steps"], body["elapsed_s"]) for body in agent.bodies()] == [(15, 1.0)] * 2
+
+
+async def test_a_fast_sim_is_recorded_as_30_fps_video_on_the_sims_own_clock(
+    tmp_path: Path,
+) -> None:
+    contract = cube_contract("joint_abs")
+    contract["control_rate"] = 100
+    path = tmp_path / "contract.json"
+    path.write_text(json.dumps(contract))
+    sim = GymBridge(lambda: CubeSim(reference="joint_abs"), contract=path)
+    agent = ScriptedLLM(
+        move({"t": 1.0, "arm": {"j1": 20}}),
+        move({"t": 0.5, "arm": {"j1": -20}}),
+    )
+
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
+        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    observations, segments = recorded(trace)
+    assert [body["steps"] for body in agent.bodies()] == [100, 50]
+    # Frame k is the tick nearest k / 30 s, so the video is 1.5 s long like the sim time played.
+    assert frames_in(segments) == {"observation/front": 46, "observation/wrist": 46}
+    # A segment's fps counts ticks per second of video time: the viewer's tick = time * fps.
+    assert {segment["fps"] for segment in segments} == {100}
+    assert [obs["tick"] for obs in observations] == list(range(151))
+    for camera in {segment["camera"] for segment in segments}:
+        mp4 = b"".join(
+            base64.b64decode(segment["segment"]["data"])
+            for segment in segments
+            if segment["camera"] == camera
+        )
+        with av.open(io.BytesIO(mp4), mode="r") as container:
+            stream = container.streams.video[0]
+            assert stream.average_rate == 30
+            assert float(stream.duration * stream.time_base) == pytest.approx(46 / 30, abs=0.04)
 
 
 async def test_a_reply_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) -> None:
@@ -104,10 +140,7 @@ async def test_a_reply_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) 
     played = [body["steps"] for body in agent.bodies()]
     observations, _ = recorded(trace)
     assert played == [15, 30]
-    ticks = [obs["tick"] for obs in observations]
-    assert ticks[0] == 0
-    assert {15, 45} <= set(ticks)
-    assert ticks[-1] == sum(played)
+    assert len(observations) == 1 + sum(played)
 
 
 def requests_in(trace: Trace) -> list[dict[str, Any]]:
@@ -156,16 +189,53 @@ async def test_each_tick_records_the_measured_parts_and_what_the_agent_never_saw
 
     observations, _ = recorded(trace)
     roles = {key: feature.get("role") for key, feature in observations[-1]["state"].items()}
+    # The arm's measured joints are the first three of the observed state, so they are not
+    # recorded twice.
     assert roles == {
         "observation/state": "state",
         "privileged/cube_pos": "privileged",
-        "measured/arm": "measured",
         "measured/gripper": "measured",
     }
-    arm = observations[-1]["state"]["measured/arm"]
-    assert arm["names"] == ["j1", "j2", "j3"]
-    assert arm["values"][0] == pytest.approx(np.radians(20), abs=np.radians(2))
-    assert observations[-1]["state"]["privileged/cube_pos"]["names"] == ["x", "y", "z"]
+    assert all("measured/arm" not in obs["state"] for obs in observations)
+    joints = observations[-1]["state"]["observation/state"]["values"]
+    assert joints[0] == pytest.approx(np.radians(20), abs=np.radians(2))
+    assert observations[-1]["state"]["measured/gripper"]["values"] == [joints[3]]
+
+
+async def test_a_features_names_are_recorded_on_its_first_span_only(tmp_path: Path) -> None:
+    sim = cube_sim(tmp_path, reference="joint_abs")
+    agent = ScriptedLLM(move({"t": 1.0, "arm": {"j1": 20}}))
+
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
+        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    observations, _ = recorded(trace)
+    first, *rest = (obs["state"] for obs in observations)
+    assert first["observation/state"]["names"] == ["j1", "j2", "j3", "grip"]
+    assert first["privileged/cube_pos"]["names"] == ["x", "y", "z"]
+    assert rest
+    assert all(not feature["names"] for state in rest for feature in state.values())
+
+
+async def test_state_and_action_values_are_recorded_as_shortest_float32(tmp_path: Path) -> None:
+    sim = cube_sim(tmp_path, reference="joint_abs")
+    agent = ScriptedLLM(move({"t": 1.0, "arm": {"j1": 20}}))
+
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
+        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    observations, _ = recorded(trace)
+    [request] = requests_in(trace)
+    recorded_values = [
+        value
+        for obs in observations
+        for feature in obs["state"].values()
+        for value in feature["values"]
+    ] + [value for row in request["chunk"] for value in row]
+    assert recorded_values
+    for value in recorded_values:
+        assert value == float(str(np.float32(value)))
+        assert len(repr(value)) <= 12
 
 
 async def test_an_episode_that_only_calls_done_still_records_the_opening_scene(
@@ -241,11 +311,9 @@ async def test_ending_the_episode_mid_move_ends_the_recording_with_the_ticks_pla
     assert trace.status == "error"
     # The opening scene and the ticks played until the episode ended, in order. Ticks
     # the sim plays after that are not recorded.
-    assert ticks == sorted(set(ticks))
-    assert ticks[0] == 0
-    played = ticks[-1] + 1
-    assert 3 <= played <= 1 + sim.stepped
-    assert set(frames_in(segments).values()) == {played}
+    assert ticks == list(range(len(ticks)))
+    assert 3 <= len(ticks) <= 1 + sim.stepped
+    assert set(frames_in(segments).values()) == {len(ticks)}
 
 
 async def test_a_camera_the_encoder_cannot_encode_costs_the_video_not_the_rollout(
@@ -261,5 +329,5 @@ async def test_a_camera_the_encoder_cannot_encode_costs_the_video_not_the_rollou
 
     observations, segments = recorded(trace)
     assert agent.bodies()[0]["steps"] == 15
-    assert [obs["tick"] for obs in observations] == [0, 8, 15]
+    assert [obs["tick"] for obs in observations] == list(range(1 + 15))
     assert segments == []

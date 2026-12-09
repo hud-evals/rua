@@ -428,9 +428,6 @@ class SpyRecorder:
         self.ticks.append(tick)
         self.frames.append(np.array(data["observation/front"]))
 
-    def flush_observation(self) -> None:
-        pass
-
     def record_inference(self, chunk: Any, **request: Any) -> None:
         pass
 
