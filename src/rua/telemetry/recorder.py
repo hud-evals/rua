@@ -62,8 +62,11 @@ class TraceRecorder:
     viewer's clock follows the video even when the sim idles between ticks.
     ``fps`` is the tick rate. ``keep_every_video_frame`` makes ``record_observation`` wait for the
     encoder instead of dropping frames. ``video_fps`` encodes the video at that frame rate, below
-    ``fps``, from the ticks nearest each frame's time, so video time stays sim time and each
-    segment's ``fps`` still counts ticks.
+    ``fps``, and records one state span per video frame, both from the first tick at or after the
+    frame's time. The viewer shows tick ``t`` at ``t / fps`` seconds, which then lands on the frame
+    holding that tick, and each segment's ``fps`` still counts ticks. The newest tick between
+    two frames is held and emitted by ``flush_observation`` and ``close``, so a request's last
+    tick always has its state.
 
     A state span is kept small: a feature's ``names`` ride on its first span only, and a
     ``measured`` feature is left out once it is found to repeat a run of another state
@@ -101,6 +104,7 @@ class TraceRecorder:
         if self._video_fps < 1:
             raise ValueError(f"video_fps must be at least 1, got {video_fps}")
         self._next_frame = 0
+        self._held: ObservationStep | None = None
         self._named: set[str] = set()
         self._copies: dict[str, tuple[str, int] | None] = {}
         self.reward = 0.0
@@ -133,8 +137,8 @@ class TraceRecorder:
 
         ``data`` maps feature names to per-env arrays; camera frames (``HxWxC``)
         go to the video path, flat numeric vectors become labelled state. ``measured``
-        adds the embodiment's measured parts beside them. Camera frames feed the video at
-        ``video_fps``.
+        adds the embodiment's measured parts beside them. Camera frames and the state span are
+        recorded on the ticks ``video_fps`` selects; the others are held until the next one.
         """
         if self._obs_space is not None:
             step = ObservationStep.from_obs({"data": data}, tick=tick, obs_space=self._obs_space)
@@ -156,10 +160,11 @@ class TraceRecorder:
             self._clock_start = self._clock_start or datetime.now(UTC)
             at = self._clock_start + timedelta(seconds=tick / self._fps)
             step.started_at = step.ended_at = _iso(at)
-        self._trim(step.state)
-        self._emit(step)
         if tick < self._frame_tick(self._next_frame):
+            self._held = step
             return
+        self._held = None
+        self._emit_state(step)
         while self._frame_tick(self._next_frame) <= tick:
             self._next_frame += 1
         if self._video is None:
@@ -171,9 +176,19 @@ class TraceRecorder:
             )
         self._video.record({"data": data})
 
+    def flush_observation(self) -> None:
+        """Emit the newest tick's state when its video frame was skipped."""
+        if self._held is not None:
+            step, self._held = self._held, None
+            self._emit_state(step)
+
+    def _emit_state(self, step: ObservationStep) -> None:
+        self._trim(step.state)
+        self._emit(step)
+
     def _frame_tick(self, frame: int) -> int:
-        """The tick nearest the time video frame ``frame`` shows."""
-        return (2 * frame * self._fps + self._video_fps) // (2 * self._video_fps)
+        """The first tick at or after the time video frame ``frame`` starts."""
+        return -(-frame * self._fps // self._video_fps)
 
     def _trim(self, state: dict[str, StateFeature]) -> None:
         """Drop what the trace already holds: repeated ``measured`` features and names."""
@@ -234,7 +249,8 @@ class TraceRecorder:
         self.reward += float(reward)
 
     def close(self) -> None:
-        """Flush video tails (idempotent). Trace exit reporting is the caller's job."""
+        """Flush the held state and video tails (idempotent)."""
+        self.flush_observation()
         if self._video is not None:
             self._video.finalize()
             self._video = None

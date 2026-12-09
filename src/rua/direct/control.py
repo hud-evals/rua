@@ -3,9 +3,9 @@
 ``DirectControl(embodiment).attach(endpoint)`` serves the one ``move`` tool, whose keyframes name
 the parts of the embodiment's spec, beside the ``robot`` capability. A call is parsed against the
 measured state, checked by the embodiment, played tick by tick on the wire, and answered with
-every part's measured state and the camera frames. Every tick's state streams to the rollout's
-trace, with the camera video at ``VIDEO_FPS``; recording needs ``HUD_API_KEY`` in the env
-process.
+every part's measured state and the camera frames. The rollout's trace gets the camera video at
+``VIDEO_FPS`` with one state span per frame, and the state at the end of each request; recording
+needs ``HUD_API_KEY`` in the env process.
 """
 
 from __future__ import annotations
@@ -433,6 +433,7 @@ class DirectControl:
     ) -> None:
         """Record one request to the trace: the rows it played from ``tick`` and how it ended."""
         if self._recorder is not None:
+            self._recorder.flush_observation()
             self._recorder.record_inference(
                 np.asarray(rows),
                 tick=tick,
