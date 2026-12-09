@@ -187,16 +187,26 @@ class Resting(GymBridge):
             self._done[:] = self._closing == 0
 
 
-async def test_closing_ticks_the_bridge_plays_before_grading_end_the_trace(tmp_path: Path) -> None:
+@pytest.mark.parametrize("max_ticks", [None, 15, 20])
+async def test_closing_ticks_the_bridge_plays_before_grading_end_the_trace(
+    tmp_path: Path, max_ticks: int | None
+) -> None:
     path = tmp_path / "contract.json"
     path.write_text(json.dumps(cube_contract("joint_abs")))
     sim = Resting(lambda: CubeSim(reference="joint_abs"), contract=path)
     agent = ScriptedLLM(move({"t": 1.0, "arm": {"j1": 20}}))
     control = DirectControl(cube_embodiment("joint_abs"))
+    args = {} if max_ticks is None else {"max_ticks": max_ticks}
 
     async with arm_env(sim, control) as env:
-        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+        trace = await rollout(
+            Task(env="arm", id="reach", args=args), agent, runtime=LocalRuntime(env)
+        )
 
+    # The agent's max_ticks counts only its own ticks: closing ticks neither end early nor cap it.
+    assert trace.grade is not None
+    ended_by = getattr(trace.grade, "ended_by", None)
+    assert ended_by == ("max_ticks" if max_ticks == 15 else None)
     observations, segments = recorded(trace)
     ticks = 15 + CLOSING_TICKS
     assert frames_in(segments) == {"observation/front": 1 + ticks, "observation/wrist": 1 + ticks}

@@ -85,6 +85,7 @@ class _Slot:
     used: bool = False
     max_ticks: int | None = None  # this episode's cap; None is unbounded
     ticks: int = 0  # steps this slot's actions have played this episode
+    closing: bool = False  # playing closing ticks, which the agent's ``max_ticks`` does not count
 
     @property
     def capped(self) -> bool:
@@ -130,6 +131,7 @@ class _SlotRegistry:
         token = f"slot-{slot.index}-{secrets.token_hex(4)}"
         slot.token = token
         slot.max_ticks, slot.ticks = max_ticks, 0
+        slot.closing = False
         slot.used = True
         slot.action = None
         slot.idle = False
@@ -496,7 +498,8 @@ class RobotBridge(ABC):
                         await s.ws.close()
                 continue
             for s in acting:
-                s.ticks += 1
+                if not s.closing:
+                    s.ticks += 1
                 await self._send_slot_observation(s, batch)
 
     async def _send_slot_observation(
@@ -509,7 +512,9 @@ class RobotBridge(ABC):
             return
         data, terminated = batch
         i = slot.index
-        slot_terminated = bool(np.asarray(terminated).reshape(-1)[i]) or slot.capped
+        slot_terminated = bool(np.asarray(terminated).reshape(-1)[i]) or (
+            slot.capped and not slot.closing
+        )
         # Slice the [N, ...] batch down to this slot's scalar row.
         msg = {
             **{
@@ -576,7 +581,8 @@ class RobotBridge(ABC):
                 raise ValueError(f"{method}: 'token' must be a string when given")
             if method == "closing":
                 slot = self._registry.resolve(token)
-                return {"closing": bool(await self._run_on_sim(self.begin_closing, slot.index))}
+                slot.closing = bool(await self._run_on_sim(self.begin_closing, slot.index))
+                return {"closing": slot.closing}
             return await self._release_episode(token)
         raise ValueError(f"unknown method {method!r}")
 
