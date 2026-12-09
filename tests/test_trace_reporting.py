@@ -60,7 +60,11 @@ def frames_in(segments: list[dict[str, Any]]) -> dict[str, int]:
 
 def recorded(trace: Trace) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The trace's observation steps and video segments, in order."""
-    payloads = steps(trace.trace_id, schema=ROBOT_STEP_SCHEMA)
+    return recorded_by(trace.trace_id)
+
+
+def recorded_by(trace_id: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    payloads = steps(trace_id, schema=ROBOT_STEP_SCHEMA)
     return (
         [p for p in payloads if p.get("source") == "observation"],
         [p for p in payloads if p.get("source") == "video_segment"],
@@ -242,6 +246,21 @@ def test_a_measured_feature_that_repeats_another_features_values_is_left_out() -
     ]
     assert len(named) == 1
     assert recorded_steps[0]["state"]["joints"]["values"] == joints[0]
+
+
+def test_each_video_frame_comes_from_the_tick_nearest_its_time() -> None:
+    recorder = TraceRecorder(trace_id=str(uuid.uuid4()), fps=100, video_fps=30)
+    for tick in range(11):
+        frame = np.full((16, 16, 3), 10 * tick, dtype=np.uint8)
+        recorder.record_observation({"camera": frame}, tick=tick)
+    recorder.close()
+    flush()
+
+    _, segments = recorded_by(recorder.trace_id)
+    mp4 = b"".join(base64.b64decode(segment["segment"]["data"]) for segment in segments)
+    with av.open(io.BytesIO(mp4), mode="r") as container:
+        shown = [int(frame.to_ndarray(format="gray").mean()) for frame in container.decode(video=0)]
+    assert shown == pytest.approx([0, 30, 70, 100], abs=4)
 
 
 async def test_a_features_names_are_recorded_on_its_first_span_only(tmp_path: Path) -> None:

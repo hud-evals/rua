@@ -100,7 +100,7 @@ class TraceRecorder:
         self._video_fps = fps if video_fps is None else min(video_fps, fps)
         if self._video_fps < 1:
             raise ValueError(f"video_fps must be at least 1, got {video_fps}")
-        self._video_slot: int | None = None
+        self._next_frame = 0
         self._named: set[str] = set()
         self._copies: dict[str, tuple[str, int] | None] = {}
         self.reward = 0.0
@@ -158,10 +158,10 @@ class TraceRecorder:
             step.started_at = step.ended_at = _iso(at)
         self._trim(step.state)
         self._emit(step)
-        slot = tick * self._video_fps // self._fps
-        if slot == self._video_slot:
+        if tick < self._frame_tick(self._next_frame):
             return
-        self._video_slot = slot
+        while self._frame_tick(self._next_frame) <= tick:
+            self._next_frame += 1
         if self._video is None:
             self._video = VideoStreamer(
                 fps=self._video_fps,
@@ -170,6 +170,10 @@ class TraceRecorder:
                 keep_every_frame=self._keep_every_video_frame,
             )
         self._video.record({"data": data})
+
+    def _frame_tick(self, frame: int) -> int:
+        """The tick nearest the time video frame ``frame`` shows."""
+        return (2 * frame * self._fps + self._video_fps) // (2 * self._video_fps)
 
     def _trim(self, state: dict[str, StateFeature]) -> None:
         """Drop what the trace already holds: repeated ``measured`` features and names."""
