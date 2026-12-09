@@ -27,23 +27,6 @@ def _iso(at: datetime) -> str:
     return at.isoformat().replace("+00:00", "Z")
 
 
-_MIN_COPY_WIDTH = 2
-
-
-def _find_copy(values: list[float], state: Mapping[str, StateFeature]) -> tuple[str, int] | None:
-    """Where ``values`` sit unchanged inside another non-``measured`` feature of ``state``."""
-    width = len(values)
-    if width < _MIN_COPY_WIDTH:
-        return None
-    for name, feature in state.items():
-        if feature.role == "measured":
-            continue
-        for start in range(len(feature.values) - width + 1):
-            if feature.values[start : start + width] == values:
-                return name, start
-    return None
-
-
 def to_numpy(x: Any) -> NDArray[Any]:
     """Coerce a torch tensor / array / scalar to a numpy array (no torch dependency)."""
     if hasattr(x, "detach"):  # torch.Tensor
@@ -60,19 +43,12 @@ class TraceRecorder:
     ``state_names``/``action_names`` are the contract-free fallback labels.
     ``sim_clock`` stamps each observation at ``tick / fps`` after the first, so the
     viewer's clock follows the video even when the sim idles between ticks.
-    ``fps`` is the tick rate. ``keep_every_video_frame`` makes ``record_observation`` wait for the
-    encoder instead of dropping frames. ``video_fps`` encodes the video at that frame rate, below
-    ``fps``, and records one state span per video frame, both from the first tick at or after the
-    frame's time. The viewer shows tick ``t`` at ``t / fps`` seconds, which then lands on the frame
-    holding that tick, and each segment's ``fps`` still counts ticks. The newest tick between
-    two frames is held and emitted by ``flush_observation`` and ``close``, so a request's last
-    tick always has its state.
-
-    A state span is kept small: a feature's ``names`` ride on its first span only, and a
-    ``measured`` feature is left out once it is found to repeat a run of another state
-    feature's values (looked for at its first tick whose values are all distinct, so a rest pose
-    of equal zeros never matches by chance, and given up for good at the first tick they differ),
-    since the same series is already in the trace.
+    ``keep_every_video_frame`` makes ``record_observation`` wait for the encoder instead of
+    dropping frames. ``video_fps`` encodes the video at that frame rate, below ``fps``, and records
+    one state span per video frame, both from the tick nearest the frame's time, so video time
+    stays sim time and each segment's ``fps`` still counts ticks. The newest tick between two
+    frames is held and emitted by ``flush_observation`` and ``close``, so a request's last tick
+    always has its state.
     """
 
     def __init__(
@@ -105,8 +81,6 @@ class TraceRecorder:
             raise ValueError(f"video_fps must be at least 1, got {video_fps}")
         self._next_frame = 0
         self._held: ObservationStep | None = None
-        self._named: set[str] = set()
-        self._copies: dict[str, tuple[str, int] | None] = {}
         self.reward = 0.0
         self._video: VideoStreamer | None = None  # lazy, one per trace
         # A Run records its own prompt step, so only the bare-trace path emits one.
@@ -164,7 +138,7 @@ class TraceRecorder:
             self._held = step
             return
         self._held = None
-        self._emit_state(step)
+        self._emit(step)
         while self._frame_tick(self._next_frame) <= tick:
             self._next_frame += 1
         if self._video is None:
@@ -180,38 +154,11 @@ class TraceRecorder:
         """Emit the newest tick's state when its video frame was skipped."""
         if self._held is not None:
             step, self._held = self._held, None
-            self._emit_state(step)
-
-    def _emit_state(self, step: ObservationStep) -> None:
-        self._trim(step.state)
-        self._emit(step)
+            self._emit(step)
 
     def _frame_tick(self, frame: int) -> int:
-        """The first tick at or after the time video frame ``frame`` starts."""
-        return -(-frame * self._fps // self._video_fps)
-
-    def _trim(self, state: dict[str, StateFeature]) -> None:
-        """Drop what the trace already holds: repeated ``measured`` features and names."""
-        for name, feature in list(state.items()):
-            if feature.role != "measured":
-                continue
-            if name not in self._copies:
-                if len(set(feature.values)) < len(feature.values):
-                    continue
-                self._copies[name] = _find_copy(feature.values, state)
-            if (copy := self._copies[name]) is None:
-                continue
-            source, start = copy
-            held = state[source].values[start : start + len(feature.values)]
-            if held == feature.values:
-                del state[name]
-            else:
-                self._copies[name] = None
-        for name, feature in state.items():
-            if name in self._named:
-                feature.names = []
-            elif feature.names:
-                self._named.add(name)
+        """The tick nearest the time video frame ``frame`` shows."""
+        return (2 * frame * self._fps + self._video_fps) // (2 * self._video_fps)
 
     def record_inference(
         self,

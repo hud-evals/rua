@@ -44,12 +44,12 @@ Streams one trace's robot telemetry. The trace's lifecycle stays with the caller
 | `action_names` | Labels for each action dimension on inference steps. |
 | `state_names` | Fallback labels per state key, used without `obs_space`. |
 | `sim_clock` | Stamp each observation at `tick / fps` after the first, so the viewer's clock follows the video. |
-| `keep_every_video_frame` | Block on the encoder instead of dropping frames, so video frame N is tick N. |
-| `video_fps` | Encode the video at this frame rate when it is below `fps`, and record one state span per frame, both from the first tick at or after the frame's time. Each segment's `fps` still counts ticks per second of video time: the viewer shows tick `t` at `t / fps` seconds, which lands on the frame that holds tick `t`. |
+| `keep_every_video_frame` | Block on the encoder instead of dropping frames. |
+| `video_fps` | Encode the video at this frame rate when it is below `fps`, and record one state span per frame, both from the tick nearest the frame's time. Each segment's `fps` still counts ticks per second of video time, which is how the viewer maps a tick onto the video. |
 
 | Method | Description |
 |--------|-------------|
-| `record_observation(data, *, tick, measured=None)` | One tick: arrays of rank 2 or more go to video (`HxWxC` with 1, 3 or 4 channels); flat numeric vectors become labelled state. Without `obs_space`, vectors over 512 elements are skipped. `measured` adds state features beside them, except one found to repeat a run of at least two of another state feature's values, which is left out until the values differ. It is looked for at its first tick whose values are all distinct. A feature's `names` go out with its first span only. Camera frames and state spans are recorded on the ticks `video_fps` selects; the newest other tick is held until the next one. |
+| `record_observation(data, *, tick, measured=None)` | One tick: arrays of rank 2 or more go to video (`HxWxC` with 1, 3 or 4 channels); flat numeric vectors become labelled state. Without `obs_space`, vectors over 512 elements are skipped. `measured` adds state features beside them. Camera frames and state spans are recorded on the ticks `video_fps` selects; the newest other tick is held until the next one. |
 | `record_inference(chunk, *, tick, status=None, reason=None, played=None, started_at=None)` | One `[T, A]` chunk; a single action is a length-1 chunk. A direct-control request passes how it ended, and `started_at` so the step spans the request. |
 | `add_reward(reward)` | Add to the `reward` attribute. |
 | `flush_observation()` | Write the held state of the newest tick when its video frame was skipped. `DirectControl` calls it at the end of each request. |
@@ -64,7 +64,7 @@ which the HUD trace viewer dispatches on.
 |------|----------|--------|
 | `ObservationStep` | `observation` | `tick: int`, `state: dict[str, StateFeature]`, `images: dict[str, ImageContent]` (camera frames travel as video instead) |
 | `InferenceStep` | `inference` | `tick: int`, `chunk: list[list[float]]`, `chunk_length: int`, `names: list[str]`, and for a direct-control request `status`, `reason`, `played` |
-| `VideoSegmentStep` | `video_segment` | `camera: str`, `index: int` (0 is the init segment), `fps: int` (ticks per second of video time, not the video's frame rate), `segment: {"type": "video", "data": <base64 MP4>, "mimeType": "video/mp4"}` |
+| `VideoSegmentStep` | `video_segment` | `camera: str`, `index: int` (0 is the init segment), `fps: int`, `segment: {"type": "video", "data": <base64 MP4>, "mimeType": "video/mp4"}` |
 
 `StateFeature` is `{names: list[str], values: list[float], role: FeatureRole | None}`. `FeatureRole` is
 `Literal["state", "privileged", "measured"]`: what the agent observes, the env's hidden state, which the agent never
@@ -74,4 +74,4 @@ feature that labels it (`observation` gives `state`, `privileged` gives `privile
 
 ### Direct-control traces
 
-`DirectControl` records each episode onto the rollout's trace. The camera video is encoded at 30 fps, or the control rate when it is lower, and each frame has an `ObservationStep` from the same tick, plus one from the last tick of each request when it falls between frames. An observation carries the contract's `observation` and `privileged` features, and a `measured/<part>` feature per embodiment part, except one that only repeats values another feature of the same tick holds. To keep a long run's trace small, a feature's `names` ride on its first step only, and every float is written as its shortest float32 decimal, in state and in `InferenceStep.chunk`. Each request is one `InferenceStep`: `tick` is the tick the request started from, `chunk` holds the rows it played, and `status` is one of `completed`, `stopped_short`, `cut_short`, `refused`, `vetoed` or `ended`. A refused or vetoed request has its `reason` and an empty chunk.
+`DirectControl` records each episode onto the rollout's trace. The camera video is encoded at 30 fps, or the control rate when it is lower. Each video frame has an `ObservationStep` from the same tick, plus one from the last tick of each request when it falls between frames, with the contract's `observation` and `privileged` features, and a `measured/<part>` feature per embodiment part. Each request is one `InferenceStep`: `tick` is the tick the request started from, `chunk` holds the rows it played, and `status` is one of `completed`, `stopped_short`, `cut_short`, `refused`, `vetoed` or `ended`. A refused or vetoed request has its `reason` and an empty chunk.
