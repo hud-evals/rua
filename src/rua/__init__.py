@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from hud.clients import register_client
 
+from ._version import __version__
 from .capabilities import RobotClient
 from .interface import (
     Action,
@@ -23,7 +24,6 @@ from .interface import (
     run,
 )
 
-__version__ = "0.4.1"
 __all__ = [
     "Action",
     "Agent",
@@ -33,6 +33,7 @@ __all__ = [
     "Step",
     "Tool",
     "Trajectory",
+    "__version__",
     "run",
 ]
 

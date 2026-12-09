@@ -18,6 +18,6 @@ The docs in [`docs/`](docs/) are a [Mintlify](https://mintlify.com) site. Previe
 
 ## Release
 
-`.github/workflows/release.yml` builds and uploads to PyPI with trusted publishing when a `v*` tag is pushed or a GitHub release is published, never on a push to `main`. It checks that the tag matches `rua.__version__` and refuses to upload while any dependency is a direct URL.
+`.github/workflows/release.yml` builds and uploads to PyPI with trusted publishing when a `v*` tag is pushed or a GitHub release is published, never on a push to `main`. The version comes from the git tag through hatch-vcs, so the build is `0.4.2.devN+g<sha>` anywhere off a tag. It refuses to upload while any dependency is a direct URL.
 
-To release: bump `__version__` in `src/rua/__init__.py`, merge to `main`, then push the tag (`git tag v0.2.0 && git push origin v0.2.0`).
+To release: merge to `main`, then push the tag (`git tag v0.5.0 && git push origin v0.5.0`). There is no version to edit in the code. Checkouts need the tags (`git fetch --tags`) to build a real version.
