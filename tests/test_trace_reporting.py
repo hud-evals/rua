@@ -62,7 +62,7 @@ def recorded(trace: Trace) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     )
 
 
-async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per_camera(
+async def test_every_played_tick_streams_to_the_trace_as_video_and_state_at_a_low_rate(
     tmp_path: Path,
 ) -> None:
     sim = cube_sim(tmp_path, reference="joint_abs")
@@ -77,14 +77,15 @@ async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per
     observations, segments = recorded(trace)
     starts = [datetime.fromisoformat(obs["started_at"]) for obs in observations]
     ticks = 2 * 15
-    # The opening scene, then one observation and one frame per tick of both moves:
-    # the recording keeps every frame however far the encoder falls behind.
+    # The opening scene, then one frame per tick of both moves: the recording keeps every
+    # frame however far the encoder falls behind.
     assert frames_in(segments) == {"observation/front": 1 + ticks, "observation/wrist": 1 + ticks}
-    assert [obs["tick"] for obs in observations] == list(range(1 + ticks))
+    # State is thinned to a few spans a second, and every move ends on its last tick.
+    assert [obs["tick"] for obs in observations] == [0, 8, 15, 23, 30]
     assert observations[-1]["state"]
     # The viewer's clock is the stamps' span: the video's length, not the calls' latency.
     assert [(b - a).total_seconds() for a, b in itertools.pairwise(starts)] == pytest.approx(
-        [1 / 15] * ticks, abs=1e-5
+        [8 / 15, 7 / 15, 8 / 15, 7 / 15], abs=1e-5
     )
     # Each call's body places it on the video.
     assert [(body["steps"], body["elapsed_s"]) for body in agent.bodies()] == [(15, 1.0)] * 2
@@ -103,7 +104,10 @@ async def test_a_reply_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) 
     played = [body["steps"] for body in agent.bodies()]
     observations, _ = recorded(trace)
     assert played == [15, 30]
-    assert len(observations) == 1 + sum(played)
+    ticks = [obs["tick"] for obs in observations]
+    assert ticks[0] == 0
+    assert {15, 45} <= set(ticks)
+    assert ticks[-1] == sum(played)
 
 
 def requests_in(trace: Trace) -> list[dict[str, Any]]:
@@ -237,9 +241,11 @@ async def test_ending_the_episode_mid_move_ends_the_recording_with_the_ticks_pla
     assert trace.status == "error"
     # The opening scene and the ticks played until the episode ended, in order. Ticks
     # the sim plays after that are not recorded.
-    assert ticks == list(range(len(ticks)))
-    assert 3 <= len(ticks) <= 1 + sim.stepped
-    assert set(frames_in(segments).values()) == {len(ticks)}
+    assert ticks == sorted(set(ticks))
+    assert ticks[0] == 0
+    played = ticks[-1] + 1
+    assert 3 <= played <= 1 + sim.stepped
+    assert set(frames_in(segments).values()) == {played}
 
 
 async def test_a_camera_the_encoder_cannot_encode_costs_the_video_not_the_rollout(
@@ -255,5 +261,5 @@ async def test_a_camera_the_encoder_cannot_encode_costs_the_video_not_the_rollou
 
     observations, segments = recorded(trace)
     assert agent.bodies()[0]["steps"] == 15
-    assert [obs["tick"] for obs in observations] == list(range(1 + 15))
+    assert [obs["tick"] for obs in observations] == [0, 8, 15]
     assert segments == []

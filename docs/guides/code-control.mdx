@@ -82,4 +82,4 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
 
 Settings come from `RUA_CC_<NAME>` variables, or from the `settings` argument of `CodeControl(embodiment, settings=...)`, which wins. They are in the [reference](/reference/code-control#settings).
 
-The agent now has `python` and `view_image`, and replies as described in the [reference](/reference/code-control). Every played tick also streams to the rollout's trace when `HUD_API_KEY` is set in the environment's process.
+The agent now has `python` and `view_image`, and replies as described in the [reference](/reference/code-control). Every played tick's camera frames also stream to the rollout's trace when `HUD_API_KEY` is set in the environment's process.

@@ -4,7 +4,7 @@ description: "Record robot runs onto HUD traces: what direct control streams aut
 icon: "video"
 ---
 
-rua records each robot run onto a HUD trace as **robot steps**: labelled numeric state per tick, the rows each request played, and one H.264 video stream per camera. The HUD trace viewer reads them.
+rua records each robot run onto a HUD trace as **robot steps**: labelled numeric state (a few spans a second, and one at each request boundary), the rows each request played, and one H.264 video stream per camera. The HUD trace viewer reads them.
 
 <Steps>
 <Step title="Set your HUD API key">
@@ -17,7 +17,7 @@ rua records each robot run onto a HUD trace as **robot steps**: labelled numeric
   Set `HUD_TELEMETRY_ENABLED=false` to turn reporting off even with a key.
 </Step>
 <Step title="Run a rollout">
-  `DirectControl` records every played tick's state and camera frames, and every `move` request with how it ended, onto the rollout's trace. Nothing else to set up.
+  `DirectControl` records every played tick's camera frames as video, the state at 2 Hz and at the end of every request, and every `move` request with how it ended, onto the rollout's trace. Nothing else to set up.
 </Step>
 <Step title="Open the trace">
   The run's trace appears on [hud.ai](https://hud.ai) with the state plots, the request list and the camera video.

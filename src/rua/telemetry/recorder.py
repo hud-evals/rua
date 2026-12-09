@@ -44,7 +44,10 @@ class TraceRecorder:
     ``sim_clock`` stamps each observation at ``tick / fps`` after the first, so the
     viewer's clock follows the video even when the sim idles between ticks.
     ``keep_every_video_frame`` makes ``record_observation`` wait for the encoder instead of
-    dropping frames, so video frame N is always tick N.
+    dropping frames, so video frame N is always tick N. ``state_hz`` thins the state spans to
+    that many per second of sim time while every tick still feeds the video; the newest tick
+    the thinning skipped is emitted by ``flush_observation`` and ``close``, so a run's last
+    tick always has its state.
     """
 
     def __init__(
@@ -59,6 +62,7 @@ class TraceRecorder:
         state_names: dict[str, list[str]] | None = None,
         sim_clock: bool = False,
         keep_every_video_frame: bool = False,
+        state_hz: float | None = None,
     ) -> None:
         assert trace_id or run, "TraceRecorder needs a trace_id or a run"
         self._run = run
@@ -71,6 +75,11 @@ class TraceRecorder:
         self._sim_clock = sim_clock
         self._clock_start: datetime | None = None
         self._keep_every_video_frame = keep_every_video_frame
+        if state_hz is not None and state_hz <= 0:
+            raise ValueError(f"state_hz must be positive, got {state_hz}")
+        self._state_every = 1 if state_hz is None else max(1, round(fps / state_hz))
+        self._emitted_tick: int | None = None
+        self._held: ObservationStep | None = None
         self.reward = 0.0
         self._video: VideoStreamer | None = None  # lazy, one per trace
         # A Run records its own prompt step, so only the bare-trace path emits one.
@@ -101,7 +110,8 @@ class TraceRecorder:
 
         ``data`` maps feature names to per-env arrays; camera frames (``HxWxC``)
         go to the video path, flat numeric vectors become labelled state. ``measured``
-        adds the embodiment's measured parts beside them.
+        adds the embodiment's measured parts beside them. Every tick feeds the video; the state
+        span is emitted when ``state_hz`` is due and held until ``flush_observation`` otherwise.
         """
         if self._obs_space is not None:
             step = ObservationStep.from_obs({"data": data}, tick=tick, obs_space=self._obs_space)
@@ -123,12 +133,24 @@ class TraceRecorder:
             self._clock_start = self._clock_start or datetime.now(UTC)
             at = self._clock_start + timedelta(seconds=tick / self._fps)
             step.started_at = step.ended_at = _iso(at)
-        self._emit(step)
+        if self._emitted_tick is None or tick - self._emitted_tick >= self._state_every:
+            self._held = None
+            self._emitted_tick = tick
+            self._emit(step)
+        else:
+            self._held = step
         if self._video is None:
             self._video = VideoStreamer(
                 fps=self._fps, trace_id=self.trace_id, keep_every_frame=self._keep_every_video_frame
             )
         self._video.record({"data": data})
+
+    def flush_observation(self) -> None:
+        """Emit the newest tick's state when ``state_hz`` skipped it."""
+        if self._held is not None:
+            step, self._held = self._held, None
+            self._emitted_tick = step.tick
+            self._emit(step)
 
     def record_inference(
         self,
@@ -166,7 +188,8 @@ class TraceRecorder:
         self.reward += float(reward)
 
     def close(self) -> None:
-        """Flush video tails (idempotent). Trace exit reporting is the caller's job."""
+        """Flush the held state and video tails (idempotent)."""
+        self.flush_observation()
         if self._video is not None:
             self._video.finalize()
             self._video = None
