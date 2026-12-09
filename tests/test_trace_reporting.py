@@ -12,6 +12,7 @@ import io
 import itertools
 import json
 import threading
+import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -22,10 +23,13 @@ from hud import Task
 from hud.agents.base import Agent
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
+from hud.telemetry import flush
 from mcp.shared.exceptions import MCPError
 
 from rua.direct import DirectControl
 from rua.sim import GymBridge
+from rua.telemetry.recorder import TraceRecorder
+from rua.telemetry.steps import StateFeature
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
 from .cube_sim import CubeSim, cube_contract, cube_embodiment
@@ -189,17 +193,55 @@ async def test_each_tick_records_the_measured_parts_and_what_the_agent_never_saw
 
     observations, _ = recorded(trace)
     roles = {key: feature.get("role") for key, feature in observations[-1]["state"].items()}
-    # The arm's measured joints are the first three of the observed state, so they are not
-    # recorded twice.
+    arm = observations[-1]["state"]["measured/arm"]
     assert roles == {
         "observation/state": "state",
         "privileged/cube_pos": "privileged",
+        "measured/arm": "measured",
         "measured/gripper": "measured",
     }
-    assert all("measured/arm" not in obs["state"] for obs in observations)
-    joints = observations[-1]["state"]["observation/state"]["values"]
-    assert joints[0] == pytest.approx(np.radians(20), abs=np.radians(2))
-    assert observations[-1]["state"]["measured/gripper"]["values"] == [joints[3]]
+    assert arm["values"][0] == pytest.approx(np.radians(20), abs=np.radians(2))
+    assert observations[0]["state"]["privileged/cube_pos"]["names"] == ["x", "y", "z"]
+    assert observations[0]["state"]["measured/arm"]["names"] == ["j1", "j2", "j3"]
+
+
+def test_a_measured_feature_that_repeats_another_features_values_is_left_out() -> None:
+    recorder = TraceRecorder(trace_id=str(uuid.uuid4()), fps=10)
+    joints = [
+        [0.0] * 4,
+        [0.1, 0.2, 0.3, 0.4],
+        [0.1, 0.2, 0.3, 0.5],
+        [0.1, 0.2, 0.3, 0.6],
+        [0.9] * 4,
+    ]
+    wrist = [[0.0, 0.0], [0.2, 0.3], [0.2, 0.3], [0.7, 0.3], [0.2, 0.3]]
+    for tick, (values, held) in enumerate(zip(joints, wrist, strict=True)):
+        recorder.record_observation(
+            {"joints": np.array(values)},
+            tick=tick,
+            measured={
+                "measured/wrist": StateFeature(names=["w1", "w2"], values=held, role="measured")
+            },
+        )
+    recorder.close()
+    flush()
+
+    recorded_steps = steps(recorder.trace_id, schema=ROBOT_STEP_SCHEMA)
+    # The wrist's first values are all equal, so it is not compared yet. Once its values differ
+    # it is found to repeat the joints, left out while it does, and recorded again, for good,
+    # when it stops.
+    assert ["measured/wrist" in step["state"] for step in recorded_steps] == [
+        True,
+        False,
+        False,
+        True,
+        True,
+    ]
+    named = [
+        step for step in recorded_steps if step["state"].get("measured/wrist", {}).get("names")
+    ]
+    assert len(named) == 1
+    assert recorded_steps[0]["state"]["joints"]["values"] == joints[0]
 
 
 async def test_a_features_names_are_recorded_on_its_first_span_only(tmp_path: Path) -> None:

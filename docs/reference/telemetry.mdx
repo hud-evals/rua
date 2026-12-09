@@ -49,7 +49,7 @@ Streams one trace's robot telemetry. The trace's lifecycle stays with the caller
 
 | Method | Description |
 |--------|-------------|
-| `record_observation(data, *, tick, measured=None)` | One tick: arrays of rank 2 or more go to video (`HxWxC` with 1, 3 or 4 channels); flat numeric vectors become labelled state. Without `obs_space`, vectors over 512 elements are skipped. `measured` adds state features beside them, except one that repeats a run of another state feature's values (at least two, equal on every tick it is recorded), which is left out. A feature's `names` go out with its first span only. Camera frames feed the video at `video_fps`. |
+| `record_observation(data, *, tick, measured=None)` | One tick: arrays of rank 2 or more go to video (`HxWxC` with 1, 3 or 4 channels); flat numeric vectors become labelled state. Without `obs_space`, vectors over 512 elements are skipped. `measured` adds state features beside them, except one found to repeat a run of at least two of another state feature's values, which is left out until the values differ. It is looked for at its first tick whose values are all distinct. A feature's `names` go out with its first span only. Camera frames feed the video at `video_fps`. |
 | `record_inference(chunk, *, tick, status=None, reason=None, played=None, started_at=None)` | One `[T, A]` chunk; a single action is a length-1 chunk. A direct-control request passes how it ended, and `started_at` so the step spans the request. |
 | `add_reward(reward)` | Add to the `reward` attribute. |
 | `close()` | Flush the video tails. Idempotent. |

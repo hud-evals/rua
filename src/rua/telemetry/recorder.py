@@ -66,8 +66,10 @@ class TraceRecorder:
     segment's ``fps`` still counts ticks.
 
     A state span is kept small: a feature's ``names`` ride on its first span only, and a
-    ``measured`` feature that repeats a run of another state feature's values on every tick
-    it has been recorded is left out, since the same series is already in the trace.
+    ``measured`` feature is left out once it is found to repeat a run of another state
+    feature's values (looked for at its first tick whose values are all distinct, so a rest pose
+    of equal zeros never matches by chance, and given up for good at the first tick they differ),
+    since the same series is already in the trace.
     """
 
     def __init__(
@@ -175,6 +177,8 @@ class TraceRecorder:
             if feature.role != "measured":
                 continue
             if name not in self._copies:
+                if len(set(feature.values)) < len(feature.values):
+                    continue
                 self._copies[name] = _find_copy(feature.values, state)
             if (copy := self._copies[name]) is None:
                 continue
