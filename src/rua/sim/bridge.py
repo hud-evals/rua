@@ -330,6 +330,16 @@ class RobotBridge(ABC):
         grade = self.result()
         return [dict(grade) for _ in range(self.num_envs)]
 
+    def begin_closing(self, slot: int) -> bool:
+        """Whether ``slot`` plays closing ticks after its agent's last command, before ``result``.
+
+        A bridge that returns True, such as one that lets the scene come to rest before it grades,
+        must clear the slot's terminated flag and terminate it once its closing ticks are done.
+        Direct control then holds its last command on a new connection until the slot terminates,
+        and records every closing tick to the trace like a played one.
+        """
+        return False
+
     def hold_action(self) -> NDArray[Any]:
         """Action used for idle/stalled slots at a barrier step (zeros)."""
         action = next(
@@ -519,7 +529,8 @@ class RobotBridge(ABC):
     async def serve_control(self, host: str = "127.0.0.1", port: int = 0) -> asyncio.Server:
         """Serve the JSON-RPC side channel.
 
-        Its methods are ``capabilities``, ``url``, ``contract``, ``reset`` and ``result``.
+        Its methods are ``capabilities``, ``url``, ``contract``, ``reset``, ``closing`` and
+        ``result``.
         """
         return await asyncio.start_server(self._handle_control, host, port)
 
@@ -559,10 +570,13 @@ class RobotBridge(ABC):
             return {"contract": await self.ensure_contract()}
         if method == "reset":
             return await self._claim_episode(**params)
-        if method == "result":
+        if method in ("closing", "result"):
             token = params.get("token")
             if token is not None and not isinstance(token, str):
-                raise ValueError("result: 'token' must be a string when given")
+                raise ValueError(f"{method}: 'token' must be a string when given")
+            if method == "closing":
+                slot = self._registry.resolve(token)
+                return {"closing": bool(await self._run_on_sim(self.begin_closing, slot.index))}
             return await self._release_episode(token)
         raise ValueError(f"unknown method {method!r}")
 

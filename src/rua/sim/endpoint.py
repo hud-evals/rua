@@ -257,8 +257,12 @@ class RobotEndpoint:
         """This slot's score dict (frees the slot), merged with any caller ``extra``.
 
         ``token`` may be omitted on a single-env bridge (one claimed slot);
-        vectorized envs must pass the token from ``reset``.
+        vectorized envs must pass the token from ``reset``. When the bridge plays closing ticks,
+        direct control plays and records them first, so the trace ends at the graded state.
         """
+        if self._direct_controls and (await self._call("closing", {"token": token}))["closing"]:
+            for control in self._direct_controls:
+                await control.play_closing()
         await self._end_direct_episodes()
         res = {**(await self._call("result", {"token": token})), **extra}
         if (session_id := current_session_id.get()) is not None:

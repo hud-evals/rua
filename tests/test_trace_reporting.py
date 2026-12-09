@@ -169,6 +169,41 @@ async def test_a_reply_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) 
     assert len(observations) == 1 + sum(played)
 
 
+CLOSING_TICKS = 10
+
+
+class Resting(GymBridge):
+    """Plays ``CLOSING_TICKS`` closing ticks after the agent's last call, then grades."""
+
+    def begin_closing(self, slot: int) -> bool:
+        self._closing = CLOSING_TICKS
+        self._done[:] = False
+        return True
+
+    def step(self, action: NDArray[Any]) -> None:
+        super().step(action)
+        if getattr(self, "_closing", 0):
+            self._closing -= 1
+            self._done[:] = self._closing == 0
+
+
+async def test_closing_ticks_the_bridge_plays_before_grading_end_the_trace(tmp_path: Path) -> None:
+    path = tmp_path / "contract.json"
+    path.write_text(json.dumps(cube_contract("joint_abs")))
+    sim = Resting(lambda: CubeSim(reference="joint_abs"), contract=path)
+    agent = ScriptedLLM(move({"t": 1.0, "arm": {"j1": 20}}))
+    control = DirectControl(cube_embodiment("joint_abs"))
+
+    async with arm_env(sim, control) as env:
+        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    observations, segments = recorded(trace)
+    ticks = 15 + CLOSING_TICKS
+    assert frames_in(segments) == {"observation/front": 1 + ticks, "observation/wrist": 1 + ticks}
+    assert [obs["tick"] for obs in observations] == list(range(1 + ticks))
+    assert len(control.recording.ticks) == ticks
+
+
 def requests_in(trace: Trace) -> list[dict[str, Any]]:
     """The trace's inference steps: one per robot request, in order."""
     payloads = steps(trace.trace_id, schema=ROBOT_STEP_SCHEMA)

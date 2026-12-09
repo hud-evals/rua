@@ -107,6 +107,8 @@ class _Episode:
     commands: dict[str, NDArray[np.float64]] = field(default_factory=dict)
     # Each rotating part's roll, pitch and yaw the first time the episode measured it.
     origins: dict[str, NDArray[np.float64]] = field(default_factory=dict)
+    # The last row a call sent, which closing ticks hold.
+    held: NDArray[np.float64] | None = None
 
 
 class DirectControl:
@@ -227,6 +229,28 @@ class DirectControl:
             )
         return offsets
 
+    async def play_closing(self) -> None:
+        """Hold the last command until the sim terminates the episode, recording every tick.
+
+        These are the closing ticks a bridge plays after the agent's last command and before it
+        grades (``RobotBridge.begin_closing``).
+        """
+        async with self._lock:
+            client = await RobotClient.connect(self._robot)
+            try:
+                obs = await client.get_observation(privileged=True)
+                await self._open_recording(obs)
+                row = self._episode.held
+                if row is None:
+                    row = self._spec.flatten(self.embodiment.measure(obs["data"]))
+                while not obs["terminated"]:
+                    await client.send_action(row)
+                    obs = await client.get_observation(privileged=True)
+                    await self._record(obs)
+                    self._tick_recorded(obs)
+            finally:
+                await client.close()
+
     async def end_episode(self) -> None:
         """Close the episode's trace telemetry. A move still playing stops recording."""
         recorder, self._recorder = self._recorder, None
@@ -336,6 +360,7 @@ class DirectControl:
                     mark = time.perf_counter()
                     await client.send_action(row)
                     sent.append(row)
+                    self._episode.held = row
                     obs = await client.get_observation(privileged=True)
                     wire += time.perf_counter() - mark
                     await self._record(obs)
