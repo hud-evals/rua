@@ -25,7 +25,6 @@ from .interface import (
 )
 
 __all__ = [
-    "__version__",
     "Action",
     "Agent",
     "Observation",
@@ -34,6 +33,7 @@ __all__ = [
     "Step",
     "Tool",
     "Trajectory",
+    "__version__",
     "run",
 ]
 
