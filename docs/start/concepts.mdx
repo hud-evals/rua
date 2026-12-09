@@ -51,6 +51,6 @@ A rua rollout has two sides. The **environment side** runs the simulator, serves
   <Accordion title="Direct control and the trace">
     `DirectControl` serves the robot as one MCP `move` tool. It checks each move, plays it tick by tick, and records it. See [Direct Control](/interfaces/direct-control).
 
-    Every run records onto its HUD trace: numeric state per tick, every request, and one video stream per camera. Recording needs `HUD_API_KEY` and does nothing without it. See [Recording traces](/guides/recording-traces).
+    Every run records onto its HUD trace: numeric state (one sample per video frame), every request, and one video stream per camera. Recording needs `HUD_API_KEY` and does nothing without it. See [Recording traces](/guides/recording-traces).
   </Accordion>
 </AccordionGroup>

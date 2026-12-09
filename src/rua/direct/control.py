@@ -3,8 +3,9 @@
 ``DirectControl(embodiment).attach(endpoint)`` serves the one ``move`` tool, whose keyframes name
 the parts of the embodiment's spec, beside the ``robot`` capability. A call is parsed against the
 measured state, checked by the embodiment, played tick by tick on the wire, and answered with
-every part's measured state and the camera frames. Every tick streams to the rollout's trace,
-which needs ``HUD_API_KEY`` in the env process.
+every part's measured state and the camera frames. The rollout's trace gets the camera video at
+``VIDEO_FPS`` with one state span per frame, and the state at the end of each request; recording
+needs ``HUD_API_KEY`` in the env process.
 """
 
 from __future__ import annotations
@@ -59,6 +60,8 @@ if TYPE_CHECKING:
     from rua.direct.embodiment import Embodiment
     from rua.sim.endpoint import RobotEndpoint
     from rua.telemetry.steps import RequestStatus
+
+VIDEO_FPS = 30
 
 _DONE_REFUSAL = "you already called done. No more moves are accepted."
 
@@ -430,6 +433,7 @@ class DirectControl:
     ) -> None:
         """Record one request to the trace: the rows it played from ``tick`` and how it ended."""
         if self._recorder is not None:
+            self._recorder.flush_observation()
             self._recorder.record_inference(
                 np.asarray(rows),
                 tick=tick,
@@ -514,6 +518,7 @@ class DirectControl:
                 obs_space=self._recorded_space,
                 sim_clock=True,
                 keep_every_video_frame=True,
+                video_fps=VIDEO_FPS,
             )
             await self._record(obs)  # the episode's opening scene
 

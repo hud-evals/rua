@@ -190,10 +190,21 @@ class SegmentEncoder:
 class VideoStreamer:
     """One ``SegmentEncoder`` thread per camera, emitting ``VideoSegmentStep`` spans.
 
+    ``fps`` is the video's frame rate. Each segment's ``fps`` field is ``tick_rate`` (the video's
+    ``fps`` unless given): the control ticks per second of video time, which the viewer maps
+    onto the video's clock.
+
     The spans carry ``trace_id`` explicitly, since encoder threads lack the trace context.
     """
 
-    def __init__(self, *, fps: int, trace_id: str | None, keep_every_frame: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        fps: int,
+        trace_id: str | None,
+        keep_every_frame: bool = False,
+        tick_rate: int | None = None,
+    ) -> None:
         try:
             importlib.import_module("av")
         except Exception as exc:
@@ -201,6 +212,7 @@ class VideoStreamer:
                 "robot video streaming requires PyAV (`av`), a rua dependency; reinstall rua"
             ) from exc
         self._fps = fps
+        self._tick_rate = tick_rate or fps
         self._trace_id = trace_id
         self._keep_every_frame = keep_every_frame
         self._encoders: dict[str, SegmentEncoder] = {}
@@ -226,13 +238,13 @@ class VideoStreamer:
                 encoder.finalize()
 
     def _make_encoder(self, camera: str) -> SegmentEncoder:
-        trace_id, fps = self._trace_id, self._fps
+        trace_id, tick_rate = self._trace_id, self._tick_rate
 
         def on_segment(index: int, data: bytes) -> None:
             VideoSegmentStep(
                 camera=camera,
                 index=index,
-                fps=fps,
+                fps=tick_rate,
                 segment={
                     "type": "video",
                     "data": base64.b64encode(data).decode("ascii"),
@@ -240,7 +252,9 @@ class VideoStreamer:
                 },
             ).emit(trace_id=trace_id)
 
-        return SegmentEncoder(camera, on_segment, fps=fps, keep_every_frame=self._keep_every_frame)
+        return SegmentEncoder(
+            camera, on_segment, fps=self._fps, keep_every_frame=self._keep_every_frame
+        )
 
 
 def _to_rgb24(arr: NDArray[Any]) -> NDArray[np.uint8] | None:

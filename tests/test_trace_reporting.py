@@ -10,7 +10,9 @@ import asyncio
 import base64
 import io
 import itertools
+import json
 import threading
+import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -21,13 +23,15 @@ from hud import Task
 from hud.agents.base import Agent
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
+from hud.telemetry import flush
 from mcp.shared.exceptions import MCPError
 
 from rua.direct import DirectControl
 from rua.sim import GymBridge
+from rua.telemetry.recorder import TraceRecorder
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
-from .cube_sim import cube_embodiment
+from .cube_sim import CubeSim, cube_contract, cube_embodiment
 from .sims import ScriptedLLM, arm_env, cube_sim, filled, move
 
 if TYPE_CHECKING:
@@ -88,6 +92,65 @@ async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per
     )
     # Each call's body places it on the video.
     assert [(body["steps"], body["elapsed_s"]) for body in agent.bodies()] == [(15, 1.0)] * 2
+
+
+async def test_a_fast_sim_records_one_state_span_per_30_fps_video_frame(
+    tmp_path: Path,
+) -> None:
+    contract = cube_contract("joint_abs")
+    contract["control_rate"] = 100
+    path = tmp_path / "contract.json"
+    path.write_text(json.dumps(contract))
+    sim = GymBridge(lambda: CubeSim(reference="joint_abs"), contract=path)
+    agent = ScriptedLLM(
+        move({"t": 1.0, "arm": {"j1": 20}}),
+        move({"t": 0.55, "arm": {"j1": -20}}),
+    )
+
+    async with arm_env(sim, DirectControl(cube_embodiment("joint_abs"))) as env:
+        trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    observations, segments = recorded(trace)
+    assert [body["steps"] for body in agent.bodies()] == [100, 55]
+    # Frame k and its state span come from the tick nearest k / 30 s. The last move ends between
+    # two frames, so its final tick has a state span and no frame.
+    frame_ticks = [(2 * k * 100 + 30) // 60 for k in range(47)]
+    assert frames_in(segments) == {"observation/front": 47, "observation/wrist": 47}
+    assert [obs["tick"] for obs in observations] == [*frame_ticks, 155]
+    # A segment's fps counts ticks per second of video time: the viewer's tick = time * fps.
+    assert {segment["fps"] for segment in segments} == {100}
+    for frame, tick in enumerate(frame_ticks):
+        assert abs(tick / 100 - frame / 30) <= 1 / 200
+    for camera in {segment["camera"] for segment in segments}:
+        mp4 = b"".join(
+            base64.b64decode(segment["segment"]["data"])
+            for segment in segments
+            if segment["camera"] == camera
+        )
+        with av.open(io.BytesIO(mp4), mode="r") as container:
+            stream = container.streams.video[0]
+            assert stream.average_rate == 30
+            assert float(stream.duration * stream.time_base) == pytest.approx(47 / 30, abs=0.04)
+
+
+def test_each_video_frame_and_state_span_come_from_the_tick_nearest_its_time() -> None:
+    recorder = TraceRecorder(trace_id=str(uuid.uuid4()), fps=100, video_fps=30)
+    for tick in range(12):
+        frame = np.full((16, 16, 3), 10 * tick, dtype=np.uint8)
+        recorder.record_observation({"camera": frame, "joints": np.array([tick, 0])}, tick=tick)
+    recorder.close()
+    flush()
+
+    payloads = steps(recorder.trace_id, schema=ROBOT_STEP_SCHEMA)
+    observations = [p for p in payloads if p.get("source") == "observation"]
+    segments = [p for p in payloads if p.get("source") == "video_segment"]
+    mp4 = b"".join(base64.b64decode(segment["segment"]["data"]) for segment in segments)
+    with av.open(io.BytesIO(mp4), mode="r") as container:
+        shown = [int(frame.to_ndarray(format="gray").mean()) for frame in container.decode(video=0)]
+    assert shown == pytest.approx([0, 30, 70, 100], abs=4)
+    # The newest tick, 11, falls between frames: its state is held and written on close.
+    assert [obs["tick"] for obs in observations] == [0, 3, 7, 10, 11]
+    assert [obs["state"]["joints"]["values"][0] for obs in observations] == [0, 3, 7, 10, 11]
 
 
 async def test_a_reply_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) -> None:

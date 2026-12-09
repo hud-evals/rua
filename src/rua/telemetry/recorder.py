@@ -44,7 +44,11 @@ class TraceRecorder:
     ``sim_clock`` stamps each observation at ``tick / fps`` after the first, so the
     viewer's clock follows the video even when the sim idles between ticks.
     ``keep_every_video_frame`` makes ``record_observation`` wait for the encoder instead of
-    dropping frames, so video frame N is always tick N.
+    dropping frames. ``video_fps`` encodes the video at that frame rate, below ``fps``, and records
+    one state span per video frame, both from the tick nearest the frame's time, so video time
+    stays sim time and each segment's ``fps`` still counts ticks. The newest tick between two
+    frames is held and emitted by ``flush_observation`` and ``close``, so a request's last tick
+    always has its state.
     """
 
     def __init__(
@@ -59,6 +63,7 @@ class TraceRecorder:
         state_names: dict[str, list[str]] | None = None,
         sim_clock: bool = False,
         keep_every_video_frame: bool = False,
+        video_fps: int | None = None,
     ) -> None:
         assert trace_id or run, "TraceRecorder needs a trace_id or a run"
         self._run = run
@@ -71,6 +76,11 @@ class TraceRecorder:
         self._sim_clock = sim_clock
         self._clock_start: datetime | None = None
         self._keep_every_video_frame = keep_every_video_frame
+        self._video_fps = fps if video_fps is None else min(video_fps, fps)
+        if self._video_fps < 1:
+            raise ValueError(f"video_fps must be at least 1, got {video_fps}")
+        self._next_frame = 0
+        self._held: ObservationStep | None = None
         self.reward = 0.0
         self._video: VideoStreamer | None = None  # lazy, one per trace
         # A Run records its own prompt step, so only the bare-trace path emits one.
@@ -101,7 +111,8 @@ class TraceRecorder:
 
         ``data`` maps feature names to per-env arrays; camera frames (``HxWxC``)
         go to the video path, flat numeric vectors become labelled state. ``measured``
-        adds the embodiment's measured parts beside them.
+        adds the embodiment's measured parts beside them. Camera frames and the state span are
+        recorded on the ticks ``video_fps`` selects; the others are held until the next one.
         """
         if self._obs_space is not None:
             step = ObservationStep.from_obs({"data": data}, tick=tick, obs_space=self._obs_space)
@@ -123,12 +134,31 @@ class TraceRecorder:
             self._clock_start = self._clock_start or datetime.now(UTC)
             at = self._clock_start + timedelta(seconds=tick / self._fps)
             step.started_at = step.ended_at = _iso(at)
+        if tick < self._frame_tick(self._next_frame):
+            self._held = step
+            return
+        self._held = None
         self._emit(step)
+        while self._frame_tick(self._next_frame) <= tick:
+            self._next_frame += 1
         if self._video is None:
             self._video = VideoStreamer(
-                fps=self._fps, trace_id=self.trace_id, keep_every_frame=self._keep_every_video_frame
+                fps=self._video_fps,
+                tick_rate=self._fps,
+                trace_id=self.trace_id,
+                keep_every_frame=self._keep_every_video_frame,
             )
         self._video.record({"data": data})
+
+    def flush_observation(self) -> None:
+        """Emit the newest tick's state when its video frame was skipped."""
+        if self._held is not None:
+            step, self._held = self._held, None
+            self._emit(step)
+
+    def _frame_tick(self, frame: int) -> int:
+        """The tick nearest the time video frame ``frame`` shows."""
+        return (2 * frame * self._fps + self._video_fps) // (2 * self._video_fps)
 
     def record_inference(
         self,
@@ -166,7 +196,8 @@ class TraceRecorder:
         self.reward += float(reward)
 
     def close(self) -> None:
-        """Flush video tails (idempotent). Trace exit reporting is the caller's job."""
+        """Flush the held state and video tails (idempotent)."""
+        self.flush_observation()
         if self._video is not None:
             self._video.finalize()
             self._video = None
