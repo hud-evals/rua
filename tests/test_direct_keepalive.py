@@ -35,7 +35,6 @@ if TYPE_CHECKING:
 
 SSE_PING_S = "mcp.server._streamable_http_modern._SSE_PING_INTERVAL"
 READ_TIMEOUT_S = "mcp.shared._httpx_utils.MCP_DEFAULT_SSE_READ_TIMEOUT"
-TICKS = 10  # a 1 s move at 10 Hz
 LATENCY_S = 0.5  # one way, so a call fails when sent between 5 - 2 * LATENCY_S and 5 s idle
 PAUSE_S = 4.5
 SPEED = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
@@ -107,16 +106,24 @@ async def test_a_call_after_a_pause_just_under_five_seconds_keeps_the_session() 
 
 
 @pytest.mark.parametrize(
-    ("read_timeout_s", "ping_s", "tick_s"),
+    ("read_timeout_s", "ping_s", "ticks", "tick_s"),
     [
-        pytest.param(3.0, 0.5, 0.4, id="scaled"),
-        pytest.param(None, None, 31.0, id="past-300-s", marks=pytest.mark.slow),
+        pytest.param(3.0, 0.5, 10, 0.4, id="scaled"),
+        pytest.param(
+            None,
+            None,
+            100,
+            3.1,
+            id="past-300-s",
+            marks=[pytest.mark.slow, pytest.mark.timeout(600)],
+        ),
     ],
 )
 async def test_a_move_silent_past_the_clients_read_timeout_is_not_dropped(
     monkeypatch: pytest.MonkeyPatch,
     read_timeout_s: float | None,
     ping_s: float | None,
+    ticks: int,
     tick_s: float,
 ) -> None:
     if read_timeout_s is not None:
@@ -136,7 +143,7 @@ async def test_a_move_silent_past_the_clients_read_timeout_is_not_dropped(
         client = await MCPClient.connect(tools)
         try:
             schemas = {tool.name: tool.inputSchema for tool in await client.list_tools()}
-            name, arguments = move({"t": TICKS / 10, "arm": {"j1": 10}})
+            name, arguments = move({"t": ticks / 10, "arm": {"j1": 10}})
             started = time.monotonic()
             reply = await client.call_tool(name, filled(schemas[name], arguments))
             elapsed = time.monotonic() - started
@@ -145,4 +152,4 @@ async def test_a_move_silent_past_the_clients_read_timeout_is_not_dropped(
 
     assert elapsed > (read_timeout_s or 300.0)
     assert not reply.isError
-    assert len(sim.actions) == TICKS
+    assert len(sim.actions) == ticks
