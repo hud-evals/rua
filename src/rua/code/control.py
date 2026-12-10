@@ -31,7 +31,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_context
 from mcp.types import ImageContent, TextContent
@@ -43,7 +42,6 @@ from rua.code.cameras import CameraSource, observed_cameras
 from rua.code.preview import serve_preview
 from rua.code.settings import read_code_settings, served_services
 from rua.code.step import Stepper, serve_step
-from rua.direct import control as direct
 from rua.direct import rotation as orientation
 from rua.direct.control import DirectControl, _SchemaTool
 from rua.direct.reply import Content, Outcome, render
@@ -54,7 +52,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 
     from fastmcp.tools import Tool
-    from hud.capabilities import Capability
 
     from rua.direct.embodiment import Embodiment
     from rua.direct.settings import Settings
@@ -224,20 +221,6 @@ class _Session:
             shutil.rmtree(self.workspace, ignore_errors=True)
 
 
-class _StreamingServer(FastMCP):
-    """The control's MCP server, answering as an SSE stream, which a heartbeat can keep alive.
-
-    Direct control answers with one JSON body, which cannot carry a byte before the reply and so
-    drops at the client's 300 s read timeout. The server also keeps an idle connection open: the
-    client retires it first, so a call is never sent on a connection the server just closed.
-    """
-
-    async def run_async(self, *args: Any, **kwargs: Any) -> None:
-        kwargs["json_response"] = False
-        kwargs["uvicorn_config"] = {"timeout_keep_alive": 3600}
-        await super().run_async(*args, **kwargs)
-
-
 class CodeControl(DirectControl):
     """Serve ``python`` and ``view_image`` over MCP on a ``robot`` capability."""
 
@@ -291,17 +274,6 @@ class CodeControl(DirectControl):
     def attach(self, endpoint: RobotEndpoint) -> CodeControl:
         endpoint.add_direct_control(self)
         return self
-
-    async def start(self, robot: Capability) -> Capability:
-        # Direct control builds its server inside start, so that is where the server class is
-        # swapped, without editing it. The swap is undone by ``_tools``, which runs right after
-        # the server is built with no await in between, so no other control's start sees it.
-        served = direct.FastMCP
-        direct.FastMCP = _StreamingServer  # type: ignore[misc]
-        try:
-            return await super().start(robot)
-        finally:
-            direct.FastMCP = served  # type: ignore[misc]
 
     def result_extra(self) -> dict[str, Any]:
         """What an episode result records: the sandbox mode that ran, why ``auto`` fell back to
@@ -361,8 +333,6 @@ class CodeControl(DirectControl):
         await super().end_episode()
 
     def _tools(self) -> list[Tool]:
-        if direct.FastMCP is _StreamingServer:
-            direct.FastMCP = FastMCP  # type: ignore[misc]
         inherited = super()._tools()
         self._move_tool = next(tool for tool in inherited if tool.name == "move")
         properties: dict[str, Any] = {

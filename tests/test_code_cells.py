@@ -9,11 +9,9 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import pytest
-from fastmcp import FastMCP
 from PIL import Image
 
 from rua.code import sandbox
-from rua.direct import control as direct
 
 from .code_rig import CodeWorld, cell, code_env, replies
 from .cube_sim import LIFT_TASK, cube_embodiment
@@ -514,20 +512,3 @@ async def test_cells_drive_the_sim_and_observe_reports_what_the_sim_shows(
     z, digest = replies(agent)[2].text.split()
     assert float(z) == pytest.approx(state[2], abs=1e-3)
     assert digest == hashlib.md5(frame.tobytes()).hexdigest()
-
-
-async def test_the_streaming_server_is_swapped_in_only_while_a_code_control_builds_its_own(
-    world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen = []
-    wait = direct._wait_until_listening  # noqa: SLF001
-
-    async def spy(*args: Any) -> None:
-        seen.append(direct.FastMCP)
-        await wait(*args)
-
-    monkeypatch.setattr(direct, "_wait_until_listening", spy)
-    async with code_env(world, tmp_path) as run:
-        await run(cell("1"))
-    assert seen == [FastMCP]
-    assert direct.FastMCP is FastMCP
