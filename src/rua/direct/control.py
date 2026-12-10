@@ -166,8 +166,10 @@ class DirectControl:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        # A reply carries several camera frames. Streamed as SSE, which the server does for any call
-        # over 15 s, the client drops it past 1 MiB (mcp 2.3.0), so every reply is one JSON body.
+        # A call answers as an SSE stream, which the server pings every 15 s, so a move that plays
+        # past the client's 300 s read timeout (mcp's default) is not dropped as silent. A reply
+        # carries several camera frames in one event; hud's MCPClient accepts that past mcp's
+        # default 1 MiB.
         # hud's MCP client drops an idle connection after 5 s, uvicorn's default keep-alive. The
         # server must outlast it, or a call ~5 s after the last meets a closed connection and the
         # session dies with it.
@@ -177,7 +179,7 @@ class DirectControl:
                 host="127.0.0.1",
                 port=port,
                 show_banner=False,
-                json_response=True,
+                json_response=False,
                 uvicorn_config={"timeout_keep_alive": 3600},
             )
         )
