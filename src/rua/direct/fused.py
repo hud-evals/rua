@@ -1,7 +1,10 @@
-"""The overview goes in the first user message, and the agent sends no system prompt.
+"""Where the overview goes: the first user message (the default) or the system prompt.
 
-The first user message is ``overview + OVERVIEW_SEPARATOR + task prompt``, for every task and
-every agent type that drives a tool loop. Nothing else the model sees changes.
+The ``overview_placement`` setting is ``user`` or ``system``. With ``user`` the agent sends no
+system prompt and the first user message is ``overview + OVERVIEW_SEPARATOR + task prompt``, for
+every task and every agent type that drives a tool loop. With ``system`` the overview is the
+system prompt and the task prompt is the first user message, unchanged. Nothing else the model
+sees changes.
 """
 
 from __future__ import annotations
@@ -12,6 +15,8 @@ from hud.agents.tool_agent import ToolAgent
 from hud.types import PromptMessage, TextContent
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     from hud.agents.types import AgentConfig
 
 OVERVIEW_SEPARATOR = "\n\n"
@@ -43,6 +48,19 @@ class _OverviewInUserMessage:
             content=TextContent(type="text", text=fuse_prompt(self.overview, first.content.text)),
         )
         return super()._initial_messages([fused, *prompt[1:]])  # ty: ignore[unresolved-attribute]
+
+
+def build_with_overview(
+    settings: Mapping[str, Any], overview: str, make: Callable[[dict[str, Any]], AgentT]
+) -> AgentT:
+    """The agent ``make`` builds, with ``overview`` where ``settings["overview_placement"]`` says.
+
+    ``make`` gets the options the placement adds: the overview as ``system_prompt`` for ``system``,
+    none for ``user``, where the agent is rebuilt to carry the overview in its first user message.
+    """
+    if settings["overview_placement"] == "system":
+        return make({"system_prompt": overview})
+    return overview_in_user_message(make({}), overview)
 
 
 def overview_in_user_message(agent: AgentT, overview: str) -> AgentT:

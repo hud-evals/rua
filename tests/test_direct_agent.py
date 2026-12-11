@@ -495,3 +495,45 @@ def test_the_fused_message_is_the_overview_bytes_then_two_newlines_then_the_task
 
     assert OVERVIEW_SEPARATOR == "\n\n"
     assert fused.encode() == text.encode() + b"\n\n" + task.encode()
+
+
+def test_the_overview_goes_in_the_user_message_by_default() -> None:
+    assert SETTINGS["overview_placement"] == "user"
+    assert read_settings({}, {})["overview_placement"] == "user"
+
+
+def test_the_placement_reads_its_variable_and_names_a_bad_value() -> None:
+    assert read_settings({}, {"RUA_DC_OVERVIEW_PLACEMENT": "system"})["overview_placement"] == (
+        "system"
+    )
+    with pytest.raises(ValueError, match=r"RUA_DC_OVERVIEW_PLACEMENT='both'.*user.*system"):
+        read_settings({}, {"RUA_DC_OVERVIEW_PLACEMENT": "both"})
+
+
+def test_the_system_placement_sets_the_overview_as_the_system_prompt() -> None:
+    settings = read_settings({"overview_placement": "system"}, {})
+
+    agent = create_direct_agent(
+        "claude-test", spec=SPEC, settings=settings, cameras=CAMERAS, max_turns=SCRIPTED_MAX_TURNS
+    )
+
+    assert agent.config.system_prompt == overview(settings, SPEC, SCRIPTED_MAX_TURNS)
+    assert not hasattr(agent, "overview")
+
+
+async def test_the_system_placement_sends_the_overview_as_the_system_prompt_and_the_task_alone(
+    tmp_path: Path,
+) -> None:
+    settings = read_settings({"overview_placement": "system"}, {})
+
+    fake = await play(tmp_path, settings=settings)
+
+    expected = overview(settings, cube_embodiment("joint_abs").spec(), TURNS + 5)
+    for request in fake.requests:
+        system = request["system"]
+        assert (system if isinstance(system, str) else "".join(b["text"] for b in system)) == (
+            expected
+        )
+        first = request["messages"][0]
+        assert first["role"] == "user"
+        assert [block["text"] for block in first["content"]] == [LIFT_TASK.instruction]

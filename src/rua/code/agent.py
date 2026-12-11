@@ -17,7 +17,7 @@ from rua.code.control import manual_text
 from rua.code.settings import read_code_settings
 from rua.direct import rotation
 from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported
-from rua.direct.fused import overview_in_user_message
+from rua.direct.fused import build_with_overview
 from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
 
 if TYPE_CHECKING:
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 def overview(settings: Settings, spec: RobotSpec) -> str:
-    """The overview, sent in the first user message: the tools, the robot spec, the manual."""
+    """The overview: the tools, the robot spec and the manual."""
     spaces = list(dict.fromkeys(part.space for part in spec.parts))
     paragraphs = [
         "You control a robot by writing Python. The tool `python` runs a cell in a kernel that "
@@ -84,8 +84,9 @@ def create_code_agent(
 ) -> GatewayAgent:
     """A HUD gateway agent with the Code Control overview and a turn cap.
 
-    The agent has no system prompt. Its first user message is the overview, ``OVERVIEW_SEPARATOR``
-    and the task prompt (see ``rua.direct.fused``).
+    The ``overview_placement`` setting says where the overview goes. ``user``, the default, sends
+    no system prompt: the first user message is the overview, ``OVERVIEW_SEPARATOR`` and the task
+    prompt (see ``rua.direct.fused``). ``system`` sends the overview as the system prompt.
 
     ``max_turns`` caps the model's turns. The prompt never mentions it. ``images_kept`` keeps
     that many of the most recent images and replaces older ones with a text stub, and every
@@ -114,5 +115,8 @@ def create_code_agent(
             raise ValueError(_unsupported(model, agent_type).replace("image_turns", "images_kept"))
         options["max_tool_result_images"] = min(images_kept, CLAUDE_MAX_IMAGES)
         options["thinking"] = {"type": "adaptive"}
-    agent = create_agent(model, **{**options, **kwargs})
-    return overview_in_user_message(agent, overview(settings, spec))
+    return build_with_overview(
+        settings,
+        overview(settings, spec),
+        lambda placed: create_agent(model, **{**placed, **options, **kwargs}),
+    )

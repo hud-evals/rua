@@ -16,7 +16,7 @@ from hud.utils.gateway import resolve_gateway_model
 
 from rua.direct import rotation
 from rua.direct.chat_agent import ChatHorizonAgent, ChatHorizonConfig
-from rua.direct.fused import overview_in_user_message
+from rua.direct.fused import build_with_overview
 from rua.direct.settings import MAX_OBSERVED, read_settings
 from rua.direct.spaces import SPACES
 from rua.direct.tools import (
@@ -62,8 +62,8 @@ _VALUES: dict[str, str] = {
 
 
 def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
-    """The overview, sent in the first user message: the tool, how each part is commanded, what
-    a reply says, how to move, the robot spec and the number of calls the agent has."""
+    """The overview, by default the start of the first user message: the tool, how each part is
+    commanded, what a reply says, how to move, the robot spec and the number of calls."""
     keyframes = settings["path_density"] == "keyframes"
     step = "keyframe" if keyframes else "row"
     robot = f" named {spec.name}" if spec.name else ""
@@ -129,8 +129,9 @@ def create_direct_agent(
 ) -> GatewayAgent | ChatHorizonAgent:
     """A HUD gateway agent with the direct-control overview, a turn cap and an image horizon.
 
-    The agent has no system prompt. Its first user message is the overview, ``OVERVIEW_SEPARATOR``
-    and the task prompt (see ``rua.direct.fused``).
+    The ``overview_placement`` setting says where the overview goes. ``user``, the default, sends
+    no system prompt: the first user message is the overview, ``OVERVIEW_SEPARATOR`` and the task
+    prompt (see ``rua.direct.fused``). ``system`` sends the overview as the system prompt.
 
     ``max_turns`` caps the model's turns, and the prompt states it. ``image_turns`` keeps
     the images of that many recent turns and replaces older ones with a text stub. Every text
@@ -162,8 +163,13 @@ def create_direct_agent(
     }
     text = overview(settings, spec, max_turns=max_turns)
     if agent_type is AgentType.OPENAI_COMPATIBLE:
-        chat = _chat_agent(model, {**options, "image_turns": image_turns, **kwargs})
-        return overview_in_user_message(chat, text)
+        return build_with_overview(
+            settings,
+            text,
+            lambda placed: _chat_agent(
+                model, {**placed, **options, "image_turns": image_turns, **kwargs}
+            ),
+        )
     if image_turns is not None:
         if agent_type is not AgentType.CLAUDE:
             raise ValueError(_unsupported(model, agent_type, "Claude and openai_compatible agents"))
@@ -172,7 +178,9 @@ def create_direct_agent(
         )
         options["max_tool_result_images"] = min(image_turns * per_reply, CLAUDE_MAX_IMAGES)
         options["thinking"] = {"type": "adaptive"}
-    return overview_in_user_message(create_agent(model, **{**options, **kwargs}), text)
+    return build_with_overview(
+        settings, text, lambda placed: create_agent(model, **{**placed, **options, **kwargs})
+    )
 
 
 def supports_image_turns(model: str) -> bool:

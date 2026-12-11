@@ -352,7 +352,7 @@ create_code_agent(
 ) -> GatewayAgent
 ```
 
-Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Code Control's overview. The agent has no system prompt: its first user message is the overview, a blank line (`rua.direct.OVERVIEW_SEPARATOR`) and the task prompt. `spec` comes from `embodiment.spec()`. The overview covers the tools, the parts and their ranges, the frames and what a reply shows. It names no budget, no turn count and no time limit, and `max_turns` caps the model's turns without telling it.
+Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Code Control's overview. By default the agent has no system prompt: its first user message is the overview, a blank line (`rua.direct.OVERVIEW_SEPARATOR`) and the task prompt. The direct-control setting `overview_placement` set to `system` sends the overview as the system prompt instead. `spec` comes from `embodiment.spec()`. The overview covers the tools, the parts and their ranges, the frames and what a reply shows. It names no budget, no turn count and no time limit, and `max_turns` caps the model's turns without telling it.
 
 | Parameter | Description |
 |-----------|-------------|

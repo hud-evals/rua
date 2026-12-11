@@ -127,3 +127,12 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
     assert "MANUAL.md" in served
     assert not re.search(r"budget|\bturns?\b", served.replace(GIMBAL_LOCK, ""), re.I)
     assert fake.images_in(fake.requests[len(CELLS)]) == 1
+
+
+def test_the_system_placement_sets_the_overview_as_the_system_prompt() -> None:
+    settings = read_code_settings({"overview_placement": "system"}, {})
+
+    agent = create_code_agent("claude-test", spec=SPEC, settings=settings, max_turns=30)
+
+    assert agent.config.system_prompt == overview(settings, SPEC)
+    assert not hasattr(agent, "overview")

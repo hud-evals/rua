@@ -26,6 +26,7 @@ from rua.direct import (
     DirectControl,
     create_direct_agent,
     overview,
+    read_settings,
     supports_image_turns,
 )
 from rua.direct.chat_agent import IMAGE_STUB, ChatHorizonAgent, drop_old_images
@@ -281,3 +282,30 @@ async def test_the_chat_model_gets_no_system_message_and_one_fused_first_user_me
         assert first["role"] == "user"
         text = first["content"]
         assert (text if isinstance(text, str) else text[0]["text"]) == expected
+
+
+async def test_the_system_placement_sends_the_overview_as_the_system_message(
+    tmp_path: Path,
+) -> None:
+    settings = read_settings({"overview_placement": "system"}, {})
+    fake = FakeChat()
+    embodiment = cube_embodiment("joint_abs")
+    agent = create_direct_agent(
+        "kimi-test",
+        spec=embodiment.spec(),
+        settings=settings,
+        cameras=CAMERAS,
+        max_turns=TURNS + 5,
+        model_client=fake,
+    )
+    control = DirectControl(embodiment, settings=settings)
+    async with arm_env(cube_sim(tmp_path, reference="joint_abs"), control, LIFT_TASK) as env:
+        await rollout(HudTask(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    expected = overview(settings, embodiment.spec(), max_turns=TURNS + 5)
+    for request in fake.requests:
+        system, first = request["messages"][:2]
+        assert (system["role"], system["content"]) == ("system", expected)
+        text = first["content"]
+        assert first["role"] == "user"
+        assert (text if isinstance(text, str) else text[0]["text"]) == LIFT_TASK.instruction
