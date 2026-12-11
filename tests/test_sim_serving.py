@@ -231,3 +231,141 @@ async def test_a_finished_env_is_observed_on_the_frame_it_ended_on(per_env: bool
     assert [observation["terminated"] for observation in observed] == [False, True]
     # Env 1 was reset after its first tick; its observation is still that tick.
     assert [observation["data"]["state"].tolist() for observation in observed] == [[1.0], [1.0]]
+
+
+class Scripted:
+    """``num_envs`` envs that play ``script``, one ``(done, info)`` per step; each step pays 1.
+
+    ``term`` scripts Isaac Lab's ``termination_manager.get_term("success")`` instead, which
+    some Isaac Lab versions keep across reset.
+    """
+
+    def __init__(self, num_envs: int, script: list[tuple[list[bool], Any]], isaac: bool = False):
+        self.num_envs = num_envs
+        self.action_space = SimpleNamespace(shape=(num_envs, 1), dtype=np.float32)
+        self.script = iter(script)
+        self.term = np.zeros(num_envs, dtype=bool)
+        if isaac:
+            self.termination_manager = SimpleNamespace(get_term=lambda name: self.term)
+
+    def reset(self, seed: int | None = None, options: Any = None) -> tuple[Any, dict[str, Any]]:
+        return {"x": np.zeros((self.num_envs, 1), dtype=np.float32)}, {}
+
+    def step(self, action: NDArray[Any]) -> tuple[Any, ...]:
+        done, info = next(self.script)
+        if "term" in info:
+            self.term = np.array(info.pop("term"))
+        observation = {"x": np.zeros((self.num_envs, 1), dtype=np.float32)}
+        rows = np.array(done)
+        return observation, np.ones(self.num_envs), rows, np.zeros_like(rows), info
+
+    def close(self) -> None:
+        pass
+
+
+def grades(env: Scripted, steps: int, *, resets: tuple[int, ...] = ()) -> list[dict[str, Any]]:
+    """Reset ``env``'s bridge, play ``steps`` steps (resetting again before each in ``resets``)
+    and grade every slot."""
+    bridge = GymBridge(lambda: env, contract=None)
+    bridge.reset()
+    for i in range(steps):
+        if i in resets:
+            bridge.reset()
+        bridge.step(np.zeros((env.num_envs, 1), dtype=np.float32))
+    return bridge.result_slots()
+
+
+@pytest.mark.parametrize(("last", "score"), [(True, 1.0), (False, 0.0)])
+def test_a_slot_graded_before_its_env_is_done_scores_its_latest_success(
+    last: bool, score: float
+) -> None:
+    script = [([False], {"success": np.array([True])}), ([False], {"success": np.array([last])})]
+
+    assert grades(Scripted(1, script), 2) == [
+        {"score": score, "success": last, "total_reward": 2.0}
+    ]
+
+
+def test_a_slot_keeps_the_success_of_the_step_its_env_is_done_on() -> None:
+    script = [
+        ([False], {"success": np.array([True])}),
+        ([True], {"success": np.array([False])}),
+        ([False], {"success": np.array([True])}),
+    ]
+
+    assert grades(Scripted(1, script), 3)[0]["score"] == 0.0
+
+
+def test_a_slot_takes_its_own_success_key_and_keeps_it_when_a_peer_reports() -> None:
+    script = [
+        ([False, False], {"success": np.array([True, False]), "_success": np.array([True, True])}),
+        (
+            [False, False],
+            {
+                "success": np.array([False, False]),
+                "_success": np.array([False, False]),
+                "is_success": np.array([False, True]),
+                "_is_success": np.array([False, True]),
+            },
+        ),
+    ]
+
+    assert [slot["score"] for slot in grades(Scripted(2, script), 2)] == [1.0, 1.0]
+
+
+def test_a_slot_with_no_success_this_episode_scores_its_reward_whatever_its_peers_did() -> None:
+    finished = {"success": np.array([True, False]), "_success": np.array([True, False])}
+    script = [([True, False], finished), *[([False, False], {})] * 3]
+    bridge = GymBridge(lambda: Scripted(2, script), contract=None)
+    bridge.reset()
+    for _ in range(2):
+        bridge.step(np.zeros((2, 1), dtype=np.float32))
+    beside_a_success = [slot["score"] for slot in bridge.result_slots()]
+    bridge.reset()
+    for _ in range(2):
+        bridge.step(np.zeros((2, 1), dtype=np.float32))
+
+    assert beside_a_success == [1.0, 2.0]
+    assert [slot["score"] for slot in bridge.result_slots()] == [2.0, 2.0]
+
+
+def test_isaacs_success_term_counts_only_on_the_step_its_env_is_done() -> None:
+    script = [([True], {"term": [True]}), ([False], {"term": [True]}), ([False], {"term": [True]})]
+
+    assert grades(Scripted(1, script, isaac=True), 3, resets=(1,)) == [
+        {"score": 0.0, "success": False, "total_reward": 2.0}
+    ]
+
+
+async def test_a_capped_episode_is_graded_by_its_success() -> None:
+    script = [([False], {"success": np.array([False])})] * 2
+    bridge = GymBridge(lambda: Scripted(1, script), contract=None)
+    await bridge.start()
+    control = await bridge.serve_control()
+    endpoint = RobotEndpoint.remote("127.0.0.1", control.sockets[0].getsockname()[1])
+    await endpoint.start()
+    try:
+        await endpoint.reset(max_ticks=2)
+        agent = await RobotClient.connect(
+            robot_capability(url=bridge.url, contract=bridge.contract)
+        )
+        try:
+            await agent.get_observation()
+            for _ in range(2):
+                await agent.send_action([0.0])
+                await agent.get_observation()
+        finally:
+            await agent.close()
+        graded = await endpoint.result()
+    finally:
+        await endpoint.stop()
+        control.close()
+        await bridge.stop()
+
+    assert graded == {
+        "score": 0.0,
+        "success": False,
+        "total_reward": 2.0,
+        "max_ticks": 2,
+        "ended_by": "max_ticks",
+    }
