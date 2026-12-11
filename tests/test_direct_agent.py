@@ -7,22 +7,26 @@ requests the agent builds are the real ones and no model is called.
 from __future__ import annotations
 
 import copy
+import hashlib
 import re
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from anthropic import Omit
 from anthropic.types.beta import BetaMessage, BetaTextBlock, BetaToolUseBlock, BetaUsage
 from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
 from rua.direct import (
+    OVERVIEW_SEPARATOR,
     SETTINGS,
     DirectControl,
     Settings,
     create_direct_agent,
+    fuse_prompt,
     read_settings,
 )
 from rua.direct import (
@@ -168,7 +172,7 @@ def test_a_claude_agent_keeps_the_images_of_ten_turns() -> None:
 
     assert agent.config.max_tool_result_images == 20
     assert agent.config.max_steps == SCRIPTED_MAX_TURNS
-    assert agent.config.system_prompt == overview(SETTINGS, SPEC, SCRIPTED_MAX_TURNS)
+    assert agent.overview == overview(SETTINGS, SPEC, SCRIPTED_MAX_TURNS)
     assert agent.config.thinking == {"type": "adaptive"}
 
 
@@ -250,11 +254,11 @@ def test_the_variables_reach_the_agent_and_the_control_alike(
     control = DirectControl(cube_embodiment("joint_abs"))
 
     assert agent.config.max_tool_result_images == 60
-    assert "recent moments" in agent.config.system_prompt
-    assert "`hindsight`" in agent.config.system_prompt
+    assert "recent moments" in agent.overview
+    assert "`hindsight`" in agent.overview
     assert control.settings["frame_history"] == (-14, -7, 0)
     assert control.settings["hindsight"] is True
-    assert agent.config.system_prompt == overview(control.settings, SPEC)
+    assert agent.overview == overview(control.settings, SPEC)
 
 
 def test_the_image_limit_follows_the_cameras_and_the_frame_history() -> None:
@@ -299,7 +303,7 @@ def test_an_openai_agent_builds_without_an_image_horizon() -> None:
     )
 
     assert agent.config.max_steps == 5
-    assert agent.config.system_prompt == overview(SETTINGS, SPEC)
+    assert agent.overview == overview(SETTINGS, SPEC)
 
 
 def test_the_prompt_gives_the_number_of_calls_and_no_time_limit_on_the_episode() -> None:
@@ -436,3 +440,58 @@ async def test_the_model_is_served_move_and_done_and_nothing_else(
     assert names == {"move", "done"}
     served = str(fake.requests[0]["tools"]) + str(fake.requests[0]["system"])
     assert not re.search(r"budget", served.replace(GIMBAL_LOCK, ""), re.I)
+
+
+async def test_the_model_gets_no_system_prompt_and_one_fused_first_user_message(
+    tmp_path: Path,
+) -> None:
+    fake = await play(tmp_path)
+
+    spec = cube_embodiment("joint_abs").spec()
+    expected = overview(SETTINGS, spec, TURNS + 5) + OVERVIEW_SEPARATOR + LIFT_TASK.instruction
+    for request in fake.requests:
+        assert isinstance(request.get("system", Omit()), Omit)
+        first = request["messages"][0]
+        assert first["role"] == "user"
+        assert [block["text"] for block in first["content"]] == [expected]
+        assert [m["role"] for m in request["messages"]].count("system") == 0
+    assert fuse_prompt(overview(SETTINGS, spec, TURNS + 5), LIFT_TASK.instruction) == expected
+
+
+def test_a_system_prompt_is_refused_because_nothing_goes_there() -> None:
+    with pytest.raises(ValueError, match="nothing goes in the system prompt"):
+        create_direct_agent(
+            "claude-test",
+            spec=SPEC,
+            settings=SETTINGS,
+            cameras=CAMERAS,
+            max_turns=5,
+            system_prompt="be brief",
+        )
+
+
+OVERVIEW_SHA256 = {
+    "joint_abs": (3524, "4bd9c77a3bd8679a5216db321fe2f6953f46a0db37905cb350714c1595110f86"),
+    "ee_abs": (5223, "3e292802fb4d40f93cc6d228ea225a7024ea9bb3b6c8495c13a072a6470a83f1"),
+}
+
+
+@pytest.mark.parametrize("reference", sorted(OVERVIEW_SHA256))
+def test_the_overview_text_is_byte_identical_to_the_one_rua_sent_as_the_system_prompt(
+    reference: str,
+) -> None:
+    text = direct_overview(SETTINGS, cube_embodiment(reference).spec(), max_turns=37)
+
+    length, sha256 = OVERVIEW_SHA256[reference]
+    assert len(text) == length
+    assert hashlib.sha256(text.encode()).hexdigest() == sha256
+
+
+def test_the_fused_message_is_the_overview_bytes_then_two_newlines_then_the_task_bytes() -> None:
+    text = direct_overview(SETTINGS, SPEC, max_turns=37)
+    task = "Lift the cube 5 cm.\n\nA second paragraph, with \u00e9 and a trailing space. "
+
+    fused = fuse_prompt(text, task)
+
+    assert OVERVIEW_SEPARATOR == "\n\n"
+    assert fused.encode() == text.encode() + b"\n\n" + task.encode()

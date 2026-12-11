@@ -20,7 +20,14 @@ from hud.runtime import LocalRuntime
 from hud.types import ImageContent, TextContent, ToolCall, ToolResult
 from openai.types.chat import ChatCompletion
 
-from rua.direct import SETTINGS, DirectControl, create_direct_agent, supports_image_turns
+from rua.direct import (
+    OVERVIEW_SEPARATOR,
+    SETTINGS,
+    DirectControl,
+    create_direct_agent,
+    overview,
+    supports_image_turns,
+)
 from rua.direct.chat_agent import IMAGE_STUB, ChatHorizonAgent, drop_old_images
 
 from .cube_sim import LIFT_TASK, cube_embodiment
@@ -256,3 +263,21 @@ def test_an_openai_compatible_model_is_refused_a_zero_horizon() -> None:
             max_turns=7,
             image_turns=0,
         )
+
+
+async def test_the_chat_model_gets_no_system_message_and_one_fused_first_user_message(
+    tmp_path: Path,
+) -> None:
+    fake = await play(tmp_path, horizon_agent(10))
+
+    expected = (
+        overview(SETTINGS, cube_embodiment("joint_abs").spec(), max_turns=TURNS + 5)
+        + OVERVIEW_SEPARATOR
+        + LIFT_TASK.instruction
+    )
+    for request in fake.requests:
+        assert [m["role"] for m in request["messages"]].count("system") == 0
+        first = request["messages"][0]
+        assert first["role"] == "user"
+        text = first["content"]
+        assert (text if isinstance(text, str) else text[0]["text"]) == expected
