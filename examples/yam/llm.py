@@ -107,7 +107,7 @@ def main() -> None:
     if image_turns is None:
         image_turns = 10 if supports_image_turns(args.model) else 0
         if not image_turns:
-            print(f"{args.model} keeps every image: the image limit applies to Claude and openai_compatible agents only")
+            print(f"{args.model} keeps every image: no image limit for this agent type")
     result = asyncio.run(run(args.model, args.turns, image_turns or None, args.reference))
     print(f"success={result['success']} turns={result['turns']} trace={result['trace']}")
 
