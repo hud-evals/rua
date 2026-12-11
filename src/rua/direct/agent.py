@@ -9,10 +9,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from hud.agents import create_agent
+from hud.settings import settings as hud_settings
 from hud.types import AgentType
+from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.gateway import resolve_gateway_model
 
 from rua.direct import rotation
+from rua.direct.chat_agent import ChatHorizonAgent, ChatHorizonConfig
 from rua.direct.settings import MAX_OBSERVED, read_settings
 from rua.direct.spaces import SPACES
 from rua.direct.tools import (
@@ -122,7 +125,7 @@ def create_direct_agent(
     image_turns: int | None = 10,
     settings: Mapping[str, Any] | None = None,
     **kwargs: Any,
-) -> GatewayAgent:
+) -> GatewayAgent | ChatHorizonAgent:
     """A HUD gateway agent with the direct-control prompt, a turn cap and an image horizon.
 
     ``max_turns`` caps the model's turns, and the prompt states it. ``image_turns`` keeps
@@ -137,12 +140,11 @@ def create_direct_agent(
     ``settings`` are the interface settings, resolved by ``read_settings``: pass the ones the env's
     ``DirectControl`` gets, so the prompt matches the tool.
 
-    .. warning::
-
-       **OpenAI agents keep context server-side, so today they do NOT get the image memory
-       limit and behave differently; fixing that needs a hud-python change.** The image horizon
-       applies to Claude agents only. For any other agent type this raises ``ValueError`` unless
-       ``image_turns`` is ``None``, so the difference is never silent.
+    The horizon applies to Claude and ``openai_compatible`` agents. A Claude agent counts
+    images; an ``openai_compatible`` agent counts the replies that carry images, so it keeps
+    the images of the ``image_turns`` most recent replies and sends every camera of each. For
+    any other agent type this raises ``ValueError`` unless ``image_turns`` is ``None``, so the
+    difference is never silent.
 
     ``kwargs`` go to ``hud.agents.create_agent``. The agent needs ``HUD_API_KEY``.
     """
@@ -155,9 +157,11 @@ def create_direct_agent(
         "system_prompt": overview(settings, spec, max_turns=max_turns),
         "max_steps": max_turns,
     }
+    if agent_type is AgentType.OPENAI_COMPATIBLE:
+        return _chat_agent(model, {**options, "image_turns": image_turns, **kwargs})
     if image_turns is not None:
         if agent_type is not AgentType.CLAUDE:
-            raise ValueError(_unsupported(model, agent_type))
+            raise ValueError(_unsupported(model, agent_type, "Claude and openai_compatible agents"))
         per_reply = cameras * (
             len(settings["frame_history"]) + (MAX_OBSERVED if settings["observe"] else 0)
         )
@@ -168,7 +172,15 @@ def create_direct_agent(
 
 def supports_image_turns(model: str) -> bool:
     """Whether ``create_direct_agent`` takes an ``image_turns`` limit for ``model``."""
-    return _agent_type(model) is AgentType.CLAUDE
+    return _agent_type(model) in {AgentType.CLAUDE, AgentType.OPENAI_COMPATIBLE}
+
+
+def _chat_agent(model: str, options: dict[str, Any]) -> ChatHorizonAgent:
+    if not hud_settings.api_key:
+        raise HudAuthenticationError("HUD_API_KEY is required to create a gateway agent")
+    if model not in {member.value for member in AgentType}:
+        options.setdefault("model", resolve_gateway_model(model).model_name)
+    return ChatHorizonAgent(ChatHorizonConfig.model_validate({**options, "gateway": True}))
 
 
 def _agent_type(model: str) -> AgentType:
@@ -177,14 +189,14 @@ def _agent_type(model: str) -> AgentType:
     return AgentType(resolve_gateway_model(model).sdk_agent_type)
 
 
-def _unsupported(model: str, agent_type: AgentType) -> str:
+def _unsupported(model: str, agent_type: AgentType, supported: str = "Claude agents") -> str:
     detail = (
         OPENAI_LIMITATION
         if agent_type is AgentType.OPENAI
         else f"hud has no image memory limit for {agent_type.value} agents."
     )
     return (
-        f"image_turns applies to Claude agents only, and {model!r} is not one (agent type "
+        f"image_turns applies to {supported} only, and {model!r} is not one (agent type "
         f"{agent_type.value}). {detail} Pass image_turns=None to build it without an image limit."
     )
 

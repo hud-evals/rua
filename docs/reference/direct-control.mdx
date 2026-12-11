@@ -204,4 +204,4 @@ Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Direct Control's sys
 | `image_turns` | The images of the most recent turns that stay in the model's context. Older images become a text stub. Default 10, capped at 100 images. `None` keeps every image. |
 | `kwargs` | Go to `hud.agents.create_agent`. |
 
-`image_turns` works with Claude agents only today. Any other agent type raises a `ValueError` unless `image_turns` is `None`.
+`image_turns` works with Claude and `openai_compatible` agents. An `openai_compatible` agent sends every camera of a reply and keeps the images of the `image_turns` most recent replies. Any other agent type raises a `ValueError` unless `image_turns` is `None`.
