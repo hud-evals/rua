@@ -71,14 +71,27 @@ def split_observation(obs: Any, *, batched: bool = False) -> tuple[dict[str, Any
     return state, frames
 
 
-def probe_success(info: Any, *, num_envs: int = 1) -> NDArray[Any] | None:
-    """Per-env success bools from conventional info keys; ``None`` when the env reports none."""
+def _per_env(value: Any, num_envs: int) -> NDArray[Any]:
+    return np.broadcast_to(to_numpy(value).astype(bool).ravel(), (num_envs,))
+
+
+def probe_success(info: Any, *, num_envs: int = 1) -> tuple[NDArray[Any], NDArray[Any]]:
+    """Per-env ``(success, reported)`` from conventional info keys, the first present per env.
+
+    A vector env's ``_<key>`` mask says which envs set the key this step.
+    """
+    success = np.zeros(num_envs, dtype=bool)
+    reported = np.zeros(num_envs, dtype=bool)
     if not isinstance(info, dict):
-        return None
+        return success, reported
     for key in SUCCESS_KEYS:
-        if info.get(key) is not None:
-            return np.broadcast_to(to_numpy(info[key]).astype(bool).ravel(), (num_envs,))
-    return None
+        if info.get(key) is None:
+            continue
+        mask = info.get(f"_{key}")
+        present = ~reported & (True if mask is None else _per_env(mask, num_envs))
+        success[present] = _per_env(info[key], num_envs)[present]
+        reported |= present
+    return success, reported
 
 
 def _with_final_obs(obs: Any, info: Any, done: NDArray[Any]) -> Any:
@@ -215,9 +228,9 @@ class GymBridge(RobotBridge):
         # Per-slot episode scoring, sticky until the next reset.
         self._done: NDArray[Any] = np.zeros(1, dtype=bool)
         self._success: NDArray[Any] = np.zeros(1, dtype=bool)
+        self._reported: NDArray[Any] = np.zeros(1, dtype=bool)  # env set success this episode
         self._acc_reward: NDArray[Any] = np.zeros(1)
         self._step_reward: NDArray[Any] = np.zeros(1)  # last env.step reward (RL wire sibling)
-        self._seen_success = False  # any env-reported success signal this episode
         self._privileged: dict[str, Any] = {}  # hidden state of the latest observation
 
     @property
@@ -301,9 +314,9 @@ class GymBridge(RobotBridge):
         self._is_torch = "torch" in type(_first_leaf(obs)).__module__
         self._done = np.zeros(self.num_envs, dtype=bool)
         self._success = np.zeros(self.num_envs, dtype=bool)
+        self._reported = np.zeros(self.num_envs, dtype=bool)
         self._acc_reward = np.zeros(self.num_envs)
         self._step_reward = np.zeros(self.num_envs, dtype=np.float32)
-        self._seen_success = False
         self._ensure_contract_from_env()  # no-op when start() already probed
         return self._prompt(merged)
 
@@ -370,26 +383,25 @@ class GymBridge(RobotBridge):
         # Per-step reward for the RL wire (get_observation attaches it as a sibling).
         self._step_reward = np.atleast_1d(to_numpy(reward)).astype(np.float32)
         self._acc_reward += self._step_reward * ~self._done
-        newly = done & ~self._done
-        if newly.any():
-            success = self._resolve_success(info)
-            if success is not None:
-                self._seen_success = True
-                self._success |= success & newly
+        # Every step, not just at done: a slot can be graded before its env finishes.
+        success, reported = self._resolve_success(info, done)
+        live = reported & ~self._done
+        self._success[live] = success[live]
+        self._reported |= live
         self._done |= done
 
-    def _resolve_success(self, info: Any) -> NDArray[Any] | None:
-        """Env-reported success at a done step: info keys, else Isaac's termination term."""
-        found = probe_success(info, num_envs=self.num_envs)
-        if found is not None:
-            return found
+    def _resolve_success(self, info: Any, done: NDArray[Any]) -> tuple[NDArray[Any], NDArray[Any]]:
+        """Env-reported ``(success, reported)`` this step: info keys, else Isaac's success term."""
+        success, reported = probe_success(info, num_envs=self.num_envs)
         manager = getattr(self._unwrapped, "termination_manager", None)
-        if manager is not None:
-            try:
-                return np.atleast_1d(to_numpy(manager.get_term("success"))).astype(bool)
-            except Exception:
-                return None
-        return None
+        if reported.any() or manager is None:
+            return success, reported
+        try:
+            term = _per_env(manager.get_term("success"), self.num_envs)
+        except Exception:
+            return success, reported
+        # Some Isaac Lab versions keep a term's value across reset: trust it only on done envs.
+        return term & done, np.ones(self.num_envs, dtype=bool)
 
     def get_observation(self) -> tuple[dict[str, NDArray[Any]], NDArray[Any]] | None:
         """Always ``[N, ...]`` arrays + ``[N]`` terminated for the barrier fan-out."""
@@ -408,8 +420,8 @@ class GymBridge(RobotBridge):
         return data, np.asarray(self._done, dtype=bool).reshape(self.num_envs)
 
     def result_slots(self) -> list[dict[str, Any]]:
-        """Per-slot grades: env-reported success when available, else accumulated reward."""
-        scores = self._success if self._seen_success else self._acc_reward
+        """Per-slot grades: success when the env reported it this episode, else summed reward."""
+        scores = np.where(self._reported, self._success, self._acc_reward)
         return [
             {
                 "score": float(scores[i]),
