@@ -91,7 +91,7 @@ The kernel is a Python process that lives for one episode. Names, imports, threa
 
 The agent may import anything installed in the env's Python. The kernel starts with a cleaned environment: `PATH`, `HOME`, `TMPDIR`, `MPLCONFIGDIR`, `LANG` and `PYTHONUNBUFFERED`, and none of the env's variables, so a token in the env's environment does not reach it.
 
-The workspace holds `MANUAL.md`, which documents every call the settings serve (the system prompt carries the same text), an `images/` folder, and an `outputs/` folder.
+The workspace holds `MANUAL.md`, which documents every call the settings serve (the overview carries the same text), an `images/` folder, and an `outputs/` folder.
 
 ### `robot`
 
@@ -203,7 +203,7 @@ A source that names a camera the robot does not have, a field that is not one of
 
 `robot.preview(keyframes)` takes what `robot.move` takes and runs the same checks in the same order, against a fresh observation of the robot: the schema and ranges, the speed and acceleration vetoes, and the embodiment's `realize`. It stops before the first tick. No recording is opened, no frame is pushed, and no held value changes, so the episode is as it was. Nothing is raised for a refusal or a veto. `ok` is `True` exactly when the same `robot.move` would not raise, and `reason` and `min_duration_s` are what it would raise with. Once the episode has ended, a preview says `the episode has ended`.
 
-A preview counts as a call to the robot in `robot_calls.total` and never as `rejected`. The `python` tool's description names `robot.preview` while the setting is on, and the manual, in the system prompt and in `MANUAL.md`, has a section for it.
+A preview counts as a call to the robot in `robot_calls.total` and never as `rejected`. The `python` tool's description names `robot.preview` while the setting is on, and the manual, in the overview and in `MANUAL.md`, has a section for it.
 
 ### `step`
 
@@ -222,7 +222,7 @@ A velocity part keeps its last velocity when a cell ends, raises or is interrupt
 
 ### Model services
 
-`segment`, `track` and learned depth call HTTP services that you run and configure with settings. The kernel opens no connection to them. A helper sends its request to the control over the kernel's socket, and the control posts to the URL with a deadline and retries and returns the decoded answer. A helper whose service is not configured is not in the kernel's namespace, not in the system prompt and not in `MANUAL.md`.
+`segment`, `track` and learned depth call HTTP services that you run and configure with settings. The kernel opens no connection to them. A helper sends its request to the control over the kernel's socket, and the control posts to the URL with a deadline and retries and returns the decoded answer. A helper whose service is not configured is not in the kernel's namespace, not in the overview and not in `MANUAL.md`.
 
 | Setting | Turns on |
 |---------|----------|
@@ -352,7 +352,7 @@ create_code_agent(
 ) -> GatewayAgent
 ```
 
-Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Code Control's system prompt. `spec` comes from `embodiment.spec()`. The prompt covers the tools, the parts and their ranges, the frames and what a reply shows. It names no budget, no turn count and no time limit, and `max_turns` caps the model's turns without telling it.
+Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Code Control's overview. The agent has no system prompt: its first user message is the overview, a blank line (`rua.direct.OVERVIEW_SEPARATOR`) and the task prompt. `spec` comes from `embodiment.spec()`. The overview covers the tools, the parts and their ranges, the frames and what a reply shows. It names no budget, no turn count and no time limit, and `max_turns` caps the model's turns without telling it.
 
 | Parameter | Description |
 |-----------|-------------|
