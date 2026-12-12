@@ -45,8 +45,8 @@ its move.
 `show(image, caption=None)` saves the image as `images/NNN.png` in the working directory, puts
 it in the reply under a caption that names the path, and returns the path. It takes a height x
 width x 3 uint8 array, a grey height x width array, a PIL image or a `Camera`. A cell shows at
-most a few images; the rest are saved and named in the reply. The `view_image` tool shows a saved
-image again.
+most a few images; the rest are saved and named in the reply. `show(Image.open(path))`, with
+`from PIL import Image`, shows a saved image again.
 
 Output past a limit is cut in the middle and the full text is saved in `outputs/`; the reply
 says where.

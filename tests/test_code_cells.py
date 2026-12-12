@@ -32,11 +32,11 @@ def world() -> CodeWorld:
     return CodeWorld()
 
 
-async def test_the_tools_are_python_view_image_and_done(world: CodeWorld, tmp_path: Path) -> None:
+async def test_the_tools_are_python_and_done(world: CodeWorld, tmp_path: Path) -> None:
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(cell("1 + 1"))
 
-    assert agent.tools == {"python", "view_image", "done"}
+    assert agent.tools == {"python", "done"}
     out = replies(agent)[0]
     assert out.text == "Out: 2"
     assert out.body["steps"] == 0
@@ -254,7 +254,6 @@ async def test_a_cell_over_the_timeout_is_interrupted_and_the_reply_says_so(
 async def test_a_cell_that_ignores_the_interrupt_is_stopped_and_says_the_names_are_gone(
     world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("rua.code.control.INTERRUPT_GRACE_S", 0.5)
     stubborn = (
         "import time\nheight = 3\nopen('kept.txt', 'w').write('x')\n"
         "while True:\n    try:\n        time.sleep(0.1)\n    except BaseException:\n        pass"
@@ -301,6 +300,54 @@ async def test_long_output_is_cut_and_the_file_holds_the_full_text(
     assert full == "a" * 500 + "END"
 
 
+async def test_a_refused_move_says_the_line_the_state_and_the_reason_and_names_survive(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    first = (
+        "kept = 7\n"
+        "open('kept.txt', 'w').write('x')\n"
+        "robot.move([{'t': 1.0, 'gripper': 2.0}])\n"
+        "print('after')"
+    )
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell(first), cell("(kept, open('kept.txt').read())"))
+        later, _ = await run(cell("import os\n('kept' in globals(), os.path.exists('kept.txt'))"))
+
+    refused, survived = replies(agent)
+    assert refused.text == (
+        "Code ran until line 3. robot.Refused: keyframes/0/gripper: 2.0 is greater than the "
+        "maximum of 1"
+    )
+    assert refused.body["steps"] == 0
+    assert set(refused.body["parts"]) == {"arm", "gripper"}
+    assert survived.text == "Out: (7, 'x')"
+    assert replies(later)[0].text == "Out: (False, False)"
+    assert world.actions == []
+
+
+async def test_rua_cell_in_the_shell_reaches_the_kernel_the_python_tool_uses(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    shell: list[str] = []
+
+    async def from_the_shell() -> None:
+        assert world.control is not None and world.control._workspace is not None  # noqa: SLF001
+        ran = await world.control._workspace.run(  # noqa: SLF001
+            ["rua", "cell", "-c", "height += 1\nshow(np.zeros((4, 4)))\nheight"]
+        )
+        shell.append(ran.stdout.decode())
+
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell("height = 1"), from_the_shell, cell("height"))
+
+    printed = shell[0].splitlines()
+    assert printed[0] == "Out: 2"
+    assert json.loads(printed[1])["steps"] == 0
+    assert printed[2] == "image images/001.png"
+    assert replies(agent)[1].text == "Out: 2"
+    assert world.results[0]["cells"] == 3
+
+
 async def test_an_error_shows_only_the_cells_own_frames(world: CodeWorld, tmp_path: Path) -> None:
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(
@@ -317,7 +364,9 @@ async def test_an_error_shows_only_the_cells_own_frames(world: CodeWorld, tmp_pa
         '  File "<cell 1>", line 2, in f\n    return 1 / 0\n'
         "ZeroDivisionError: division by zero"
     )
-    assert refused.splitlines()[-1].startswith("robot.Refused: keyframes/0/gripper: 2.0 is greater")
+    assert refused.startswith(
+        "Code ran until line 1. robot.Refused: keyframes/0/gripper: 2.0 is greater"
+    )
     assert "robot.py" not in refused
     assert "SyntaxError" in syntax
 
@@ -332,8 +381,7 @@ async def test_show_saves_an_image_and_the_reply_carries_it_after_a_caption(
                 "paths = [show(front, 'the front camera'), show(front.rgb[:, :, 0]), show(front)]\n"
                 "paths"
             ),
-            ("view_image", {"path": "images/002.png"}),
-            ("view_image", {"path": "../escape.png"}),
+            cell("from PIL import Image\nshow(Image.open('images/002.png'), 'again')"),
         )
         saved_third = workspace_file(world, "images/003.png").exists()
 
@@ -347,8 +395,8 @@ async def test_show_saves_an_image_and_the_reply_carries_it_after_a_caption(
     assert out.images[0][1].shape == (256, 256, 3)
     assert saved_third
     again = replies(agent)[1]
+    assert [caption for caption, _ in again.images] == ["image images/004.png: again"]
     assert again.images[0][1].shape == (256, 256, 3)
-    assert agent.results[2].isError
 
 
 @pytest.mark.slow

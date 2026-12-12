@@ -49,7 +49,7 @@ def build(root: Path, run: Path, hidden: Iterable[Path] = ()) -> Workspace:
         mounts=[*_parents(mounts), *mounts],
         network=False,
         require_isolation=True,
-        env={"PYTHONPATH": KERNEL_DIR},
+        env={"PATH": _path(), "PYTHONPATH": KERNEL_DIR},
         shell_uid=AGENT_UID,
         shell_gid=AGENT_GID,
     )
@@ -66,13 +66,17 @@ def hand_over(*paths: Path) -> None:
 def kernel_env() -> dict[str, str]:
     """What the kernel runs with: no tokens or settings of the env, and the workspace as home."""
     return {
-        "PATH": f"{Path(sys.executable).parent}:/usr/local/bin:/usr/bin:/bin",
+        "PATH": _path(),
         "HOME": GUEST,
         "MPLCONFIGDIR": f"{GUEST}/.matplotlib",
         "LANG": "C.UTF-8",
         "PYTHONUNBUFFERED": "1",
         "PYTHONPATH": KERNEL_DIR,
     }
+
+
+def _path() -> str:
+    return f"{RUN_DIR}/bin:{Path(sys.executable).parent}:/usr/local/bin:/usr/bin:/bin"
 
 
 def package_of(module: str) -> Path | None:

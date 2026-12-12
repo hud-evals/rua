@@ -48,7 +48,7 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
       yield await sim.result(**control.result_extra())
   ```
 
-  The embodiment is the same one `DirectControl` takes, so a robot with its own embodiment can check more than a contract does. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability with the tools `python`, `view_image` and `done`. `control.result_extra()` adds the cells run and the robot calls to the episode's result.
+  The embodiment is the same one `DirectControl` takes, so a robot with its own embodiment can check more than a contract does. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability with the tools `python` and `done`. `control.result_extra()` adds the cells run and the robot calls to the episode's result.
 </Step>
 <Step title="Point a tool-calling agent at it">
   Any agent that opens `control` and calls its tools works:
@@ -76,10 +76,10 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
   )
   ```
 
-  A Claude agent keeps the images of its last 10 turns, and older ones come back through `view_image`. For another model, pass `images_kept=None`.
+  A Claude agent keeps the images of its last 10 turns, and an older one comes back when a cell shows it again. For another model, pass `images_kept=None`.
 </Step>
 </Steps>
 
 Settings come from `RUA_CC_<NAME>` variables, or from the `settings` argument of `CodeControl(embodiment, settings=...)`, which wins. They are in the [reference](/reference/code-control#settings).
 
-The agent now has `python` and `view_image`, and replies as described in the [reference](/reference/code-control). The played ticks' camera video (30 fps, or the control rate when it is lower), with one state sample per frame and the state at the end of each request, also stream to the rollout's trace when `HUD_API_KEY` is set in the environment's process.
+The agent now has `python`, and replies as described in the [reference](/reference/code-control). The played ticks' camera video (30 fps, or the control rate when it is lower), with one state sample per frame and the state at the end of each request, also stream to the rollout's trace when `HUD_API_KEY` is set in the environment's process.

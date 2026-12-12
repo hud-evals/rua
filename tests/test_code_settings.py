@@ -120,7 +120,7 @@ async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_pat
     async with code_env(CodeWorld(), tmp_path / "b", settings=quiet) as run:
         agent, _ = await run(("python", {"code": "1"}))
     assert "note" not in agent.schemas["python"]["properties"]
-    assert agent.tools == {"python", "view_image"}
+    assert agent.tools == {"python"}
     assert replies(agent)[0].text == "Out: 1"
 
 

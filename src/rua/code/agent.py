@@ -48,8 +48,8 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         frames_text(spec, settings),
         "A reply has what the cell printed, its error, the value of its last expression, and a "
         "JSON body with the robot's state. Images appear only when a cell shows them, so look "
-        "at the cameras with `show` before you decide where to move. The tool `view_image` shows "
-        "a saved image again.",
+        "at the cameras with `show` before you decide where to move. `show(Image.open(path))` "
+        "shows a saved image again.",
     ]
     if settings["hybrid"]:
         paragraphs.append(
@@ -85,7 +85,7 @@ def create_code_agent(
 
     ``max_turns`` caps the model's turns. The prompt never mentions it. ``images_kept`` keeps
     that many of the most recent images and replaces older ones with a text stub, and every
-    text block stays. Older images come back through ``view_image``. The limit never exceeds
+    text block stays. ``show(Image.open(path))`` brings an older image back. The limit never exceeds
     ``CLAUDE_MAX_IMAGES``. Pass ``None`` to keep every image.
 
     .. warning::

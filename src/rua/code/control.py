@@ -1,10 +1,11 @@
 """Code Control: an LLM controls a robot by writing Python cells, served over MCP.
 
-``CodeControl(embodiment).attach(endpoint)`` serves ``python`` and ``view_image`` beside direct
-control's ``done``. A cell runs in the episode's kernel, a process in the agent's workspace whose
-``robot`` client sends each call to this control over a unix socket. ``robot.move`` is the
-``move`` tool of direct control: this class builds that tool from its parent and calls it, so a
-cell's motion gets the same schema check, refusals, vetoes, playback and recording.
+``CodeControl(embodiment).attach(endpoint)`` serves ``python`` beside direct control's ``done``.
+``python`` runs ``rua cell`` in the agent's workspace, which sends the cell to the episode's
+kernel, a process there whose ``robot`` client sends each call to this control over a unix
+socket. ``robot.move`` is the ``move`` tool of direct control: this class builds that tool from
+its parent and calls it, so a cell's motion gets the same schema check, refusals, vetoes,
+playback and recording.
 
 A request is one row of ``REQUESTS``. A feature adds its handler file, one row there, one method
 on ``robot.Robot``, one setting in ``CODE_SETTINGS`` and a section file in ``manual/``.
@@ -22,7 +23,6 @@ import re
 import shutil
 import sys
 import tempfile
-import time
 import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,7 +53,6 @@ if TYPE_CHECKING:
 
     from fastmcp.tools import Tool
     from hud.capabilities import Capability
-    from hud.environment.namespace import NamespaceProcess
     from hud.environment.workspace import Workspace
 
     from rua.direct.embodiment import Embodiment
@@ -62,9 +61,6 @@ if TYPE_CHECKING:
 
 HERE = Path(__file__).parent
 HEARTBEAT_S = 60.0
-INTERRUPT_GRACE_S = 5.0
-KERNEL_START_S = 60.0
-KERNEL_SOCKET = ".rua/kernel.sock"
 # hud's MCP client drops a stream that sends no byte for 300 s, and one SSE event past 1 MiB. A
 # reply streams, so a long cell can send a heartbeat, and its images are fitted under this size.
 REPLY_IMAGE_BYTES = 700_000
@@ -80,7 +76,6 @@ PREVIEW_HINT = (
     " `robot.preview(keyframes)` checks keyframes the way `robot.move` does and moves nothing: "
     "it returns `ok`, the reason and `min_duration_s` instead of raising."
 )
-VIEW_IMAGE_DESCRIPTION = "Show an image saved in the working directory, by its path."
 _REJECTED = ("Refused", "Vetoed")
 _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
 
@@ -135,6 +130,22 @@ REQUESTS: dict[str, Request] = {
     "track": Request(services.serve_track, lambda f: "track" in served_services(f)),
 }
 
+
+async def serve_cell(control: CodeControl, args: dict[str, Any]) -> dict[str, Any]:
+    return await control.cell_mark(args["phase"])
+
+
+async def serve_kernel(control: CodeControl, args: dict[str, Any]) -> None:
+    control.kernels_started += 1
+
+
+# What ``rua cell`` and the kernel ask besides the robot's calls: a cell's start and end, with the
+# robot's state, and a kernel's start. They are not robot calls, so the result does not count them.
+KERNEL_REQUESTS: dict[str, Request] = {
+    "cell": Request(serve_cell),
+    "kernel": Request(serve_kernel),
+}
+
 # The manual is these files of ``manual/``, joined in order, for the sections that are on.
 MANUAL: list[tuple[str, Callable[[Settings], bool]]] = [
     ("basics", lambda _settings: True),
@@ -167,18 +178,15 @@ def _least_seconds(reason: str | None) -> float | None:
 
 @dataclass
 class _Session:
-    """One episode's request socket and kernel. The kernel is a process in the workspace,
-    stopped by closing its ``process``. ``turn`` lets one request at a time play, from any
-    process in the workspace, and ``requests`` are the ones in flight."""
+    """One episode's request socket. ``turn`` lets one request at a time play, from any process
+    in the workspace, ``requests`` are the ones in flight, and ``cells`` is held by a ``python``
+    call while its cell runs."""
 
     cells: asyncio.Lock = field(default_factory=asyncio.Lock)
     turn: asyncio.Lock = field(default_factory=asyncio.Lock)
     server: asyncio.Server | None = None
-    kernel: NamespaceProcess | None = None
     requests: set[asyncio.Task[Any]] = field(default_factory=set)
     cell: int = 0  # the cell running, 0 for none
-    count: int = 0
-    lost: str | None = None  # why the last kernel is gone, told once in the next reply
 
     def close(self) -> None:
         for task in self.requests:
@@ -202,7 +210,7 @@ class _StreamingServer(FastMCP):
 
 
 class CodeControl(DirectControl):
-    """Serve ``python`` and ``view_image`` over MCP on a ``robot`` capability."""
+    """Serve ``python`` over MCP on a ``robot`` capability."""
 
     def __init__(
         self,
@@ -279,12 +287,21 @@ class CodeControl(DirectControl):
         served = [name for name, request in REQUESTS.items() if request.enabled(self.code)]
         config = {
             "socket": f"{workspace.RUN_DIR}/robot.sock",
+            "workspace": workspace.GUEST,
             "enabled": served,
             "max_images": self.code["max_images_per_cell"],
+            "output_chars": self.code["output_chars"],
+            "cell_timeout_s": self.code["cell_timeout_s"],
             "memory_mb": self.code["kernel_memory_mb"],
             "file_mb": self.code["kernel_file_mb"],
         }
         (run / "kernel.json").write_text(json.dumps(config))
+        launcher = run / "bin" / "rua"
+        launcher.parent.mkdir(exist_ok=True)
+        launcher.write_text(
+            f'#!/bin/sh\nexec {sys.executable} -I {workspace.KERNEL_DIR}/kernel.py "$@"\n'
+        )
+        launcher.chmod(0o755)
         hidden = workspace.package_of(type(self.embodiment).__module__)
         ws = workspace.build(self._private / "workspace", run, [hidden] if hidden else [])
         await ws.start()
@@ -361,14 +378,6 @@ class CodeControl(DirectControl):
                 description=PYTHON_DESCRIPTION + (PREVIEW_HINT if self.code["preview"] else ""),
                 parameters=object_schema(properties),
                 fn=self._python,
-            ),
-            _SchemaTool(
-                name="view_image",
-                description=VIEW_IMAGE_DESCRIPTION,
-                parameters=object_schema(
-                    {"path": {"type": "string", "description": "Path of a saved image."}}
-                ),
-                fn=self._view_image,
             ),
             *([self._hybrid_move()] if self.code["hybrid"] else []),
             *(tool for tool in inherited if tool.name != "move"),
@@ -546,9 +555,10 @@ class CodeControl(DirectControl):
             writer.close()
 
     async def _answer(self, session: _Session, message: dict[str, Any]) -> dict[str, Any]:
-        request = REQUESTS.get(message.get("name", ""))
+        name = message.get("name", "")
+        request = REQUESTS.get(name) or KERNEL_REQUESTS.get(name)
         if request is None or not request.enabled(self.code):
-            return _error("MoveError", f"the robot has no request {message.get('name')!r}")
+            return _error("MoveError", f"the robot has no request {name!r}")
         async with session.turn:
             cell = session.cell
             kind: str | None = None
@@ -564,167 +574,55 @@ class CodeControl(DirectControl):
                 kind = "MoveError"
                 return _error("MoveError", f"{type(exc).__name__}: {exc}")
             finally:
-                self._calls.append((cell, message["name"], kind))
-
-    async def _launch(self) -> NamespaceProcess:
-        """Start a kernel in the workspace and wait until it listens on its socket."""
-        assert self._workspace is not None
-        path = self._workspace.root / KERNEL_SOCKET
-        path.unlink(missing_ok=True)
-        clean = [f"{name}={value}" for name, value in workspace.kernel_env().items()]
-        kernel = f"{workspace.KERNEL_DIR}/kernel.py"
-        env = shutil.which("env") or "/usr/bin/env"
-        process = await self._workspace.launch(
-            [env, "-i", *clean, sys.executable, "-I", kernel, "serve"]
-        )
-        deadline = time.monotonic() + KERNEL_START_S
-        while not await _listening(path):
-            if process.returncode is not None or time.monotonic() > deadline:
-                await process.terminate()
-                log = await asyncio.to_thread(_read, self._workspace.root / ".rua/kernel.log")
-                raise ToolError(f"the kernel did not start: {log[-2000:] or 'no output'}")
-            await asyncio.sleep(0.05)
-        self.kernels_started += 1
-        return process
+                if name in REQUESTS:
+                    self._calls.append((cell, name, kind))
 
     async def _python(self, code: str, note: str | None = None) -> Content:
         await self.open_recording()
         session = await self._open()
         async with session.cells:
-            return await self._run_cell(session, code)
+            return await self._run_cell(code)
 
-    async def _run_cell(self, session: _Session, code: str) -> Content:
-        session.count += 1
-        self.cells_run += 1
-        cell = session.cell = session.count
+    async def _run_cell(self, code: str) -> Content:
+        """Run ``rua cell`` in the workspace with ``code`` and turn its reply into content."""
         assert self._workspace is not None
-        root = self._workspace.root
-        output = f"outputs/{cell:03d}.txt"
-        ticks = len(self.recording.ticks)
-        notices: list[str] = []
-        if session.lost is not None:
-            notices.append(session.lost)
-            session.lost = None
-        if session.kernel is None:
-            session.kernel = await self._launch()
-        kernel = session.kernel
-        reply: dict[str, Any] | None = None
-        writer: asyncio.StreamWriter | None = None
-        try:
-            with contextlib.suppress(OSError):
-                reader, writer = await asyncio.open_unix_connection(str(root / KERNEL_SOCKET))
-                await wire.asend(writer, {"id": cell, "code": code, "output": output})
-            reply, interrupted = (
-                await self._await_reply(reader, writer) if writer else (None, False)
-            )
-            if interrupted:
-                notices.append(
-                    f"The cell ran longer than {self.code['cell_timeout_s']:g} s and was "
-                    + (
-                        "interrupted. The namespace survived."
-                        if reply is not None
-                        else "stopped by ending the kernel. The namespace is gone and the "
-                        "next cell starts a new kernel. Files in the working directory remain."
-                    )
-                )
-            elif reply is None:
-                notices.append(
-                    "The kernel exited during this cell. The namespace is gone and the next "
-                    "cell starts a new kernel. Files in the working directory remain."
-                )
-        finally:
-            session.cell = 0
-            if writer is not None:
-                writer.close()
-            if reply is None:
-                await kernel.terminate()
-                session.kernel = None
-        return await self._reply(reply, notices, root / output, ticks)
-
-    async def _await_reply(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> tuple[dict[str, Any] | None, bool]:
-        """The kernel's answer and whether the cell timed out. ``None`` is a kernel that died or
-        that did not stop when interrupted. An interrupted cell drops its robot call, which
-        cancels that request and so stops a move."""
-        waiting = asyncio.ensure_future(_kernel_reply(reader))
-        deadline = time.monotonic() + self.code["cell_timeout_s"]
+        clean = [f"{name}={value}" for name, value in workspace.kernel_env().items()]
+        env = shutil.which("env") or "/usr/bin/env"
+        process = await self._workspace.launch(
+            [env, "-i", *clean, f"{workspace.RUN_DIR}/bin/rua", "cell", "--json"]
+        )
+        process.stdin.write(code.encode())
+        process.stdin.write_eof()
+        finished = asyncio.ensure_future(process.complete())
         beats = 0
         try:
-            while True:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    break
-                done, _ = await asyncio.wait({waiting}, timeout=min(HEARTBEAT_S, left))
-                if done:
-                    return waiting.result(), False
+            while not (await asyncio.wait({finished}, timeout=HEARTBEAT_S))[0]:
                 beats += 1
                 await _heartbeat(f"the cell is still running ({beats * HEARTBEAT_S:.0f} s)")
-            with contextlib.suppress(OSError):
-                await wire.asend(writer, {"interrupt": True})
-            done, _ = await asyncio.wait({waiting}, timeout=INTERRUPT_GRACE_S)
-            return (waiting.result() if done else None), True
         finally:
-            if not waiting.done():
-                waiting.cancel()
+            if not finished.done():
+                finished.cancel()
+                await process.terminate()
+        result = finished.result()
+        try:
+            reply = json.loads(result.stdout)
+        except ValueError:
+            failure = result.stderr.decode(errors="replace").strip()[-2000:]
+            raise ToolError(f"the cell did not run: {failure or 'no output'}") from None
+        return await self._content(reply)
 
-    async def _reply(
-        self,
-        reply: dict[str, Any] | None,
-        notices: list[str],
-        output: Path,
-        ticks: int,
-    ) -> Content:
-        reply = reply or {"error": None, "value": None, "images": [], "unshown": []}
-        blocks = []
-        if text := await asyncio.to_thread(_read, output):
-            blocks.append(text)
-        if reply["error"]:
-            blocks.append(reply["error"])
-        if reply["value"] is not None:
-            blocks.append(f"Out: {reply['value']}")
-        if reply["unshown"]:
-            blocks.append(
-                f"{len(reply['unshown'])} more images were saved and not shown, because a cell "
-                f"shows at most {self.code['max_images_per_cell']}: " + ", ".join(reply["unshown"])
-            )
-        blocks += notices
-        text = "\n".join(block for block in blocks if block)
-        text = self._cut(text, output)
-        content: Content = []
-        if text:
-            content.append(TextContent(type="text", text=text))
-        content.append(TextContent(type="text", text=json.dumps(await self._after(ticks))))
-        assert self._workspace is not None
-        root = self._workspace.root
-        saved = [(root / image["path"]).read_bytes() for image in reply["images"]]
-        fitted = await asyncio.to_thread(_fit, saved)
-        for image, (data, size) in zip(reply["images"], fitted, strict=True):
-            caption = f"image {image['path']}" + (
-                f": {image['caption']}" if image["caption"] else ""
-            )
-            content.append(TextContent(type="text", text=caption + _smaller(size)))
-            content.append(_image(data))
-        return content
-
-    def _cut(self, text: str, output: Path) -> str:
-        """``text`` as is, or its start and its end with the full text saved in ``output``."""
-        limit = self.code["output_chars"]
-        if len(text) <= limit:
-            output.unlink(missing_ok=True)
-            return text
-        output.write_text(text)
-        head = limit // 2
-        gone = len(text) - limit
-        return (
-            f"{text[:head]}\n[{gone} characters cut. The full text is in "
-            f"outputs/{output.name}]\n{text[len(text) - (limit - head) :]}"
-        )
-
-    async def _after(self, ticks: int) -> dict[str, Any]:
-        """The JSON body that ends a reply: ticks and seconds played, and the robot's state."""
-        played = len(self.recording.ticks) - ticks
-        body: dict[str, Any] = {"elapsed_s": round(played / self._rate, 2), "steps": played}
+    async def cell_mark(self, phase: str) -> dict[str, Any]:
+        """The start or end of a cell, from ``rua cell``: the ticks played so far, and at the end
+        the robot's state for the reply's JSON body."""
+        session = self._session
+        if phase == "begin":
+            self.cells_run += 1
+            if session is not None:
+                session.cell = self.cells_run
+            return {"step": len(self.recording.ticks), "rate": self._rate}
+        if session is not None:
+            session.cell = 0
+        body: dict[str, Any] = {"step": len(self.recording.ticks)}
         try:
             obs = await asyncio.wait_for(self.snapshot(), timeout=30)
         except Exception as exc:
@@ -738,24 +636,23 @@ class CodeControl(DirectControl):
             body["episode"] = "ended"
         return body
 
-    async def _view_image(self, path: str) -> Content:
-        if self._session is None or self._workspace is None:
-            raise ToolError("no episode is running")
+    async def _content(self, reply: dict[str, Any]) -> Content:
+        """A ``rua cell`` reply as tool content, its images shrunk to fit one reply."""
+        content: Content = []
+        if reply["text"]:
+            content.append(TextContent(type="text", text=reply["text"]))
+        content.append(TextContent(type="text", text=json.dumps(reply["body"])))
+        assert self._workspace is not None
         root = self._workspace.root
-        target = (root / path).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
-            raise ToolError(f"{path}: no such image in the working directory")
-        try:
-            with Image.open(target) as image:
-                image.load()
-                converted = image.convert("RGB")
-        except OSError as exc:
-            raise ToolError(f"{path}: not an image ({exc})") from exc
-        [(data, size)] = await asyncio.to_thread(_fit, [_png_bytes(converted)])
-        return [
-            TextContent(type="text", text=f"image {target.relative_to(root)}{_smaller(size)}"),
-            _image(data),
-        ]
+        saved = [(root / image["path"]).read_bytes() for image in reply["images"]]
+        fitted = await asyncio.to_thread(_fit, saved)
+        for image, (data, size) in zip(reply["images"], fitted, strict=True):
+            caption = f"image {image['path']}" + (
+                f": {image['caption']}" if image["caption"] else ""
+            )
+            content.append(TextContent(type="text", text=caption + _smaller(size)))
+            content.append(_image(data))
+        return content
 
 
 def _empty(root: Path) -> None:
@@ -768,31 +665,6 @@ def _empty(root: Path) -> None:
             shutil.rmtree(entry)
         else:
             entry.unlink()
-
-
-async def _listening(path: Path) -> bool:
-    try:
-        _, writer = await asyncio.open_unix_connection(str(path))
-    except OSError:
-        return False
-    writer.close()
-    return True
-
-
-async def _kernel_reply(reader: asyncio.StreamReader) -> dict[str, Any] | None:
-    """The kernel's reply, or ``None`` when the kernel closed the connection without one."""
-    try:
-        return await wire.arecv(reader)
-    except (ConnectionError, ValueError):
-        return None
-
-
-def _read(path: Path) -> str:
-    """A cell's captured output, or nothing when the cell wrote none."""
-    try:
-        return path.read_text(errors="replace").rstrip()
-    except FileNotFoundError:
-        return ""
 
 
 def _fit(originals: list[bytes]) -> list[tuple[bytes, tuple[int, int] | None]]:

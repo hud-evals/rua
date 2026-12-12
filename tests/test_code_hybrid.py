@@ -54,8 +54,8 @@ async def test_hybrid_adds_the_move_tool_to_the_tool_list_and_off_leaves_it_out(
     async with code_env(CodeWorld(), folder(tmp_path, "off")) as run:
         off, _ = await run(cell("1"))
 
-    assert on.tools == {"python", "view_image", "move", "done"}
-    assert off.tools == {"python", "view_image", "done"}
+    assert on.tools == {"python", "move", "done"}
+    assert off.tools == {"python", "done"}
     assert "keyframes" in on.schemas["move"]["properties"]
     assert on.descriptions["move"].startswith("Move the robot")
 
