@@ -102,7 +102,8 @@ def cell(code: str, config: dict[str, Any], timeout: float, *, as_json: bool) ->
             "a new kernel. Files in the working directory remain."
         )
     finally:
-        after = handle._call("cell", phase="end")  # noqa: SLF001
+        shown = (reply or {}).get("images", [])
+        after = handle._call("cell", phase="end", images=shown)  # noqa: SLF001
     reply = reply or {"error": None, "value": None, "images": [], "unshown": []}
     text = _text(reply, notices, config, workspace)
     played = after.pop("step") - before["step"]

@@ -43,7 +43,9 @@ CodeControl(
 | `workspace` | The [workspace](#the-workspace)'s directory on the env's side, or `None` before the control starts. |
 | `code` | Every setting in use, as `read_code_settings` resolves it. |
 
-An episode starts with the endpoint's `reset` and ends with its `result`. Each episode gets its own kernel and an empty [workspace](#the-workspace), and the kernel starts with the first `python` call. Starting the control raises where the workspace cannot be isolated.
+An episode starts with the endpoint's `reset` and ends with its `result`. At `reset`, each episode gets an empty [workspace](#the-workspace) with the robot's socket listening, so an agent that only uses the shell can work from its first command, and its own kernel starts with the first cell. At `result`, or when the session ends without one, every process left in the workspace is stopped and the slot is freed. Starting the control raises where the workspace cannot be isolated.
+
+The episode's trace starts at `reset` when the env runs in the rollout's process. Otherwise it starts at the first tool call, which carries the trace id. From then on, every move and step from a cell, a thread or a script is recorded, with the images cells show, each as an observation step named by its path, such as `images/001.png`.
 
 ## Tools
 
@@ -51,7 +53,7 @@ An episode starts with the endpoint's `reset` and ends with its `result`. Each e
 |------|-----------|--------------|
 | `python` | `code` (string), `note` (string, when `notes` is on) | Runs one cell in the episode's kernel, as `rua cell` does, and returns the reply described below. |
 | `move` | `keyframes`, `note` | Direct control's own tool, with its schema, checks and reply. Served only when `hybrid` is on. |
-| `done` | `reason` | Direct control's own tool. Moves are refused after it. |
+| `done` | `reason` | Direct control's own tool. Moves are refused after it, and a move still playing, from a cell, a thread or a script, stops at the tick it reached and raises `robot.EpisodeOver`. |
 
 `move` is served only when `hybrid` is on. See [hybrid](#hybrid). Otherwise the agent moves the robot with `robot.move` in a cell.
 
@@ -66,7 +68,7 @@ A reply has these blocks, in order. A block that has nothing in it is left out.
 3. `Out: ` and the value of the cell's last expression, if it is not `None`.
 4. A line naming the images that were saved and not shown, when the cell showed more than `max_images_per_cell`.
 5. Notices: the cell ran past `cell_timeout_s`, or the kernel exited. See [timeouts](#timeouts).
-6. One JSON body: `elapsed_s` and `steps` the cell played, then `parts` (each part's measured value, as in a `move` reply), `state` (the embodiment's readouts, when it has any), and `"episode": "ended"` when the episode has ended. A body that could not read the robot has `state_error` instead of the parts.
+6. One JSON body: `elapsed_s` and `steps` the cell played, then `parts` (each part's measured value, as in a `move` reply), `state` (the embodiment's readouts, when it has any), and `"episode": "ended"` when the episode has ended. A body that could not read the robot has `state_error` instead of the parts. A reply does not wait for a move the cell left playing in a thread or a script: its state is that move's latest tick.
 7. For each image the cell showed: a caption line `image images/001.png` and the caption the cell gave, then the image.
 
 Text past `output_chars` is cut in the middle:

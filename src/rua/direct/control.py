@@ -26,7 +26,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 from hud.capabilities import Capability
 from hud.telemetry import flush
-from hud.telemetry.context import get_mcp_trace_id
+from hud.telemetry.context import get_current_trace_id, get_mcp_trace_id
 from jsonschema import ValidationError, validate
 from mcp.types import TextContent
 
@@ -129,6 +129,7 @@ class DirectControl:
         self._serving: asyncio.Task[None] | None = None
         self._capability: Capability | None = None
         self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
+        self._trace_id: str | None = None  # this episode's trace, once known
         self._tick = 0
         self._history: FrameHistory | None = None  # this episode's frames, by tick
         self._recording = asyncio.Lock()  # one tick is recorded (or the recorder closed) at a time
@@ -210,11 +211,19 @@ class DirectControl:
                 self._episode.origins[part.name] = np.array(measured[part.name])[list(rows)]
         return self._episode.origins
 
+    async def reset(self) -> None:
+        """Start a new episode at the endpoint's reset, and its trace telemetry when the trace is
+        known by then."""
+        self.begin_episode()
+        await self.open_recording()
+
     def begin_episode(self) -> None:
-        """Start a new episode: no commands, no frames, an empty recording."""
+        """Start a new episode: no commands, no frames, an empty recording, and the trace of the
+        rollout that reset it, when the env runs in the rollout's process."""
         self._episode = _Episode()
         self.recording = Recording()
         self._history = None
+        self._trace_id = get_current_trace_id()
 
     def _frame_offsets(self) -> list[int]:
         """The settings' frame offsets as tick counts. Two offsets must not share a tick."""
@@ -267,10 +276,11 @@ class DirectControl:
     async def open_recording(self) -> None:
         """Open the episode's trace telemetry at the scene as it is now, if it is not open.
 
-        Every tool opens it on its first call, so a trace records the scene the agent first acted
-        on even when no move ever plays.
+        The endpoint opens it at reset when the episode's trace is known by then. Otherwise every
+        tool opens it on its first call, which carries the trace, so a trace records the scene
+        the agent first acted on even when no move ever plays.
         """
-        if self._recorder is not None or get_mcp_trace_id() is None:
+        if self._recorder is not None or self._trace() is None:
             return
         async with self._lock:
             client = await RobotClient.connect(self._robot)
@@ -498,8 +508,23 @@ class DirectControl:
         )
         return planned, np.asarray(rows), curve.poses, wanted
 
+    def _trace(self) -> str | None:
+        """The episode's trace: the one reset saw, else the first one a tool call carries."""
+        if self._trace_id is None:
+            self._trace_id = get_mcp_trace_id()
+        return self._trace_id
+
+    async def record_images(self, images: Mapping[str, bytes]) -> None:
+        """Put PNG images the agent was shown in the trace, by name, at the latest tick."""
+        if (recorder := self._recorder) is None or not images:
+            return
+        async with self._recording:
+            if recorder is self._recorder:
+                tick = max(0, self._tick - 1)
+                await asyncio.to_thread(recorder.record_images, images, tick=tick)
+
     async def _open_recording(self, obs: dict[str, Any]) -> None:
-        if self._recorder is None and (trace_id := get_mcp_trace_id()) is not None:
+        if self._recorder is None and (trace_id := self._trace()) is not None:
             self._tick = 0
             self._recorder = TraceRecorder(
                 trace_id=trace_id,

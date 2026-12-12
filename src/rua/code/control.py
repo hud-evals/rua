@@ -64,6 +64,7 @@ HEARTBEAT_S = 60.0
 # hud's MCP client drops a stream that sends no byte for 300 s, and one SSE event past 1 MiB. A
 # reply streams, so a long cell can send a heartbeat, and its images are fitted under this size.
 REPLY_IMAGE_BYTES = 700_000
+SHOWN_IMAGE_BYTES = 64 << 20
 
 PYTHON_DESCRIPTION = (
     "Run Python in this episode's kernel and return what it printed, its error if it raised, "
@@ -132,7 +133,7 @@ REQUESTS: dict[str, Request] = {
 
 
 async def serve_cell(control: CodeControl, args: dict[str, Any]) -> dict[str, Any]:
-    return await control.cell_mark(args["phase"])
+    return await control.cell_mark(args["phase"], args.get("images") or [])
 
 
 async def serve_kernel(control: CodeControl, args: dict[str, Any]) -> None:
@@ -238,6 +239,7 @@ class CodeControl(DirectControl):
         self._session: _Session | None = None
         self._calls: list[tuple[int, str, str | None]] = []
         self.move_tool_calls = 0
+        self._latest: dict[str, Any] | None = None  # the observation of the latest tick played
 
     @property
     def rate(self) -> float:
@@ -348,6 +350,12 @@ class CodeControl(DirectControl):
             "uncorrected": sum(i > last_good for i in bad),
         }
 
+    async def reset(self) -> None:
+        """Start a new episode with an empty workspace and the robot's socket listening, so an
+        agent that only uses the shell finds both."""
+        await super().reset()
+        await self._open()
+
     def begin_episode(self) -> None:
         super().begin_episode()
         if self._session is not None:
@@ -358,6 +366,15 @@ class CodeControl(DirectControl):
         self.kernels_started = 0
         self.move_tool_calls = 0
         self._calls = []
+        self._latest = None
+
+    def _tick_recorded(self, obs: dict[str, Any]) -> None:
+        super()._tick_recorded(obs)
+        self._latest = obs
+
+    async def _open_recording(self, obs: dict[str, Any]) -> None:
+        self._latest = obs  # every move starts here, with the robot as it is
+        await super()._open_recording(obs)
 
     async def end_episode(self) -> None:
         session, self._session = self._session, None
@@ -479,9 +496,11 @@ class CodeControl(DirectControl):
         async with self._lock:
             client = await RobotClient.connect(self._robot)
             try:
-                return await client.get_observation()
+                obs = await client.get_observation()
             finally:
                 await client.close()
+        self._latest = obs
+        return obs
 
     def state_of(self, obs: dict[str, Any]) -> dict[str, Any]:
         """Each part's measured state and the embodiment's readouts, as ``move`` replies show."""
@@ -511,8 +530,8 @@ class CodeControl(DirectControl):
         return json.loads(reply[0].text)  # type: ignore[union-attr]
 
     async def _open(self) -> _Session:
-        """The episode's session, opened on its first call: a workspace with nothing left from an
-        earlier episode, and the robot's socket listening."""
+        """The episode's session, opened at reset: a workspace with nothing left from an earlier
+        episode, and the robot's socket listening."""
         if self._session is not None:
             return self._session
         ws, private = self._workspace, self._private
@@ -539,7 +558,8 @@ class CodeControl(DirectControl):
     async def _serve(
         self, session: _Session, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        """Answer one request. A client that hangs up first cancels it, and so stops a move."""
+        """Answer one request. A client that hangs up first cancels it, and so stops a move. A
+        request ``done`` cancels answers that the episode has ended."""
         try:
             message = await wire.arecv(reader)
             if message is None:
@@ -547,8 +567,12 @@ class CodeControl(DirectControl):
             answer = asyncio.ensure_future(self._answer(session, message))
             hangup = asyncio.ensure_future(reader.read(1))
             session.requests.add(answer)
+            hung_up = False
             try:
-                await asyncio.wait({answer, hangup}, return_when=asyncio.FIRST_COMPLETED)
+                finished, _ = await asyncio.wait(
+                    {answer, hangup}, return_when=asyncio.FIRST_COMPLETED
+                )
+                hung_up = hangup in finished
             finally:
                 session.requests.discard(answer)
                 hangup.cancel()
@@ -557,6 +581,8 @@ class CodeControl(DirectControl):
                     await asyncio.gather(answer, return_exceptions=True)
             if not answer.cancelled():
                 await wire.asend(writer, answer.result())
+            elif not hung_up:
+                await wire.asend(writer, _error("EpisodeOver", "the episode has ended"))
         except (ConnectionError, ValueError):
             pass
         finally:
@@ -567,7 +593,9 @@ class CodeControl(DirectControl):
         request = REQUESTS.get(name) or KERNEL_REQUESTS.get(name)
         if request is None or not request.enabled(self.code):
             return _error("MoveError", f"the robot has no request {name!r}")
-        async with session.turn:
+        # Only the robot's calls take turns. The kernel's own requests never wait for a move.
+        turn = session.turn if name in REQUESTS else contextlib.nullcontext()
+        async with turn:
             cell = session.cell
             kind: str | None = None
             try:
@@ -584,6 +612,15 @@ class CodeControl(DirectControl):
             finally:
                 if name in REQUESTS:
                     self._calls.append((cell, name, kind))
+
+    async def _done(self, reason: str) -> Content:
+        """End the episode for the agent: later moves are refused, and a move still playing,
+        from a cell, a thread or a script, stops at the tick it reached."""
+        self.recording.done_reason = reason
+        if self._session is not None:
+            for request in list(self._session.requests):
+                request.cancel()
+        return await super()._done(reason)
 
     async def _python(self, code: str, note: str | None = None) -> Content:
         await self.open_recording()
@@ -615,9 +652,10 @@ class CodeControl(DirectControl):
             raise ToolError(f"the cell did not run: {failure or 'no output'}") from None
         return await self._content(reply)
 
-    async def cell_mark(self, phase: str) -> dict[str, Any]:
+    async def cell_mark(self, phase: str, images: list[dict[str, Any]]) -> dict[str, Any]:
         """The start or end of a cell, from ``rua cell``: the ticks played so far, and at the end
-        the robot's state for the reply's JSON body."""
+        the robot's state for the reply's JSON body. The images the cell showed go to the
+        trace."""
         session = self._session
         if phase == "begin":
             self.cells_run += 1
@@ -626,9 +664,16 @@ class CodeControl(DirectControl):
             return {"step": len(self.recording.ticks), "rate": self._rate}
         if session is not None:
             session.cell = 0
+        if images:
+            await self.record_images(self._shown(images, strict=False))
         body: dict[str, Any] = {"step": len(self.recording.ticks)}
         try:
-            obs = await asyncio.wait_for(self.snapshot(), timeout=30)
+            if not self._lock.locked():
+                obs = await asyncio.wait_for(self.snapshot(), timeout=30)
+            elif self._latest is not None:
+                obs = self._latest  # a move the cell left playing: its latest tick
+            else:
+                raise RuntimeError("a move is playing")
         except Exception as exc:
             body["state_error"] = f"{type(exc).__name__}: {exc}"
             return body
@@ -640,15 +685,29 @@ class CodeControl(DirectControl):
             body["episode"] = "ended"
         return body
 
+    def _shown(self, images: list[dict[str, Any]], *, strict: bool) -> dict[str, bytes]:
+        """The bytes of each image a cell showed, by path. Unless ``strict``, one that cannot be
+        read is left out."""
+        assert self._private is not None
+        found = {}
+        for image in images:
+            try:
+                found[image["path"]] = shown_image(self._private / "workspace", image["path"])
+            except (OSError, ValueError, KeyError, TypeError):
+                if strict:
+                    raise
+        return found
+
     async def _content(self, reply: dict[str, Any]) -> Content:
         """A ``rua cell`` reply as tool content, its images shrunk to fit one reply."""
         content: Content = []
         if reply["text"]:
             content.append(TextContent(type="text", text=reply["text"]))
         content.append(TextContent(type="text", text=json.dumps(reply["body"])))
-        assert self._workspace is not None
-        root = self._workspace.root
-        saved = [(root / image["path"]).read_bytes() for image in reply["images"]]
+        try:
+            saved = list(self._shown(reply["images"], strict=True).values())
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ToolError(f"the cell's images could not be read: {exc!r}") from exc
         fitted = await asyncio.to_thread(_fit, saved)
         for image, (data, size) in zip(reply["images"], fitted, strict=True):
             caption = f"image {image['path']}" + (
@@ -698,6 +757,24 @@ def _png_bytes(image: Image.Image) -> bytes:
 
 def _smaller(size: tuple[int, int] | None) -> str:
     return "" if size is None else f" (shown at {size[0]}x{size[1]}; the saved file is larger)"
+
+
+def shown_image(root: Path, path: object) -> bytes:
+    """The bytes of ``images/NNN.png`` in the workspace ``root``. The kernel names the file, so
+    a path of another form, or one that passes through a symlink, raises rather than being
+    read."""
+    if not isinstance(path, str) or not re.fullmatch(r"images/[0-9]{3,}\.png", path):
+        raise ValueError(f"not an image the cell showed: {path!r}")
+    folder = os.open(root / "images", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        file = os.open(path.removeprefix("images/"), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+    finally:
+        os.close(folder)
+    with os.fdopen(file, "rb") as opened:
+        data = opened.read(SHOWN_IMAGE_BYTES + 1)
+    if len(data) > SHOWN_IMAGE_BYTES:
+        raise ValueError(f"{path} is larger than {SHOWN_IMAGE_BYTES} bytes")
+    return data
 
 
 def _image(data: bytes) -> ImageContent:

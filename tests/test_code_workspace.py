@@ -4,6 +4,7 @@ nothing runs where the workspace cannot be isolated."""
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import threading
 from pathlib import Path
@@ -348,3 +349,24 @@ async def test_the_env_package_is_hidden_when_the_prefix_that_holds_it_is_bound(
 
     assert listed[0].split() == ["other.py", "pkg"]
     assert listed[1] == ""
+
+
+def test_the_control_reads_a_shown_image_only_as_images_nnn_png_and_never_through_a_symlink(
+    tmp_path: Path,
+) -> None:
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(b"host")
+    root = tmp_path / "workspace"
+    (root / "images").mkdir(parents=True)
+    (root / "images" / "001.png").write_bytes(b"png")
+    (root / "images" / "002.png").symlink_to(secret)
+
+    assert code_control.shown_image(root, "images/001.png") == b"png"
+    for path in ("images/002.png", "../secret.png", "images/../../secret.png", "/etc/passwd", 3):
+        with pytest.raises((OSError, ValueError)):
+            code_control.shown_image(root, path)
+    shutil.rmtree(root / "images")
+    (tmp_path / "001.png").write_bytes(b"host")
+    (root / "images").symlink_to(tmp_path)
+    with pytest.raises(OSError):
+        code_control.shown_image(root, "images/001.png")

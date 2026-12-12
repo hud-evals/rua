@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from hud.telemetry.context import get_current_trace_id
-from hud.types import PromptMessage, Step, TextContent
+from hud.types import ImageContent, PromptMessage, Step, TextContent
 
 from rua.telemetry.steps import InferenceStep, ObservationStep, RequestStatus, StateFeature
 
@@ -149,6 +150,24 @@ class TraceRecorder:
                 keep_every_frame=self._keep_every_video_frame,
             )
         self._video.record({"data": data})
+
+    def record_images(self, images: Mapping[str, bytes], *, tick: int) -> None:
+        """PNG images the agent was shown at ``tick``, by name, as one observation step."""
+        step = ObservationStep(
+            tick=tick,
+            images={
+                name: ImageContent(
+                    type="image", data=base64.b64encode(png).decode(), mimeType="image/png"
+                )
+                for name, png in images.items()
+            },
+        )
+        if self._sim_clock:
+            self._clock_start = self._clock_start or datetime.now(UTC)
+            at = self._clock_start + timedelta(seconds=tick / self._fps)
+            step.started_at = step.ended_at = _iso(at)
+        self.flush_observation()
+        self._emit(step)
 
     def flush_observation(self) -> None:
         """Emit the newest tick's state when its video frame was skipped."""
