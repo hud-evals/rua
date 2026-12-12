@@ -1,11 +1,14 @@
-"""The kernel: one Python process per episode that runs the agent's cells.
+"""The kernel: one Python process per episode, inside the workspace, that runs the agent's cells.
 
-The control starts it as ``python -I kernel.py`` with a cleaned environment and gives it a
-channel for cells and a unix socket path for ``robot`` requests. A cell runs in this process's
-main thread with stdout and stderr, including a subprocess's, going to a file the control reads.
-Names, imports and threads carry from one cell to the next.
+``python -I kernel.py serve`` listens on ``.rua/kernel.sock`` in the workspace, its working
+directory. Each connection is one call: the cell arrives as one frame and its reply goes back as
+one frame. Calls run one at a time, in the order they arrive, in this process's main thread, with
+stdout and stderr, including a subprocess's, going to a file named in the call. Names, imports and
+threads carry from one cell to the next. A frame ``{"interrupt": true}``, or the connection
+closing, while its cell runs raises ``KeyboardInterrupt`` in the cell.
 
-It loads ``wire``, ``robot`` and ``helpers`` as top-level modules, so none of them may name
+The robot's socket and what the control serves are read from ``/run/rua/kernel.json``. The
+kernel loads ``wire``, ``robot`` and ``helpers`` as top-level modules, so none of them may name
 ``rua``.
 """
 
@@ -13,31 +16,36 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import io
+import json
 import linecache
 import os
+import queue
 import signal
 import socket
 import sys
 import threading
 import traceback
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+RUN_DIR = Path("/run/rua")
+KERNEL_SOCKET = Path(".rua/kernel.sock")
+KERNEL_LOG = Path(".rua/kernel.log")
+
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--workspace", required=True)
-    parser.add_argument("--socket", required=True)
-    parser.add_argument("--channel-fd", type=int, required=True)
-    parser.add_argument("--interrupt-fd", type=int, required=True)
-    parser.add_argument("--memory-mb", type=int, default=0, help="data segment cap, 0 for none")
-    parser.add_argument("--file-mb", type=int, default=0, help="largest file written, 0 for none")
-    parser.add_argument("--enabled", required=True, help="the requests the control serves")
-    parser.add_argument("--max-images", type=int, required=True)
-    args = parser.parse_args()
+    parser = argparse.ArgumentParser(prog="kernel")
+    parser.add_argument("command", choices=["serve"])
+    parser.parse_args()
+    serve(json.loads((RUN_DIR / "kernel.json").read_text()))
 
-    workspace = Path(args.workspace)
+
+def serve(config: dict[str, Any]) -> None:
+    workspace = Path.cwd()
+    _detach(workspace / KERNEL_LOG)
     here = str(Path(__file__).parent)
     sys.path.insert(0, here)
     import helpers  # noqa: PLC0415
@@ -47,34 +55,131 @@ def main() -> None:
 
     sys.path.remove(here)
     sys.path.insert(0, str(workspace))
-    os.chdir(workspace)
     signal.signal(signal.SIGINT, signal.default_int_handler)
-    _limit(args.memory_mb, args.file_mb)
-    channel = socket.socket(fileno=args.channel_fd)
-    _interruptible(socket.socket(fileno=args.interrupt_fd))
+    _limit(config["memory_mb"], config["file_mb"])
 
-    served = args.enabled.split(",")
-    handle = robot.Robot(args.socket, served)
+    served = config["enabled"]
+    handle = robot.Robot(config["socket"], served)
     namespace: dict[str, Any] = {
         "__name__": "__main__",
         "np": np,
         "robot": handle,
-        "show": helpers.Shower(workspace, args.max_images),
+        "show": helpers.Shower(workspace, config["max_images"]),
     }
     if "segment" in served:
         namespace["segment"] = helpers.Segment(handle._call)  # noqa: SLF001
     if "track" in served:
         namespace["track"] = helpers.Track(handle._call)  # noqa: SLF001
     streams = _Streams()
+    jobs: queue.Queue[_Job] = queue.Queue()
+    listener = socket.socket(socket.AF_UNIX)
+    path = workspace / KERNEL_SOCKET
+    path.unlink(missing_ok=True)
+    listener.bind(str(path))
+    listener.listen()
+    main_thread = threading.main_thread().ident
+    assert main_thread is not None
+    threading.Thread(
+        target=_accept, args=(listener, jobs, main_thread, wire), daemon=True, name="calls"
+    ).start()
     while True:
+        job: _Job | None = None
         try:
-            message = wire.recv(channel)
-            if message is None:
-                return
-            reply = _run(message, namespace, streams)
-            wire.send(channel, reply)
+            job = jobs.get()
+            if job.abandoned:
+                continue
+            with job.lock:
+                job.running = True
+            try:
+                reply = _run(job.message, namespace, streams)
+            finally:
+                with job.lock:
+                    job.running = False
+            job.finish(reply)
         except KeyboardInterrupt:
-            continue
+            if job is not None:
+                job.running = False
+                job.finish(_interrupted())
+
+
+@dataclass
+class _Job:
+    """One call: the cell, whether it runs now, whether its caller left, and its reply."""
+
+    message: dict[str, Any]
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    done: threading.Event = field(default_factory=threading.Event)
+    running: bool = False
+    abandoned: bool = False
+    reply: dict[str, Any] | None = None
+
+    def finish(self, reply: dict[str, Any]) -> None:
+        if self.reply is None:
+            self.reply = reply
+        while not self.done.is_set():
+            try:
+                self.done.set()
+            except KeyboardInterrupt:
+                continue
+
+    def interrupt(self, main_thread: int) -> None:
+        with self.lock:
+            if self.running:
+                signal.pthread_kill(main_thread, signal.SIGINT)
+
+
+def _accept(listener: socket.socket, jobs: queue.Queue[_Job], main_thread: int, wire: Any) -> None:
+    while True:
+        connection, _ = listener.accept()
+        threading.Thread(
+            target=_call, args=(connection, jobs, main_thread, wire), daemon=True
+        ).start()
+
+
+def _call(connection: socket.socket, jobs: queue.Queue[_Job], main_thread: int, wire: Any) -> None:
+    """Queue one call, interrupt it when its caller asks or leaves, and send its reply."""
+    with connection:
+        message = wire.recv(connection)
+        if message is None:
+            return
+        job = _Job(message)
+        jobs.put(job)
+
+        def watch() -> None:
+            while not job.done.is_set():
+                try:
+                    frame = wire.recv(connection)
+                except (OSError, ValueError):
+                    frame = None
+                if job.done.is_set():
+                    return
+                if frame is None:
+                    job.abandoned = True
+                    job.interrupt(main_thread)
+                    return
+                job.interrupt(main_thread)
+
+        threading.Thread(target=watch, daemon=True).start()
+        job.done.wait()
+        with contextlib.suppress(OSError):
+            wire.send(connection, job.reply)
+
+
+def _interrupted() -> dict[str, Any]:
+    return {"error": "KeyboardInterrupt", "value": None, "images": [], "unshown": []}
+
+
+def _detach(log: Path) -> None:
+    """Point stdin at ``/dev/null`` and stdout and stderr at ``log``, so whoever started the
+    kernel need not read them."""
+    log.parent.mkdir(exist_ok=True)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+    os.dup2(fd, 1)
+    os.dup2(fd, 2)
+    os.close(fd)
 
 
 def _limit(memory_mb: int, file_mb: int) -> None:
@@ -87,21 +192,6 @@ def _limit(memory_mb: int, file_mb: int) -> None:
             resource.setrlimit(which, (megabytes << 20, megabytes << 20))
     if memory_mb > 0 or file_mb > 0:
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-
-
-def _interruptible(interrupts: socket.socket) -> None:
-    """Raise ``KeyboardInterrupt`` in the main thread for each byte the control sends.
-
-    The control cannot signal a kernel under a pid namespace, so it asks over a socket instead.
-    """
-    main = threading.main_thread().ident
-    assert main is not None
-
-    def listen() -> None:
-        while interrupts.recv(1):
-            signal.pthread_kill(main, signal.SIGINT)
-
-    threading.Thread(target=listen, daemon=True, name="interrupts").start()
 
 
 class _Streams:

@@ -1,7 +1,7 @@
 """Code Control: an LLM controls a robot by writing Python cells, served over MCP.
 
 ``CodeControl(embodiment).attach(endpoint)`` serves ``python`` and ``view_image`` beside direct
-control's ``done``. A cell runs in the episode's kernel, a child process whose
+control's ``done``. A cell runs in the episode's kernel, a process in the agent's workspace whose
 ``robot`` client sends each call to this control over a unix socket. ``robot.move`` is the
 ``move`` tool of direct control: this class builds that tool from its parent and calls it, so a
 cell's motion gets the same schema check, refusals, vetoes, playback and recording.
@@ -20,12 +20,10 @@ import json
 import os
 import re
 import shutil
-import signal
-import socket
-import subprocess
 import sys
 import tempfile
 import time
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -38,7 +36,7 @@ from mcp.types import ImageContent, TextContent
 from PIL import Image
 
 from rua.capabilities import RobotClient
-from rua.code import sandbox, services, wire
+from rua.code import services, wire, workspace
 from rua.code.cameras import CameraSource, observed_cameras
 from rua.code.preview import serve_preview
 from rua.code.settings import read_code_settings, served_services
@@ -55,6 +53,8 @@ if TYPE_CHECKING:
 
     from fastmcp.tools import Tool
     from hud.capabilities import Capability
+    from hud.environment.namespace import NamespaceProcess
+    from hud.environment.workspace import Workspace
 
     from rua.direct.embodiment import Embodiment
     from rua.direct.settings import Settings
@@ -63,6 +63,8 @@ if TYPE_CHECKING:
 HERE = Path(__file__).parent
 HEARTBEAT_S = 60.0
 INTERRUPT_GRACE_S = 5.0
+KERNEL_START_S = 60.0
+KERNEL_SOCKET = ".rua/kernel.sock"
 # hud's MCP client drops a stream that sends no byte for 300 s, and one SSE event past 1 MiB. A
 # reply streams, so a long cell can send a heartbeat, and its images are fitted under this size.
 REPLY_IMAGE_BYTES = 700_000
@@ -172,44 +174,16 @@ class _Cell:
 
 
 @dataclass
-class _Kernel:
-    process: subprocess.Popen[bytes]
-    reader: asyncio.StreamReader
-    writer: asyncio.StreamWriter
-    interrupts: socket.socket
-
-    def interrupt(self) -> None:
-        """Raise ``KeyboardInterrupt`` in the cell that is running."""
-        with contextlib.suppress(OSError):
-            self.interrupts.send(b"!")
-
-    def kill(self) -> None:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(self.process.pid, signal.SIGKILL)
-        self.process.wait()
-        self.writer.close()
-        self.interrupts.close()
-
-
-@dataclass
 class _Session:
-    """One episode's workspace, request socket and kernel."""
+    """One episode's request socket and kernel. The kernel is a process in the workspace,
+    stopped by closing its ``process``."""
 
-    workspace: Path
-    private: Path
-    owned: bool
     cells: asyncio.Lock = field(default_factory=asyncio.Lock)
     server: asyncio.Server | None = None
-    kernel: _Kernel | None = None
+    kernel: NamespaceProcess | None = None
     active: _Cell | None = None
     count: int = 0
     lost: str | None = None  # why the last kernel is gone, told once in the next reply
-
-    @property
-    def sockets(self) -> Path:
-        """The directory of the request socket, the one place besides the workspace that the
-        kernel is given."""
-        return self.private / "sock"
 
     def close(self) -> None:
         if self.active is not None:
@@ -217,11 +191,6 @@ class _Session:
                 task.cancel()
         if self.server is not None:
             self.server.close()
-        if self.kernel is not None:
-            self.kernel.kill()
-        shutil.rmtree(self.private, ignore_errors=True)
-        if self.owned:
-            shutil.rmtree(self.workspace, ignore_errors=True)
 
 
 class _StreamingServer(FastMCP):
@@ -249,7 +218,6 @@ class CodeControl(DirectControl):
         cameras: CameraSource | None = None,
         robot: str = "robot",
         name: str = "control",
-        workspace_root: Path | None = None,
     ) -> None:
         self.code = read_code_settings(settings)
         self.camera_source = cameras
@@ -259,19 +227,13 @@ class CodeControl(DirectControl):
             robot=robot,
             name=name,
         )
-        self.sandbox_mode = sandbox.resolve(self.code["sandbox"])
         self.services = services.Services(self.code)
-        self.sandbox_fallback = (
-            sandbox.unavailable()
-            if self.code["sandbox"] == "auto" and self.sandbox_mode == "none"
-            else None
-        )
-        self.workspace_root = workspace_root
+        self._private: Path | None = None
+        self._workspace: Workspace | None = None
         self.cells_run = 0
         self.kernels_started = 0
         self.stepper = Stepper(self)
         self._session: _Session | None = None
-        self._episodes = 0
         self._calls: list[tuple[int, str, str | None]] = []
         self.move_tool_calls = 0
 
@@ -286,13 +248,17 @@ class CodeControl(DirectControl):
 
     @property
     def workspace(self) -> Path | None:
-        return None if self._session is None else self._session.workspace
+        """The workspace's directory on this side, which the agent sees as ``/workspace``. It
+        keeps the last episode's files until the next episode starts."""
+        return None if self._private is None else self._private / "workspace"
 
     def attach(self, endpoint: RobotEndpoint) -> CodeControl:
         endpoint.add_direct_control(self)
         return self
 
     async def start(self, robot: Capability) -> Capability:
+        if self._workspace is None:
+            self._workspace = await self._start_workspace()
         # Direct control builds its server inside start, so that is where the server class is
         # swapped, without editing it. The swap is undone by ``_tools``, which runs right after
         # the server is built with no await in between, so no other control's start sees it.
@@ -303,13 +269,37 @@ class CodeControl(DirectControl):
         finally:
             direct.FastMCP = served  # type: ignore[misc]
 
+    async def stop(self) -> None:
+        await super().stop()
+        ws, self._workspace = self._workspace, None
+        if ws is not None:
+            await ws.stop()
+
+    async def _start_workspace(self) -> Workspace:
+        """Start the workspace, which raises where bubblewrap cannot isolate it."""
+        if self._private is None:
+            self._private = Path(tempfile.mkdtemp(prefix="rua-code-"))
+            weakref.finalize(self, shutil.rmtree, self._private, ignore_errors=True)
+        run = self._private / "run"
+        run.mkdir(exist_ok=True)
+        served = [name for name, request in REQUESTS.items() if request.enabled(self.code)]
+        config = {
+            "socket": f"{workspace.RUN_DIR}/robot.sock",
+            "enabled": served,
+            "max_images": self.code["max_images_per_cell"],
+            "memory_mb": self.code["kernel_memory_mb"],
+            "file_mb": self.code["kernel_file_mb"],
+        }
+        (run / "kernel.json").write_text(json.dumps(config))
+        hidden = workspace.package_of(type(self.embodiment).__module__)
+        ws = workspace.build(self._private / "workspace", run, [hidden] if hidden else [])
+        await ws.start()
+        return ws
+
     def result_extra(self) -> dict[str, Any]:
-        """What an episode result records: the sandbox mode that ran, why ``auto`` fell back to
-        ``none`` when it did, and the cells played.
+        """What an episode result records: the cells played and what they asked of the robot.
         An env passes it on: ``endpoint.result(**control.result_extra())``."""
         extra: dict[str, Any] = {
-            "sandbox": self.sandbox_mode,
-            **({"sandbox_fallback": self.sandbox_fallback} if self.sandbox_fallback else {}),
             "cells": self.cells_run,
             "kernels_started": self.kernels_started,
             "robot_calls": self.call_summary(),
@@ -345,7 +335,6 @@ class CodeControl(DirectControl):
         if self._session is not None:
             self._session.close()
         self._session = None
-        self._episodes += 1
         self.services.reset()
         self.cells_run = 0
         self.kernels_started = 0
@@ -358,6 +347,8 @@ class CodeControl(DirectControl):
             session.close()
             if session.server is not None:
                 await session.server.wait_closed()
+        if self._workspace is not None:
+            await self._workspace.discard_sandbox()
         await super().end_episode()
 
     def _tools(self) -> list[Tool]:
@@ -508,23 +499,26 @@ class CodeControl(DirectControl):
         return json.loads(reply[0].text)  # type: ignore[union-attr]
 
     async def _open(self) -> _Session:
+        """The episode's session, opened on its first call: a workspace with nothing left from an
+        earlier episode, and the robot's socket listening."""
         if self._session is not None:
             return self._session
-        private = Path(tempfile.mkdtemp(prefix="rua-code-"))
-        if self.workspace_root is None:
-            workspace, owned = private / "workspace", True
-        else:
-            workspace, owned = self.workspace_root / f"episode-{self._episodes:03d}", False
-        workspace.mkdir(parents=True, exist_ok=True)
-        for folder in ("images", "outputs"):
-            (workspace / folder).mkdir(exist_ok=True)
-        (workspace / "MANUAL.md").write_text(manual_text(self.code))
-        session = self._session = _Session(workspace, private, owned)
-        session.sockets.mkdir()
+        ws, private = self._workspace, self._private
+        if ws is None or private is None:
+            raise ToolError("the control is not serving")
+        await ws.discard_sandbox()
+        root = ws.root
+        await asyncio.to_thread(_empty, root)
+        for folder in ("images", "outputs", ".rua"):
+            (root / folder).mkdir()
+        (root / "MANUAL.md").write_text(manual_text(self.code))
+        session = self._session = _Session()
+        path = private / "run" / "robot.sock"
+        path.unlink(missing_ok=True)
         session.server = await asyncio.start_unix_server(
-            lambda reader, writer: self._serve(session, reader, writer),
-            path=str(session.sockets / "robot.sock"),
+            lambda reader, writer: self._serve(session, reader, writer), path=str(path)
         )
+        path.chmod(0o777)
         return session
 
     async def _serve(
@@ -568,45 +562,26 @@ class CodeControl(DirectControl):
             active.requests.discard(task)
             self._calls.append((active.number, message["name"], kind))
 
-    async def _launch(self, session: _Session) -> _Kernel:
-        parent, child = socket.socketpair()
-        interrupts, interrupted = socket.socketpair()
-        served = ",".join(name for name, request in REQUESTS.items() if request.enabled(self.code))
-        argv = sandbox.command(
-            self.sandbox_mode,
-            [
-                "--workspace",
-                str(session.workspace),
-                "--socket",
-                str(session.sockets / "robot.sock"),
-                "--channel-fd",
-                str(child.fileno()),
-                "--interrupt-fd",
-                str(interrupted.fileno()),
-                "--enabled",
-                served,
-                "--max-images",
-                str(self.code["max_images_per_cell"]),
-            ],
-            sandbox.Launch(
-                session.workspace,
-                session.sockets,
-                self.code["sandbox_memory_mb"],
-                self.code["sandbox_file_mb"],
-            ),
+    async def _launch(self) -> NamespaceProcess:
+        """Start a kernel in the workspace and wait until it listens on its socket."""
+        assert self._workspace is not None
+        path = self._workspace.root / KERNEL_SOCKET
+        path.unlink(missing_ok=True)
+        clean = [f"{name}={value}" for name, value in workspace.kernel_env().items()]
+        kernel = f"{workspace.KERNEL_DIR}/kernel.py"
+        env = shutil.which("env") or "/usr/bin/env"
+        process = await self._workspace.launch(
+            [env, "-i", *clean, sys.executable, "-I", kernel, "serve"]
         )
-        try:
-            process = await asyncio.to_thread(_spawn, argv, session, [child, interrupted])
-        except BaseException:
-            parent.close()
-            interrupts.close()
-            raise
-        finally:
-            child.close()
-            interrupted.close()
-        reader, writer = await asyncio.open_unix_connection(sock=parent)
+        deadline = time.monotonic() + KERNEL_START_S
+        while not await _listening(path):
+            if process.returncode is not None or time.monotonic() > deadline:
+                await process.terminate()
+                log = await asyncio.to_thread(_read, self._workspace.root / ".rua/kernel.log")
+                raise ToolError(f"the kernel did not start: {log[-2000:] or 'no output'}")
+            await asyncio.sleep(0.05)
         self.kernels_started += 1
-        return _Kernel(process, reader, writer, interrupts)
+        return process
 
     async def _python(self, code: str, note: str | None = None) -> Content:
         await self.open_recording()
@@ -618,21 +593,26 @@ class CodeControl(DirectControl):
         session.count += 1
         self.cells_run += 1
         cell = session.active = _Cell(session.count)
-        output = session.workspace / "outputs" / f"{cell.number:03d}.txt"
+        assert self._workspace is not None
+        root = self._workspace.root
+        output = f"outputs/{cell.number:03d}.txt"
         ticks = len(self.recording.ticks)
         notices: list[str] = []
         if session.lost is not None:
             notices.append(session.lost)
             session.lost = None
         if session.kernel is None:
-            session.kernel = await self._launch(session)
+            session.kernel = await self._launch()
         kernel = session.kernel
         reply: dict[str, Any] | None = None
+        writer: asyncio.StreamWriter | None = None
         try:
-            await wire.asend(
-                kernel.writer, {"id": cell.number, "code": code, "output": str(output)}
+            with contextlib.suppress(OSError):
+                reader, writer = await asyncio.open_unix_connection(str(root / KERNEL_SOCKET))
+                await wire.asend(writer, {"id": cell.number, "code": code, "output": output})
+            reply, interrupted = (
+                await self._await_reply(reader, writer, cell) if writer else (None, False)
             )
-            reply, interrupted = await self._await_reply(kernel, cell)
             if interrupted:
                 notices.append(
                     f"The cell ran longer than {self.code['cell_timeout_s']:g} s and was "
@@ -650,18 +630,20 @@ class CodeControl(DirectControl):
                 )
         finally:
             session.active = None
+            if writer is not None:
+                writer.close()
             await self._cancel(cell)
             if reply is None:
-                kernel.kill()
+                await kernel.terminate()
                 session.kernel = None
-        return await self._reply(session, cell, reply, notices, output, ticks)
+        return await self._reply(cell, reply, notices, root / output, ticks)
 
     async def _await_reply(
-        self, kernel: _Kernel, cell: _Cell
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, cell: _Cell
     ) -> tuple[dict[str, Any] | None, bool]:
         """The kernel's answer and whether the cell timed out. ``None`` is a kernel that died or
         that did not stop when interrupted."""
-        waiting = asyncio.ensure_future(wire.arecv(kernel.reader))
+        waiting = asyncio.ensure_future(_answer(reader))
         deadline = time.monotonic() + self.code["cell_timeout_s"]
         beats = 0
         try:
@@ -675,7 +657,8 @@ class CodeControl(DirectControl):
                 beats += 1
                 await _heartbeat(f"the cell is still running ({beats * HEARTBEAT_S:.0f} s)")
             await self._cancel(cell)
-            kernel.interrupt()
+            with contextlib.suppress(OSError):
+                await wire.asend(writer, {"interrupt": True})
             done, _ = await asyncio.wait({waiting}, timeout=INTERRUPT_GRACE_S)
             return (waiting.result() if done else None), True
         finally:
@@ -691,7 +674,6 @@ class CodeControl(DirectControl):
 
     async def _reply(
         self,
-        session: _Session,
         cell: _Cell,
         reply: dict[str, Any] | None,
         notices: list[str],
@@ -718,7 +700,9 @@ class CodeControl(DirectControl):
         if text:
             content.append(TextContent(type="text", text=text))
         content.append(TextContent(type="text", text=json.dumps(await self._after(cell, ticks))))
-        saved = [(session.workspace / image["path"]).read_bytes() for image in reply["images"]]
+        assert self._workspace is not None
+        root = self._workspace.root
+        saved = [(root / image["path"]).read_bytes() for image in reply["images"]]
         fitted = await asyncio.to_thread(_fit, saved)
         for image, (data, size) in zip(reply["images"], fitted, strict=True):
             caption = f"image {image['path']}" + (
@@ -760,10 +744,9 @@ class CodeControl(DirectControl):
         return body
 
     async def _view_image(self, path: str) -> Content:
-        session = self._session
-        if session is None:
+        if self._session is None or self._workspace is None:
             raise ToolError("no episode is running")
-        root = session.workspace.resolve()
+        root = self._workspace.root
         target = (root / path).resolve()
         if not target.is_relative_to(root) or not target.is_file():
             raise ToolError(f"{path}: no such image in the working directory")
@@ -780,20 +763,33 @@ class CodeControl(DirectControl):
         ]
 
 
-def _spawn(
-    argv: list[str], session: _Session, inherited: list[socket.socket]
-) -> subprocess.Popen[bytes]:
-    with (session.private / "kernel.log").open("ab") as log:
-        return subprocess.Popen(
-            argv,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=log,
-            env=_clean_env(session.workspace),
-            cwd=session.workspace,
-            pass_fds=[sock.fileno() for sock in inherited],
-            start_new_session=True,
-        )
+def _empty(root: Path) -> None:
+    """Remove everything in ``root``, whatever modes an earlier episode left on it."""
+    for entry in root.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            for directory, _, _ in os.walk(entry):
+                with contextlib.suppress(OSError):
+                    Path(directory).chmod(0o700)
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+
+
+async def _listening(path: Path) -> bool:
+    try:
+        _, writer = await asyncio.open_unix_connection(str(path))
+    except OSError:
+        return False
+    writer.close()
+    return True
+
+
+async def _answer(reader: asyncio.StreamReader) -> dict[str, Any] | None:
+    """The kernel's reply, or ``None`` when the kernel closed the connection without one."""
+    try:
+        return await wire.arecv(reader)
+    except (ConnectionError, ValueError):
+        return None
 
 
 def _read(path: Path) -> str:
@@ -839,19 +835,6 @@ def _image(data: bytes) -> ImageContent:
 
 def _error(kind: str, reason: str, **extra: Any) -> dict[str, Any]:
     return {"error": {"kind": kind, "reason": reason, "extra": extra}}
-
-
-def _clean_env(workspace: Path) -> dict[str, str]:
-    """What a kernel inherits: no tokens or settings of the env, and the workspace as home."""
-    bin_dir = str(Path(sys.executable).parent)
-    return {
-        "PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin",
-        "HOME": str(workspace),
-        "TMPDIR": str(workspace),
-        "MPLCONFIGDIR": str(workspace / ".matplotlib"),
-        "LANG": "C.UTF-8",
-        "PYTHONUNBUFFERED": "1",
-    }
 
 
 async def _heartbeat(message: str) -> None:

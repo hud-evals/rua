@@ -1,0 +1,252 @@
+"""The agent's workspace: what a cell can no longer reach, that the work still gets done, and that
+nothing runs where the workspace cannot be isolated."""
+
+from __future__ import annotations
+
+import os
+import socket
+import threading
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from rua.code import control as code_control
+from rua.code import workspace
+
+from .code_rig import CodeWorld, cell, code_env, replies, workspace_file
+from .cube_sim import LIFT_TASK
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+@pytest.fixture
+def world() -> CodeWorld:
+    return CodeWorld()
+
+
+@pytest.fixture
+def listener() -> Iterator[tuple[int, list[int]]]:
+    """A TCP server on loopback, standing in for the bridge's port, and the connections it got."""
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    accepted: list[int] = []
+
+    def accept() -> None:
+        while True:
+            try:
+                connection, _ = server.accept()
+            except OSError:
+                return
+            accepted.append(1)
+            connection.close()
+
+    threading.Thread(target=accept, daemon=True).start()
+    yield server.getsockname()[1], accepted
+    server.close()
+
+
+CONNECT = (
+    "import socket\n"
+    "try:\n"
+    "    socket.create_connection(({host!r}, {port}), timeout=3).close()\n"
+    "    print('connected')\n"
+    "except OSError as exc:\n"
+    "    print('blocked:', exc)"
+)
+
+
+async def test_a_cell_cannot_reach_the_bridge_a_loopback_port_or_the_internet(
+    world: CodeWorld, tmp_path: Path, listener: tuple[int, list[int]]
+) -> None:
+    port, accepted = listener
+    socket.create_connection(("127.0.0.1", port), timeout=3).close()
+    async with code_env(world, tmp_path) as run:
+        robot = world.control._robot  # noqa: SLF001
+        assert robot is not None
+        bridge = robot.url.removeprefix("ws://").split("/")[0].rsplit(":", 1)
+        agent, _ = await run(
+            cell(CONNECT.format(host=bridge[0], port=int(bridge[1]))),
+            cell(CONNECT.format(host="127.0.0.1", port=port)),
+            cell(CONNECT.format(host="93.184.216.34", port=80)),
+        )
+
+    texts = [reply.text for reply in replies(agent)]
+    assert [text.startswith("blocked:") for text in texts] == [True, True, True]
+    assert len(accepted) == 1
+
+
+async def test_a_cell_cannot_read_the_interface_the_env_or_its_processes(
+    world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HUD_API_KEY", "secret-key")
+    monkeypatch.setenv("ROBOT_TOKEN", "secret-token")
+    grader = tmp_path / "grader.py"
+    grader.write_text("SECRET = 1")
+    interface = Path(code_control.__file__)
+    paths = (grader, interface, interface.parents[3] / "pyproject.toml")
+    cells = (
+        "import os\n"
+        f"print([os.path.exists(p) for p in {[str(path) for path in paths]!r}])\n"
+        "try:\n"
+        "    import rua.code.control\n"
+        "    print('imported')\n"
+        "except ImportError:\n"
+        "    print('no interface')\n"
+        f"print({os.getpid()} in [int(n) for n in os.listdir('/proc') if n.isdigit()])\n"
+        "print(sorted(os.environ))"
+    )
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell(cells))
+
+    seen = replies(agent)[0].text.splitlines()
+    assert seen[:3] == ["[False, False, False]", "no interface", "False"]
+    assert "HUD_API_KEY" not in seen[3] and "ROBOT_TOKEN" not in seen[3]
+
+
+async def test_a_cell_writes_the_workspace_and_a_private_tmp_and_nothing_else(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    write = (
+        "from pathlib import Path\n"
+        "Path('data.txt').write_text('kept')\n"
+        "failed = []\n"
+        "for target in ('/usr/x', '/etc/x', '/opt/rua/kernel.py', '/run/rua/x', '/proc/x'):\n"
+        "    try:\n"
+        "        open(target, 'w').write('x')\n"
+        "        failed.append(False)\n"
+        "    except OSError:\n"
+        "        failed.append(True)\n"
+        "print(failed)\n"
+        "_ = open('/tmp/rua-scratch', 'w').write('x')\n"
+        "import os\n"
+        "os.getcwd()"
+    )
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell(write), cell("print(open('data.txt').read())"))
+        kept = workspace_file(world, "data.txt").read_text()
+
+    first, second = replies(agent)
+    assert first.text == "[True, True, True, True, True]\nOut: '/workspace'"
+    assert second.text == "kept"
+    assert kept == "kept"
+    assert not os.path.exists("/tmp/rua-scratch")  # noqa: ASYNC240
+
+
+async def test_a_cell_that_allocates_past_the_memory_cap_fails_and_the_next_cell_runs(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path, settings={"kernel_memory_mb": 512}) as run:
+        agent, _ = await run(
+            cell("kept = 3\nblock = bytearray(2 * 1024**3)\nprint('allocated')"),
+            cell("import numpy as np\nnp.ones(300 * 2**20)"),
+            cell("kept"),
+            cell("robot.observe().step"),
+        )
+
+    first, second, third, fourth = replies(agent)
+    assert "MemoryError" in first.text and "allocated" not in first.text
+    assert "MemoryError" in second.text
+    assert third.text == "Out: 3"
+    assert fourth.text == "Out: 0"
+    assert world.results[0]["kernels_started"] == 1
+
+
+async def test_a_cell_cannot_write_a_file_past_the_size_cap_or_lift_it(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    lift = (
+        "import resource\n"
+        "try:\n"
+        "    resource.setrlimit(resource.RLIMIT_FSIZE, (resource.RLIM_INFINITY,) * 2)\n"
+        "    print('lifted')\n"
+        "except (ValueError, OSError) as exc:\n"
+        "    print('held:', type(exc).__name__)"
+    )
+    async with code_env(world, tmp_path, settings={"kernel_file_mb": 1}) as run:
+        agent, _ = await run(
+            cell("open('big.bin', 'wb').write(bytes(3 * 2**20))"),
+            cell("open('small.bin', 'wb').write(bytes(2**19))"),
+            cell(lift),
+        )
+
+    first, second, third = replies(agent)
+    assert "File too large" in first.text
+    assert second.text == "Out: 524288"
+    assert third.text == "held: ValueError"
+
+
+async def test_robot_move_works_from_the_workspace_and_the_sim_grades_it(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path, task=LIFT_TASK) as run:
+        agent, trace = await run(
+            cell("import os\nos.getpid() < 100"),
+            cell(
+                "robot.move([{'t': 3.0, 'arm': {'x': 0.35, 'y': 0.0, 'z': 0.15, "
+                "'roll': 180, 'pitch': 0, 'yaw': 0}, 'gripper': 0.0}])"
+            ),
+            cell(
+                "robot.move([{'t': 2.0, 'arm': {'z': 0.02}}])\n"
+                "robot.move([{'t': 1.0, 'gripper': 1.0}])\n"
+                "robot.move([{'t': 2.0, 'arm': {'z': 0.12}}])"
+            ),
+        )
+
+    first, second, third = replies(agent)
+    assert first.text == "Out: True"
+    assert (second.body["steps"], third.body["steps"]) == (45, 75)
+    assert trace.reward == 1.0
+
+
+async def test_a_process_a_cell_leaves_running_ends_with_the_episode(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    beat = "import time\nwhile True:\n    open('beat', 'a').write('x')\n    time.sleep(0.05)"
+    spawn = (
+        "import subprocess, sys\n"
+        f"subprocess.Popen([sys.executable, '-c', {beat!r}], start_new_session=True).pid > 0"
+    )
+    async with code_env(world, tmp_path) as run:
+        first, _ = await run(
+            cell(spawn), cell("import os, time\ntime.sleep(0.5)\nos.path.exists('beat')")
+        )
+        second, _ = await run(cell("import os, time\ntime.sleep(0.5)\nos.path.exists('beat')"))
+
+    assert [reply.text for reply in replies(first)] == ["Out: True", "Out: True"]
+    assert replies(second)[0].text == "Out: False"
+
+
+async def test_the_env_does_not_start_where_the_workspace_cannot_be_isolated(
+    world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hud.environment.workspace.usable_bwrap", lambda: None)
+    with pytest.raises(RuntimeError, match="isolation was required but bwrap cannot sandbox"):
+        async with code_env(world, tmp_path) as run:
+            await run(cell("1"))
+    assert world.results == []
+
+
+async def test_the_env_package_is_hidden_when_the_prefix_that_holds_it_is_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prefix = tmp_path / "prefix"
+    (prefix / "pkg").mkdir(parents=True)
+    (prefix / "pkg" / "secret.py").write_text("SECRET = 1")
+    (prefix / "other.py").write_text("OTHER = 1")
+    monkeypatch.setattr(workspace, "_prefixes", lambda: [prefix])
+    (tmp_path / "run").mkdir()
+    ws = workspace.build(tmp_path / "root", tmp_path / "run", [prefix / "pkg"])
+    await ws.start()
+    try:
+        listed = [
+            (await ws.run(["/usr/bin/ls", str(path)])).stdout.decode()
+            for path in (prefix, prefix / "pkg")
+        ]
+    finally:
+        await ws.stop()
+
+    assert listed[0].split() == ["other.py", "pkg"]
+    assert listed[1] == ""

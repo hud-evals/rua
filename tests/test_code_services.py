@@ -13,7 +13,7 @@ from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings
 from rua.code.services import add_learned_depth
 from rua.code.settings import served_services
 
-from .code_rig import CodeWorld, cell, code_env, replies
+from .code_rig import CodeWorld, cell, code_env, replies, workspace_file
 from .cube_sim import cube_embodiment
 from .fake_services import Behaviour, FakeServices, expected_depth
 from .test_code_cells import REACH
@@ -217,6 +217,7 @@ async def test_learned_depth_fills_a_camera_with_none_and_marks_it_learned(
             ),
             cell("robot.observe()\nlen(robot.observe().cameras)"),
         )
+        got = np.load(workspace_file(world, "depth.npy"))
 
     first, second = replies(agent)
     cameras = int(first.text.splitlines()[-1].removeprefix("Out: "))
@@ -224,7 +225,6 @@ async def test_learned_depth_fills_a_camera_with_none_and_marks_it_learned(
     assert len(lines) == cameras >= 1
     for line in lines:
         assert " float32 True learned 0.5 " in line
-    got = np.load(tmp_path / "workspaces" / "episode-001" / "depth.npy")
     assert np.array_equal(got, expected_depth(*got.shape))
     assert fake.count("depth") == cameras
     assert second.text == f"Out: {cameras}"

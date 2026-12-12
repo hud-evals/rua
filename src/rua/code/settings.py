@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from rua.direct.settings import SETTINGS, Settings, read_settings, resolve
@@ -10,12 +10,9 @@ from rua.direct.settings import SETTINGS, Settings, read_settings, resolve
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-SandboxMode = Literal["auto", "bwrap", "none"]
-
 CODE_SETTINGS: Settings = {
-    "sandbox": "auto",
-    "sandbox_memory_mb": 4096,
-    "sandbox_file_mb": 1024,
+    "kernel_memory_mb": 4096,
+    "kernel_file_mb": 1024,
     "cell_timeout_s": 300.0,
     "output_chars": 20000,
     "max_images_per_cell": 8,
@@ -82,9 +79,9 @@ def _check(settings: Settings) -> None:
         raise ValueError(
             f"setting 'cell_timeout_s' must be positive, got {settings['cell_timeout_s']}"
         )
-    if settings["sandbox_memory_mb"] < 64 or settings["sandbox_file_mb"] < 1:
+    if settings["kernel_memory_mb"] < 64 or settings["kernel_file_mb"] < 1:
         raise ValueError(
-            "settings 'sandbox_memory_mb' must be at least 64 and 'sandbox_file_mb' at least 1"
+            "settings 'kernel_memory_mb' must be at least 64 and 'kernel_file_mb' at least 1"
         )
     if settings["output_chars"] < 1 or settings["max_images_per_cell"] < 0:
         raise ValueError(

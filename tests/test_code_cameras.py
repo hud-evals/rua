@@ -10,7 +10,7 @@ import pytest
 
 from rua.code.cameras import observed_cameras
 
-from .code_rig import CodeWorld, cell, code_env, replies
+from .code_rig import CodeWorld, cell, code_env, replies, workspace_file
 from .cube_sim import CUBE_HALF
 
 if TYPE_CHECKING:
@@ -90,14 +90,14 @@ async def test_the_cube_projects_onto_its_pixels_in_both_cameras_after_the_arm_m
     async with code_env(world, tmp_path, calibrated=True) as run:
         agent, _ = await run(cell(SAVE), cell(f"robot.move({HOVER!r})"), cell(SAVE))
         cube = cube_of(world)
+        front, wrist = (np.load(workspace_file(world, f"{c}.npy")) for c in ("front", "wrist"))
 
     first, last = (json.loads(replies(agent)[i].text) for i in (0, 2))
-    folder = tmp_path / "workspaces" / "episode-001"
     assert last["wrist"]["pose"] != first["wrist"]["pose"]
     assert last["front"]["pose"] == first["front"]["pose"]
     assert {c["frame"] for c in (*first.values(), *last.values())} == {"base"}
-    check_lands_on_cube(last["front"], np.load(folder / "front.npy"), cube, 2.0)
-    check_lands_on_cube(last["wrist"], np.load(folder / "wrist.npy"), cube, 2.0)
+    check_lands_on_cube(last["front"], front, cube, 2.0)
+    check_lands_on_cube(last["wrist"], wrist, cube, 2.0)
 
 
 async def test_the_front_camera_projects_the_cube_before_any_move(
@@ -106,10 +106,10 @@ async def test_the_front_camera_projects_the_cube_before_any_move(
     async with code_env(world, tmp_path, calibrated=True) as run:
         agent, _ = await run(cell(SAVE))
         cube = cube_of(world)
+        front = np.load(workspace_file(world, "front.npy"))
 
     saw = json.loads(replies(agent)[0].text)
-    folder = tmp_path / "workspaces" / "episode-001"
-    check_lands_on_cube(saw["front"], np.load(folder / "front.npy"), cube, 2.0)
+    check_lands_on_cube(saw["front"], front, cube, 2.0)
 
 
 async def test_an_env_with_no_calibration_gives_none_for_each_field(

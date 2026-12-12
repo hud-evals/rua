@@ -12,10 +12,9 @@ import pytest
 from fastmcp import FastMCP
 from PIL import Image
 
-from rua.code import sandbox
 from rua.direct import control as direct
 
-from .code_rig import CodeWorld, cell, code_env, replies
+from .code_rig import CodeWorld, cell, code_env, replies, workspace_file
 from .cube_sim import LIFT_TASK, cube_embodiment
 from .rig import World, drive
 from .sims import move
@@ -59,6 +58,8 @@ async def test_a_new_episode_has_an_empty_namespace_and_workspace(
 ) -> None:
     async with code_env(world, tmp_path) as run:
         await run(cell("height = 0.2\nopen('notes.txt', 'w').write('kept')"))
+        assert world.control.workspace is not None
+        assert (world.control.workspace / "notes.txt").read_text() == "kept"
         agent, _ = await run(
             cell("print('height' in globals())\nimport os\nsorted(os.listdir('.'))")
         )
@@ -66,15 +67,13 @@ async def test_a_new_episode_has_an_empty_namespace_and_workspace(
     out = replies(agent)[0].text
     assert out.startswith("False\n")
     assert "notes.txt" not in out
-    assert (tmp_path / "workspaces" / "episode-001" / "notes.txt").read_text() == "kept"
-    assert not (tmp_path / "workspaces" / "episode-002" / "notes.txt").exists()
 
 
 async def test_observe_has_no_privileged_key_and_no_env_secret_reaches_the_kernel(
     world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HUD_API_KEY", "secret-key")
-    monkeypatch.setenv("RUA_CC_SANDBOX", "none")
+    monkeypatch.setenv("RUA_CC_CELL_TIMEOUT_S", "300")
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(
             cell(
@@ -92,7 +91,7 @@ async def test_observe_has_no_privileged_key_and_no_env_secret_reaches_the_kerne
     assert seen["cameras"] == ["front", "wrist"]
     assert (seen["step"], seen["t"], seen["shape"], seen["depth"]) == (0, 0.0, [256, 256, 3], True)
     assert seen["fields"] == ["cameras", "ended", "state", "step", "t"]
-    assert not {"HUD_API_KEY", "RUA_CC_SANDBOX"} & set(seen["env"])
+    assert not {"HUD_API_KEY", "RUA_CC_CELL_TIMEOUT_S"} & set(seen["env"])
     assert "privileged" not in replies(agent)[0].text and "cube" not in replies(agent)[0].text
 
 
@@ -268,12 +267,13 @@ async def test_long_output_is_cut_and_the_file_holds_the_full_text(
 ) -> None:
     async with code_env(world, tmp_path, settings={"output_chars": 200}) as run:
         agent, _ = await run(cell("print('a' * 500 + 'END')"))
+        full = workspace_file(world, "outputs/001.txt").read_text()
 
     text = replies(agent)[0].text
     assert len(text) < 300
     assert text.startswith("a" * 100) and text.endswith("END")
     assert "characters cut. The full text is in outputs/001.txt" in text
-    assert (tmp_path / "workspaces/episode-001/outputs/001.txt").read_text() == "a" * 500 + "END"
+    assert full == "a" * 500 + "END"
 
 
 async def test_an_error_shows_only_the_cells_own_frames(world: CodeWorld, tmp_path: Path) -> None:
@@ -310,6 +310,7 @@ async def test_show_saves_an_image_and_the_reply_carries_it_after_a_caption(
             ("view_image", {"path": "images/002.png"}),
             ("view_image", {"path": "../escape.png"}),
         )
+        saved_third = workspace_file(world, "images/003.png").exists()
 
     out = replies(agent)[0]
     assert "Out: ['images/001.png', 'images/002.png', 'images/003.png']" in out.text
@@ -319,7 +320,7 @@ async def test_show_saves_an_image_and_the_reply_carries_it_after_a_caption(
         "image images/002.png",
     ]
     assert out.images[0][1].shape == (256, 256, 3)
-    assert (tmp_path / "workspaces/episode-001/images/003.png").exists()
+    assert saved_third
     again = replies(agent)[1]
     assert again.images[0][1].shape == (256, 256, 3)
     assert agent.results[2].isError
@@ -360,12 +361,6 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
     assert [caption for caption, _ in first.images] == ["image images/001.png: before"]
     assert (second.body["steps"], third.body["steps"]) == (45, 75)
     assert trace.reward == 1.0
-    failure = sandbox.unavailable()
-    ran_under = (
-        {"sandbox": "bwrap"}
-        if failure is None
-        else {"sandbox": "none", "sandbox_fallback": failure}
-    )
     [result] = world.results
     assert result["measure"]["value"] >= result["measure"]["bar"]
     assert world.results == [
@@ -374,7 +369,6 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
             "success": True,
             "measure": result["measure"],
             "done_reason": None,
-            **ran_under,
             "cells": 3,
             "kernels_started": 1,
             "robot_calls": {"total": 5, "most_in_one_cell": 3, "rejected": 0, "uncorrected": 0},
@@ -403,12 +397,12 @@ async def test_images_too_big_for_one_reply_are_shown_smaller_and_saved_whole(
     big = "np.random.default_rng(0).integers(0, 255, (1200, 1200, 3), dtype=np.uint8)"
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(cell(f"show({big}, 'noise')"))
+        saved = Image.open(workspace_file(world, "images/001.png"))
 
     out = replies(agent)[0]
     sent = out.images[0][1].shape
     assert sent[0] < 1200
     assert f"shown at {sent[1]}x{sent[0]}; the saved file is larger" in "\n".join(out.texts)
-    saved = Image.open(tmp_path / "workspaces/episode-001/images/001.png")
     assert saved.size == (1200, 1200)
 
 

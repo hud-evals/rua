@@ -23,7 +23,6 @@ CodeControl(
     cameras: CameraSource | None = None,
     robot: str = "robot",
     name: str = "control",
-    workspace_root: Path | None = None,
 )
 ```
 
@@ -36,16 +35,15 @@ CodeControl(
 | `cameras` | A function that gives the cameras' calibration. See [cameras](#cameras). Default: none, so `K`, `pose` and `depth` are `None`. |
 | `robot` | The name of the `robot` capability to control. Default `robot`. |
 | `name` | The name of the MCP capability it serves. Default `control`. |
-| `workspace_root` | A folder that keeps each episode's workspace as `episode-001`, `episode-002` and so on. Default: a temporary folder that is deleted when the episode ends. |
 
 | Member | Description |
 |--------|-------------|
 | `attach(endpoint) -> CodeControl` | Serve beside the robot wire, as `DirectControl.attach` does. After it, `endpoint.capabilities()` has `control`. |
 | `result_extra() -> dict` | What an episode result records. See [the episode result](#the-episode-result). |
-| `workspace` | The running episode's workspace, or `None`. |
+| `workspace` | The [workspace](#the-workspace)'s directory on the env's side, or `None` before the control starts. |
 | `code` | Every setting in use, as `read_code_settings` resolves it. |
 
-An episode starts with the endpoint's `reset` and ends with its `result`. Each episode gets its own kernel and an empty workspace, and the kernel starts with the first `python` call.
+An episode starts with the endpoint's `reset` and ends with its `result`. Each episode gets its own kernel and an empty [workspace](#the-workspace), and the kernel starts with the first `python` call. Starting the control raises where the workspace cannot be isolated.
 
 ## Tools
 
@@ -88,7 +86,7 @@ The kernel is a Python process that lives for one episode. Names, imports, threa
 | `np` | numpy. |
 | `show(image, caption=None)` | Saves an image and puts it in the reply. |
 
-The agent may import anything installed in the env's Python. The kernel starts with a cleaned environment: `PATH`, `HOME`, `TMPDIR`, `MPLCONFIGDIR`, `LANG` and `PYTHONUNBUFFERED`, and none of the env's variables, so a token in the env's environment does not reach it.
+The agent may import anything installed in the env's Python. The kernel starts with a cleaned environment: `PATH`, `HOME`, `MPLCONFIGDIR`, `LANG` and `PYTHONUNBUFFERED`, and none of the env's variables, so a token in the env's environment does not reach it.
 
 The workspace holds `MANUAL.md`, which documents every call the settings serve (the overview carries the same text), an `images/` folder, and an `outputs/` folder.
 
@@ -283,7 +281,7 @@ With `hybrid` on, the `move` tool is served beside `python`, and `overview` tell
 
 ### Timeouts
 
-A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`, which the control asks for over a socket so it works under a sandbox. If the kernel stops within 5 s, the namespace survives and the reply says so. If it does not, the kernel is killed, the reply says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled. While a cell runs, the server sends a progress message every 60 s, so a long cell does not look like a dead connection to the client.
+A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`, which the control asks for over the kernel's socket. If the kernel stops within 5 s, the namespace survives and the reply says so. If it does not, the kernel is killed, the reply says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled. While a cell runs, the server sends a progress message every 60 s, so a long cell does not look like a dead connection to the client.
 
 ## Settings
 
@@ -296,9 +294,8 @@ Each setting is its value in `overrides`, else its variable in `environ` (the pr
 | Setting | Default | Description |
 |------|---------|-------------|
 | Direct control's | `SETTINGS` | Direct control's [settings](/reference/direct-control#settings), used unchanged. `notes` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's reply carries no frames of a move, and `observe` on raises a `ValueError` for the same reason. |
-| `sandbox` | `auto` | How the kernel is launched: `auto`, `bwrap` or `none`. See [the sandbox](#the-sandbox). |
-| `sandbox_memory_mb` | 4096 | The most memory the kernel may use under `bwrap`, in MB. At least 64. |
-| `sandbox_file_mb` | 1024 | The largest file the kernel may write under `bwrap`, in MB. At least 1. |
+| `kernel_memory_mb` | 4096 | The most memory the kernel may use, in MB. At least 64. |
+| `kernel_file_mb` | 1024 | The largest file the kernel may write, in MB. At least 1. |
 | `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Must be positive. |
 | `output_chars` | 20000 | Characters of text a reply keeps before the middle is cut. At least 1. |
 | `max_images_per_cell` | 8 | Images a reply shows per cell. 0 shows none. |
@@ -309,24 +306,18 @@ Each setting is its value in `overrides`, else its variable in `environ` (the pr
 | `service_timeout_s` | 60 | Seconds one service call may take, retries included. Must be positive. |
 | `service_retries` | 2 | Extra tries after a failed service call. At least 0. |
 
-### The sandbox
+### The workspace
 
-The kernel runs in one of two modes.
+The kernel runs in the agent's workspace, a HUD `Workspace` under [bubblewrap](https://github.com/containers/bubblewrap) that `CodeControl` starts with its server and stops with it. Inside, a process sees:
 
-| Mode | The kernel |
-|------|------------|
-| `bwrap` | Runs under [bubblewrap](https://github.com/containers/bubblewrap). Its root is read-only and holds only the system directories and the Python prefix. It sees the four files of the kernel, a private `/tmp`, its workspace, which is writable, and the directory of the request socket. It shares no network, process list or IPC with the env, so it cannot reach the robot's ports or the internet, read the env's files or signal another process. The env's own `rua` package is hidden when it is installed inside the prefix. |
-| `none` | Runs as a plain child process of the env's container, with the cleaned environment only. Code in a cell can read the env's files and reach the robot's loopback ports. The container is the only isolation. |
+- `/workspace`, writable. It is the working directory and `HOME`, and it starts each episode empty but for `MANUAL.md`.
+- The system directories and the Python prefix, read-only. The `rua` package and the embodiment's package are hidden when the prefix holds them.
+- The kernel's four files at `/opt/rua`, and the robot's socket and the kernel's settings at `/run/rua`, read-only.
+- A private `/tmp`.
 
-Under `bwrap` the kernel also caps itself with hard limits: `sandbox_memory_mb` of data, so an allocation past it raises `MemoryError` in the cell, and `sandbox_file_mb` for any one file written. Core dumps are off. A cell cannot lift the limits.
+It has its own network and process list, so it cannot reach the bridge, the env's ports or the internet, or signal a process of the env. The model services are reached through the control, so the kernel needs no network for them. The kernel caps itself with hard limits: `kernel_memory_mb` of data, so an allocation past it raises `MemoryError` in the cell, and `kernel_file_mb` for any one file. Core dumps are off. A cell cannot lift the limits. When an episode ends, every process left in the workspace is stopped.
 
-The `sandbox` setting picks the mode:
-
-- `none` always runs as `none`.
-- `bwrap` runs under bubblewrap, or raises a `RuntimeError` when `CodeControl` is built, with the reason it cannot launch.
-- `auto` runs a short probe launch, with a 10 s limit, and takes `bwrap` when it works and `none` when it does not.
-
-Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's default seccomp profile refuses both, and so does gVisor, which is how containers run on Modal. There `auto` runs as `none`. The model services of the env are reached through the control, so the kernel needs no network for them. The mode that ran, and why `auto` fell back, are in [the episode result](#the-episode-result).
+Where bubblewrap cannot isolate the workspace, the env does not start: `CodeControl` raises a `RuntimeError` that says why. Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's default seccomp profile refuses both, and so does gVisor, which is how HUD runs plain images on Modal. `control.workspace` is the workspace's directory on the env's side. It keeps the last episode's files until the next episode starts.
 
 ## The episode result
 
@@ -334,8 +325,6 @@ Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's 
 
 | Key | Description |
 |-----|-------------|
-| `sandbox` | The mode that ran: `bwrap` or `none`. |
-| `sandbox_fallback` | Why `auto` ran as `none`, such as `bubblewrap (bwrap) is not installed`. Only there when it did. |
 | `cells` | Cells run. |
 | `kernels_started` | Kernels started. More than 1 means a kernel was killed or exited. |
 | `move_tool_calls` | Calls of the `move` tool. Only there when `hybrid` is on. |

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings, sandbox
+from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings
 from rua.code.agent import overview as code_overview
 from rua.direct import SETTINGS, overview
 from rua.direct.rotation import GIMBAL_LOCK
@@ -23,9 +23,8 @@ if TYPE_CHECKING:
 def test_the_defaults_are_the_plans() -> None:
     assert read_code_settings({}, {}) == {
         **SETTINGS,
-        "sandbox": "auto",
-        "sandbox_memory_mb": 4096,
-        "sandbox_file_mb": 1024,
+        "kernel_memory_mb": 4096,
+        "kernel_file_mb": 1024,
         "cell_timeout_s": 300.0,
         "output_chars": 20000,
         "max_images_per_cell": 8,
@@ -48,7 +47,7 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
         {
             "RUA_CC_CELL_TIMEOUT_S": "90",
             "RUA_CC_OUTPUT_CHARS": "5000",
-            "RUA_CC_SANDBOX": "none",
+            "RUA_CC_KERNEL_FILE_MB": "64",
             "RUA_DC_SETTLE": "1",
             "RUA_CP_CELL_TIMEOUT_S": "1",
         },
@@ -56,22 +55,23 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
 
     assert settings["cell_timeout_s"] == 90.0
     assert settings["output_chars"] == 5000
-    assert settings["sandbox"] == "none"
+    assert settings["kernel_file_mb"] == 64
     assert settings["settle"] is True
 
 
 def test_an_override_wins_over_its_variable_and_an_unknown_name_is_refused() -> None:
-    assert read_code_settings({"sandbox": "none"}, {"RUA_CC_SANDBOX": "bwrap"})["sandbox"] == "none"
-    with pytest.raises(ValueError, match="unknown setting 'sandboxx'"):
-        read_code_settings({"sandboxx": "none"}, {})
-    with pytest.raises(ValueError, match="RUA_CC_SANDBOXX is not a setting"):
-        read_code_settings({}, {"RUA_CC_SANDBOXX": "none"})
+    chosen = read_code_settings({"output_chars": 10}, {"RUA_CC_OUTPUT_CHARS": "20"})
+    assert chosen["output_chars"] == 10
+    with pytest.raises(ValueError, match="unknown setting 'sandbox'"):
+        read_code_settings({"sandbox": "none"}, {})
+    with pytest.raises(ValueError, match="RUA_CC_SANDBOX is not a setting"):
+        read_code_settings({}, {"RUA_CC_SANDBOX": "none"})
 
 
 @pytest.mark.parametrize(
     ("variable", "value", "message"),
     [
-        ("RUA_CC_SANDBOX", "docker", r"RUA_CC_SANDBOX='docker'"),
+        ("RUA_CC_KERNEL_MEMORY_MB", "lots", r"RUA_CC_KERNEL_MEMORY_MB='lots'"),
         ("RUA_CC_CELL_TIMEOUT_S", "0", r"setting 'cell_timeout_s' must be positive, got 0.0"),
         ("RUA_CC_OUTPUT_CHARS", "many", r"RUA_CC_OUTPUT_CHARS='many'"),
     ],
@@ -86,11 +86,6 @@ def test_code_control_refuses_observed_moments_it_cannot_show() -> None:
         read_code_settings({}, {"RUA_DC_OBSERVE": "1"})
     with pytest.raises(ValueError, match="unset RUA_DC_OBSERVE for"):
         CodeControl(cube_embodiment(), settings={"observe": True})
-
-
-def test_none_always_runs_as_none_and_auto_runs_as_what_resolves() -> None:
-    assert CodeControl(cube_embodiment(), settings={"sandbox": "none"}).sandbox_mode == "none"
-    assert CodeControl(cube_embodiment()).sandbox_mode == sandbox.resolve("auto")
 
 
 def test_core_serves_three_requests_and_the_manual_has_its_basics() -> None:

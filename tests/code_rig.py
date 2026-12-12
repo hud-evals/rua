@@ -89,6 +89,12 @@ class Reply:
         raise AssertionError(f"no JSON body in {self.texts}")
 
 
+def workspace_file(world: CodeWorld, path: str) -> Path:
+    """``path`` in the workspace of the episode that is running."""
+    assert world.control is not None and world.control.workspace is not None
+    return world.control.workspace / path
+
+
 def replies(agent: ScriptedLLM) -> list[Reply]:
     found = []
     for result in agent.results:
@@ -182,7 +188,6 @@ async def code_env(
         cube_embodiment(reference),
         settings={"rotation": "euler", **(settings or {})},
         cameras=cameras,
-        workspace_root=tmp_path / "workspaces",
     )
     async with sim_env(cube_sim(tmp_path, make, reference=reference), "arm", control=control) as (
         env,

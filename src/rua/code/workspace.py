@@ -1,0 +1,105 @@
+"""The agent's workspace: a HUD ``Workspace`` that the episode's kernel runs in.
+
+Inside, under bubblewrap, a process sees ``/workspace``, writable; the system directories and the
+Python prefix, read-only, with the env's own packages hidden; the four kernel files at
+``/opt/rua``; and the robot's socket and the kernel's settings at ``/run/rua``. It has a network
+and a process list of its own, so it cannot reach the bridge or the internet, or signal any
+process of the env. Where bubblewrap cannot run, the workspace does not start, and so neither
+does the env.
+
+Bubblewrap needs unprivileged user namespaces and a mountable ``/proc``. Docker's default seccomp
+profile refuses both, and so does gVisor, which is how HUD runs plain images on Modal.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from hud.environment.workspace import DEFAULT_SYSTEM_MOUNTS, Mount, Workspace
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+HERE = Path(__file__).parent
+KERNEL_FILES = ("kernel.py", "helpers.py", "robot.py", "wire.py")
+KERNEL_DIR = "/opt/rua"
+RUN_DIR = "/run/rua"
+GUEST = "/workspace"
+
+
+def build(root: Path, run: Path, hidden: Iterable[Path] = ()) -> Workspace:
+    """A workspace on ``root`` with the kernel files and ``run`` mounted, and each directory of
+    ``hidden`` that the Python prefix would show replaced by an empty one."""
+    mounts = [
+        Mount("ro", src=str(HERE / name), dst=f"{KERNEL_DIR}/{name}") for name in KERNEL_FILES
+    ]
+    mounts.append(Mount("ro", src=str(run), dst=RUN_DIR))
+    mounts += _python([_package("rua"), *hidden])
+    return Workspace(root, mounts=mounts, network=False, require_isolation=True)
+
+
+def kernel_env() -> dict[str, str]:
+    """What the kernel runs with: no tokens or settings of the env, and the workspace as home."""
+    return {
+        "PATH": f"{Path(sys.executable).parent}:/usr/local/bin:/usr/bin:/bin",
+        "HOME": GUEST,
+        "MPLCONFIGDIR": f"{GUEST}/.matplotlib",
+        "LANG": "C.UTF-8",
+        "PYTHONUNBUFFERED": "1",
+    }
+
+
+def package_of(module: str) -> Path | None:
+    """The directory of ``module``'s top-level package, or ``None`` for a lone module."""
+    try:
+        return _package(module.partition(".")[0])
+    except (ImportError, TypeError):
+        return None
+
+
+def _package(name: str) -> Path:
+    found = sys.modules.get(name) or __import__(name)
+    return Path(found.__file__).resolve().parent  # type: ignore[arg-type]
+
+
+def _python(hidden: Iterable[Path]) -> list[Mount]:
+    """The interpreter's prefixes the system mounts miss, read-only, and ``hidden`` emptied."""
+    bound = [
+        Path(mount.src).resolve() for mount in DEFAULT_SYSTEM_MOUNTS if mount.kind in ("ro", "rw")
+    ]
+    mounts = []
+    for prefix in _prefixes():
+        if not any(prefix.is_relative_to(root) for root in bound):
+            mounts.append(Mount("ro", src=str(prefix), dst=str(prefix)))
+            bound.append(prefix)
+    mounts += [
+        Mount("symlink", src=os.readlink(link), dst=str(link))
+        for link in _links(Path(sys.executable))
+        if not any(link.is_relative_to(root) for root in bound)
+    ]
+    mounts += [
+        Mount("tmpfs", dst=str(path))
+        for path in hidden
+        if path.is_dir() and any(path.is_relative_to(root) for root in bound)
+    ]
+    return mounts
+
+
+def _prefixes() -> list[Path]:
+    """The interpreter's prefixes, outermost first so that a nested one is not bound twice."""
+    found = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
+    found.add(Path(sys.executable).resolve().parent.parent)
+    ordered = sorted(found, key=lambda path: len(path.parts))
+    return [p for i, p in enumerate(ordered) if not any(p.is_relative_to(q) for q in ordered[:i])]
+
+
+def _links(path: Path) -> list[Path]:
+    """Every symlink on the way from ``path`` to its real file, outermost first."""
+    for link in (*reversed(path.parents), path):
+        if link.is_symlink():
+            target = Path(os.path.normpath(link.parent / os.readlink(link)))
+            return [link, *_links(target / path.relative_to(link))]
+    return []

@@ -35,7 +35,6 @@ _CHOICES = {
     "frame_unit": ("steps", "seconds"),
     "rotation": FORMATS,
     "overview_placement": ("user", "system"),
-    "sandbox": ("auto", "bwrap", "none"),
 }
 _WORDS = {"1": True, "true": True, "yes": True, "on": True}
 _WORDS |= {"0": False, "false": False, "no": False, "off": False}
