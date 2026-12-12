@@ -166,29 +166,23 @@ def _least_seconds(reason: str | None) -> float | None:
 
 
 @dataclass
-class _Cell:
-    """The cell that is running: its number and the requests it has in flight."""
-
-    number: int
-    requests: set[asyncio.Task[Any]] = field(default_factory=set)
-
-
-@dataclass
 class _Session:
     """One episode's request socket and kernel. The kernel is a process in the workspace,
-    stopped by closing its ``process``."""
+    stopped by closing its ``process``. ``turn`` lets one request at a time play, from any
+    process in the workspace, and ``requests`` are the ones in flight."""
 
     cells: asyncio.Lock = field(default_factory=asyncio.Lock)
+    turn: asyncio.Lock = field(default_factory=asyncio.Lock)
     server: asyncio.Server | None = None
     kernel: NamespaceProcess | None = None
-    active: _Cell | None = None
+    requests: set[asyncio.Task[Any]] = field(default_factory=set)
+    cell: int = 0  # the cell running, 0 for none
     count: int = 0
     lost: str | None = None  # why the last kernel is gone, told once in the next reply
 
     def close(self) -> None:
-        if self.active is not None:
-            for task in self.active.requests:
-                task.cancel()
+        for task in self.requests:
+            task.cancel()
         if self.server is not None:
             self.server.close()
 
@@ -395,20 +389,22 @@ class CodeControl(DirectControl):
         )
 
     async def _move_call(self, keyframes: list[dict[str, Any]], note: str | None = None) -> Content:
-        async with self._between_cells():
+        async with self._between_cells() as turn, turn:
             self.move_tool_calls += 1
             return await self._move(keyframes, note)
 
     async def _refuse_call(self, reason: str) -> Content:
-        async with self._between_cells():
+        async with self._between_cells() as turn, turn:
             self.move_tool_calls += 1
             return await self._refuse(reason)
 
     @contextlib.asynccontextmanager
-    async def _between_cells(self) -> AsyncIterator[None]:
-        """Hold the episode's turn: a ``move`` call starts only when no cell is running, and a
-        cell starts only when no ``move`` call is playing. Turns go in the order they asked."""
-        turn = (await self._open()).cells
+    async def _between_cells(self) -> AsyncIterator[asyncio.Lock]:
+        """Wait until no cell is running and give the lock that lets one request play at a time:
+        a ``move`` call starts only when no cell is running, and a cell starts only when no
+        ``move`` call is playing. Turns go in the order they asked."""
+        session = await self._open()
+        turn = session.cells
         acquiring = asyncio.ensure_future(turn.acquire())
         beats = 0
         try:
@@ -420,7 +416,7 @@ class CodeControl(DirectControl):
                 turn.release()
             raise
         try:
-            yield
+            yield session.turn
         finally:
             turn.release()
 
@@ -526,43 +522,49 @@ class CodeControl(DirectControl):
     async def _serve(
         self, session: _Session, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        task = asyncio.current_task()
+        """Answer one request. A client that hangs up first cancels it, and so stops a move."""
         try:
             message = await wire.arecv(reader)
-            if message is not None and task is not None:
-                await wire.asend(writer, await self._answer(session, message, task))
+            if message is None:
+                return
+            answer = asyncio.ensure_future(self._answer(session, message))
+            hangup = asyncio.ensure_future(reader.read(1))
+            session.requests.add(answer)
+            try:
+                await asyncio.wait({answer, hangup}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                session.requests.discard(answer)
+                hangup.cancel()
+                if not answer.done():
+                    answer.cancel()
+                    await asyncio.gather(answer, return_exceptions=True)
+            if not answer.cancelled():
+                await wire.asend(writer, answer.result())
         except (ConnectionError, ValueError):
             pass
         finally:
             writer.close()
 
-    async def _answer(
-        self, session: _Session, message: dict[str, Any], task: asyncio.Task[Any]
-    ) -> dict[str, Any]:
-        active = session.active
-        if active is None or message.get("cell") != active.number:
-            return _error(
-                "CellEnded", "no cell is running, so the robot takes no call from this thread"
-            )
+    async def _answer(self, session: _Session, message: dict[str, Any]) -> dict[str, Any]:
         request = REQUESTS.get(message.get("name", ""))
         if request is None or not request.enabled(self.code):
             return _error("MoveError", f"the robot has no request {message.get('name')!r}")
-        active.requests.add(task)
-        kind: str | None = None
-        try:
-            return {"value": await request.handler(self, message.get("args") or {})}
-        except wire.RequestError as exc:
-            kind = exc.kind
-            return _error(exc.kind, exc.reason, **exc.extra)
-        except asyncio.CancelledError:
-            kind = "Cancelled"
-            raise
-        except Exception as exc:
-            kind = "MoveError"
-            return _error("MoveError", f"{type(exc).__name__}: {exc}")
-        finally:
-            active.requests.discard(task)
-            self._calls.append((active.number, message["name"], kind))
+        async with session.turn:
+            cell = session.cell
+            kind: str | None = None
+            try:
+                return {"value": await request.handler(self, message.get("args") or {})}
+            except wire.RequestError as exc:
+                kind = exc.kind
+                return _error(exc.kind, exc.reason, **exc.extra)
+            except asyncio.CancelledError:
+                kind = "Cancelled"
+                raise
+            except Exception as exc:
+                kind = "MoveError"
+                return _error("MoveError", f"{type(exc).__name__}: {exc}")
+            finally:
+                self._calls.append((cell, message["name"], kind))
 
     async def _launch(self) -> NamespaceProcess:
         """Start a kernel in the workspace and wait until it listens on its socket."""
@@ -594,10 +596,10 @@ class CodeControl(DirectControl):
     async def _run_cell(self, session: _Session, code: str) -> Content:
         session.count += 1
         self.cells_run += 1
-        cell = session.active = _Cell(session.count)
+        cell = session.cell = session.count
         assert self._workspace is not None
         root = self._workspace.root
-        output = f"outputs/{cell.number:03d}.txt"
+        output = f"outputs/{cell:03d}.txt"
         ticks = len(self.recording.ticks)
         notices: list[str] = []
         if session.lost is not None:
@@ -611,9 +613,9 @@ class CodeControl(DirectControl):
         try:
             with contextlib.suppress(OSError):
                 reader, writer = await asyncio.open_unix_connection(str(root / KERNEL_SOCKET))
-                await wire.asend(writer, {"id": cell.number, "code": code, "output": output})
+                await wire.asend(writer, {"id": cell, "code": code, "output": output})
             reply, interrupted = (
-                await self._await_reply(reader, writer, cell) if writer else (None, False)
+                await self._await_reply(reader, writer) if writer else (None, False)
             )
             if interrupted:
                 notices.append(
@@ -631,21 +633,21 @@ class CodeControl(DirectControl):
                     "cell starts a new kernel. Files in the working directory remain."
                 )
         finally:
-            session.active = None
+            session.cell = 0
             if writer is not None:
                 writer.close()
-            await self._cancel(cell)
             if reply is None:
                 await kernel.terminate()
                 session.kernel = None
-        return await self._reply(cell, reply, notices, root / output, ticks)
+        return await self._reply(reply, notices, root / output, ticks)
 
     async def _await_reply(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, cell: _Cell
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> tuple[dict[str, Any] | None, bool]:
         """The kernel's answer and whether the cell timed out. ``None`` is a kernel that died or
-        that did not stop when interrupted."""
-        waiting = asyncio.ensure_future(_answer(reader))
+        that did not stop when interrupted. An interrupted cell drops its robot call, which
+        cancels that request and so stops a move."""
+        waiting = asyncio.ensure_future(_kernel_reply(reader))
         deadline = time.monotonic() + self.code["cell_timeout_s"]
         beats = 0
         try:
@@ -658,7 +660,6 @@ class CodeControl(DirectControl):
                     return waiting.result(), False
                 beats += 1
                 await _heartbeat(f"the cell is still running ({beats * HEARTBEAT_S:.0f} s)")
-            await self._cancel(cell)
             with contextlib.suppress(OSError):
                 await wire.asend(writer, {"interrupt": True})
             done, _ = await asyncio.wait({waiting}, timeout=INTERRUPT_GRACE_S)
@@ -667,16 +668,8 @@ class CodeControl(DirectControl):
             if not waiting.done():
                 waiting.cancel()
 
-    async def _cancel(self, cell: _Cell) -> None:
-        tasks = list(cell.requests)
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-
     async def _reply(
         self,
-        cell: _Cell,
         reply: dict[str, Any] | None,
         notices: list[str],
         output: Path,
@@ -701,7 +694,7 @@ class CodeControl(DirectControl):
         content: Content = []
         if text:
             content.append(TextContent(type="text", text=text))
-        content.append(TextContent(type="text", text=json.dumps(await self._after(cell, ticks))))
+        content.append(TextContent(type="text", text=json.dumps(await self._after(ticks))))
         assert self._workspace is not None
         root = self._workspace.root
         saved = [(root / image["path"]).read_bytes() for image in reply["images"]]
@@ -728,7 +721,7 @@ class CodeControl(DirectControl):
             f"outputs/{output.name}]\n{text[len(text) - (limit - head) :]}"
         )
 
-    async def _after(self, cell: _Cell, ticks: int) -> dict[str, Any]:
+    async def _after(self, ticks: int) -> dict[str, Any]:
         """The JSON body that ends a reply: ticks and seconds played, and the robot's state."""
         played = len(self.recording.ticks) - ticks
         body: dict[str, Any] = {"elapsed_s": round(played / self._rate, 2), "steps": played}
@@ -786,7 +779,7 @@ async def _listening(path: Path) -> bool:
     return True
 
 
-async def _answer(reader: asyncio.StreamReader) -> dict[str, Any] | None:
+async def _kernel_reply(reader: asyncio.StreamReader) -> dict[str, Any] | None:
     """The kernel's reply, or ``None`` when the kernel closed the connection without one."""
     try:
         return await wire.arecv(reader)

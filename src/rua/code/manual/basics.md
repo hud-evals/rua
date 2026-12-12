@@ -36,8 +36,9 @@ except robot.Vetoed as veto:
     result = robot.move([{"t": veto.min_duration_s * 1.2, "arm": {"z": 0.3}}])
 ```
 
-`robot` accepts calls only while a cell is running. A thread a cell leaves behind cannot move
-the robot after the cell has ended.
+A script gets the same robot with `import rua; robot = rua.connect()`. The robot plays one call
+at a time, in the order they come. A call whose cell is interrupted, or whose script exits, stops
+its move.
 
 ## `show`
 

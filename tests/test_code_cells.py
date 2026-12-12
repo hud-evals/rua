@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -156,55 +155,84 @@ async def test_a_refused_and_a_vetoed_move_raise_with_the_tools_reason_and_play_
         assert f"whole call lasts at least {least:g} s" in reason
 
 
-LATE = """
-import threading, time
-late = {}
-
-def call_later(wait_for_file):
-    while not os.path.exists(wait_for_file):
-        time.sleep(0.05)
-    time.sleep(0.3)
-    try:
-        robot.move([{"t": 1.0, "arm": {"z": 0.2}}])
-        late["answer"] = "moved"
-    except robot.MoveError as error:
-        late["answer"] = f"{type(error).__name__}: {error.reason}"
-
-import os
-threading.Thread(target=call_later, args=("go",)).start()
-"""
+SLOW = [{"t": 10.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}}]
 
 
-async def test_a_robot_call_from_a_thread_after_its_cell_ended_is_rejected(
+SCRIPT = (
+    "import subprocess, sys\n"
+    "run = lambda code: subprocess.run([sys.executable, '-c', code], capture_output=True, "
+    "text=True).stdout.strip()\n"
+)
+
+
+async def test_a_script_in_the_workspace_drives_the_robot_with_rua_connect(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async def pause() -> None:
-        await asyncio.sleep(1.5)
-
+    script = (
+        "import rua\n"
+        "robot = rua.connect()\n"
+        "print(robot.observe().step, robot.move([{'t': 1.0, 'arm': {'z': 0.2}}]).steps)"
+    )
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(
-            cell(LATE),
-            cell("open('go', 'w').close()"),
-            pause,
-            cell("late"),
+            cell(SCRIPT + f"run({script!r})"),
+            cell("import rua\nrua.connect().observe().step"),
         )
 
-    answer = replies(agent)[2].text
-    assert answer.startswith("Out: {'answer': 'CellEnded: no cell is running")
-    assert world.actions == []
+    assert [reply.text for reply in replies(agent)] == ["Out: '0 15'", "Out: 15"]
+    assert len(world.actions) == 15
 
 
-async def test_a_thread_of_an_earlier_cell_cannot_move_the_robot_during_a_later_one(
+async def test_requests_play_one_at_a_time_and_a_thread_may_call_after_its_cell(
     world: CodeWorld, tmp_path: Path
 ) -> None:
+    moving = (
+        "import threading, time\n"
+        "done = []\n"
+        "mover = threading.Thread(target=lambda: done.append("
+        "robot.move([{'t': 1.0, 'arm': {'z': 0.2}}]).steps))\n"
+        "mover.start()\n"
+        "time.sleep(0.2)\n"
+        "robot.observe().step"
+    )
+    late = (
+        "threading.Thread(target=lambda: (time.sleep(0.3), "
+        "done.append(robot.move([{'t': 0.5, 'arm': {'z': 0.15}}]).steps))).start()"
+    )
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(
-            cell(LATE),
-            cell("open('go', 'w').close()\ntime.sleep(1.5)\nlate"),
+            cell(moving),
+            cell(late),
+            cell("time.sleep(1.5)\ndone"),
         )
 
-    assert "CellEnded" in replies(agent)[1].text
-    assert world.actions == []
+    first, _, third = replies(agent)
+    assert first.text == "Out: 15"  # the observe waited for the thread's move
+    assert third.text == "Out: [15, 8]"
+    assert len(world.actions) == 23
+
+
+async def test_a_script_killed_during_a_move_stops_the_move(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    mover = f"import rua\nrua.connect().move({SLOW!r})"
+    killed = (
+        "import subprocess, sys, time\n"
+        f"mover = subprocess.Popen([sys.executable, '-c', {mover!r}])\n"
+        "time.sleep(1.5)\n"
+        "mover.kill()\n"
+        "mover.wait()\n"
+        "first = robot.observe().step\n"
+        "time.sleep(0.5)\n"
+        "print(first, robot.observe().step)"
+    )
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell(killed))
+
+    first, second = map(int, replies(agent)[0].text.split())
+    assert 0 < first < 150
+    assert second == first
+    assert first <= len(world.actions) <= first + 1  # a tick sent as the move was cancelled
 
 
 async def test_a_cell_over_the_timeout_is_interrupted_and_the_reply_says_so(
@@ -243,9 +271,6 @@ async def test_a_cell_that_ignores_the_interrupt_is_stopped_and_says_the_names_a
     assert second.text == "False\nOut: 'x'"
     assert world.control is not None
     assert world.results[0]["kernels_started"] == 2
-
-
-SLOW = [{"t": 10.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}}]
 
 
 async def test_a_cell_in_the_middle_of_a_move_that_times_out_stops_the_move(

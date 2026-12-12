@@ -2,10 +2,10 @@
 
 Inside, under bubblewrap, a process sees ``/workspace``, writable; the system directories and the
 Python prefix, read-only, with the env's own packages hidden; the four kernel files at
-``/opt/rua``; and the robot's socket and the kernel's settings at ``/run/rua``. It has a network
-and a process list of its own, so it cannot reach the bridge or the internet, or signal any
-process of the env. Where bubblewrap cannot run, the workspace does not start, and so neither
-does the env.
+``/opt/rua``, with the robot's client also as ``rua.py``, so a script can ``import rua``; and the
+robot's socket and the kernel's settings at ``/run/rua``. It has a network and a process list of
+its own, so it cannot reach the bridge or the internet, or signal any process of the env. Where
+bubblewrap cannot run, the workspace does not start, and so neither does the env.
 
 When the env runs as root, every process in the workspace runs as uid and gid 1000, as in HUD's
 code tasks, so a file of the env that only root may read stays closed to the agent even where a
@@ -41,6 +41,7 @@ def build(root: Path, run: Path, hidden: Iterable[Path] = ()) -> Workspace:
     mounts = [
         Mount("ro", src=str(HERE / name), dst=f"{KERNEL_DIR}/{name}") for name in KERNEL_FILES
     ]
+    mounts.append(Mount("ro", src=str(HERE / "robot.py"), dst=f"{KERNEL_DIR}/rua.py"))
     mounts.append(Mount("ro", src=str(run), dst=RUN_DIR))
     mounts += _python([_package("rua"), *hidden])
     return Workspace(
@@ -48,6 +49,7 @@ def build(root: Path, run: Path, hidden: Iterable[Path] = ()) -> Workspace:
         mounts=[*_parents(mounts), *mounts],
         network=False,
         require_isolation=True,
+        env={"PYTHONPATH": KERNEL_DIR},
         shell_uid=AGENT_UID,
         shell_gid=AGENT_GID,
     )
@@ -69,6 +71,7 @@ def kernel_env() -> dict[str, str]:
         "MPLCONFIGDIR": f"{GUEST}/.matplotlib",
         "LANG": "C.UTF-8",
         "PYTHONUNBUFFERED": "1",
+        "PYTHONPATH": KERNEL_DIR,
     }
 
 

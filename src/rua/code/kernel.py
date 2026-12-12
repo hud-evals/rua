@@ -8,8 +8,8 @@ threads carry from one cell to the next. A frame ``{"interrupt": true}``, or the
 closing, while its cell runs raises ``KeyboardInterrupt`` in the cell.
 
 The robot's socket and what the control serves are read from ``/run/rua/kernel.json``. The
-kernel loads ``wire``, ``robot`` and ``helpers`` as top-level modules, so none of them may name
-``rua``.
+kernel loads ``wire``, ``robot`` and ``helpers`` as top-level modules, and ``rua`` is ``robot``,
+as it is for a script in the workspace.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-RUN_DIR = Path("/run/rua")
+SETTINGS = Path("/run/rua/kernel.json")
 KERNEL_SOCKET = Path(".rua/kernel.sock")
 KERNEL_LOG = Path(".rua/kernel.log")
 
@@ -40,7 +40,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="kernel")
     parser.add_argument("command", choices=["serve"])
     parser.parse_args()
-    serve(json.loads((RUN_DIR / "kernel.json").read_text()))
+    serve(json.loads(SETTINGS.read_text()))
 
 
 def serve(config: dict[str, Any]) -> None:
@@ -58,8 +58,9 @@ def serve(config: dict[str, Any]) -> None:
     signal.signal(signal.SIGINT, signal.default_int_handler)
     _limit(config["memory_mb"], config["file_mb"])
 
+    sys.modules["rua"] = robot
     served = config["enabled"]
-    handle = robot.Robot(config["socket"], served)
+    handle = robot.connect()
     namespace: dict[str, Any] = {
         "__name__": "__main__",
         "np": np,
@@ -223,7 +224,6 @@ def _run(message: dict[str, Any], namespace: dict[str, Any], streams: _Streams) 
     name = f"<cell {message['id']}>"
     code: str = message["code"]
     linecache.cache[name] = (len(code), None, code.splitlines(keepends=True), name)
-    namespace["robot"]._cell = message["id"]  # noqa: SLF001
     namespace["show"].begin()
     streams.capture(message["output"])
     error: str | None = None
@@ -245,7 +245,6 @@ def _run(message: dict[str, Any], namespace: dict[str, Any], streams: _Streams) 
             + "".join(traceback.format_exception_only(type(exc), exc))
         ).rstrip()
     finally:
-        namespace["robot"]._cell = 0  # noqa: SLF001
         streams.release()
     shower = namespace["show"]
     return {"error": error, "value": value, "images": shower.shown, "unshown": shower.unshown}

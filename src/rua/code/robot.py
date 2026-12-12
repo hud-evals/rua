@@ -1,8 +1,10 @@
-"""The kernel-side ``robot`` client: result types, exceptions and one method per request.
+"""The workspace's ``robot`` client: result types, exceptions and one method per request.
 
-A cell sees ``robot`` and nothing else of the robot. Each call is one request over a unix socket
-to the control, which checks it and plays it. The kernel loads this file as a top-level module
-next to ``wire.py``, so it names only the standard library and numpy.
+A cell sees ``robot`` and nothing else of the robot, and a script gets the same handle from
+``rua.connect()``. Each call is one request over a unix socket to the control, which checks it
+and plays it, one request at a time for the episode. The workspace loads this file as the
+top-level modules ``robot`` and ``rua``, next to ``wire.py``, so it names only the standard
+library and numpy.
 
 To add a call, write a method with ``@request("<name>")``. The method exists only when the control
 serves a request of that name, so a call a setting switches off is not in the namespace at all.
@@ -12,8 +14,8 @@ from __future__ import annotations
 
 import json
 import socket
-import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -21,6 +23,8 @@ import wire
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+SETTINGS = Path("/run/rua/kernel.json")
 
 
 class MoveError(Exception):
@@ -55,13 +59,6 @@ class EpisodeOver(MoveError):
     __module__ = "robot"
 
 
-class CellEnded(MoveError):
-    """A call from a thread that outlived its cell. The control takes calls only from a cell
-    that is running."""
-
-    __module__ = "robot"
-
-
 class ServiceError(Exception):
     """A model service gave no usable answer: it is down, it was too slow or it sent something
     that does not match. ``service`` names it. The robot is unaffected and the kernel keeps
@@ -81,7 +78,6 @@ ERRORS: dict[str, type[Exception]] = {
     "Refused": Refused,
     "Vetoed": Vetoed,
     "EpisodeOver": EpisodeOver,
-    "CellEnded": CellEnded,
     "ServiceError": ServiceError,
 }
 
@@ -196,16 +192,10 @@ def _plain(value: Any) -> Any:
     raise TypeError(f"{type(value).__name__} is not a number, string, list or dict")
 
 
-def _tag_threads(robot: Robot) -> None:
-    """Make a thread carry the number of the cell that started it, so a call it makes in a later
-    cell is not taken for that cell's own."""
-    start = threading.Thread.__init__
-
-    def tagged(self: threading.Thread, *args: Any, **kwargs: Any) -> None:
-        start(self, *args, **kwargs)
-        self.rua_cell = getattr(threading.current_thread(), "rua_cell", robot._cell)  # type: ignore[attr-defined]  # noqa: SLF001
-
-    threading.Thread.__init__ = tagged  # type: ignore[method-assign]
+def connect() -> Robot:
+    """The robot, as a cell's ``robot`` is: the calls the control serves, on its socket."""
+    settings = json.loads(SETTINGS.read_text())
+    return Robot(settings["socket"], settings["enabled"])
 
 
 class Robot:
@@ -214,16 +204,13 @@ class Robot:
     Refused = Refused
     Vetoed = Vetoed
     EpisodeOver = EpisodeOver
-    CellEnded = CellEnded
     MoveError = MoveError
     ServiceError = ServiceError
 
     def __init__(self, path: str, enabled: list[str]) -> None:
         self._path = path
         self._enabled = frozenset(enabled)
-        self._cell = 0
         self._spec: Spec | None = None
-        _tag_threads(self)
 
     def __getattribute__(self, name: str) -> Any:
         value = object.__getattribute__(self, name)
@@ -245,10 +232,9 @@ class Robot:
         return "<robot>"
 
     def _call(self, name: str, **args: Any) -> Any:
-        cell = getattr(threading.current_thread(), "rua_cell", self._cell)
         with socket.socket(socket.AF_UNIX) as sock:
             sock.connect(self._path)
-            wire.send(sock, {"name": name, "args": args, "cell": cell})
+            wire.send(sock, {"name": name, "args": args})
             reply = wire.recv(sock)
         if reply is None:
             raise MoveError("the control closed the connection without an answer")
