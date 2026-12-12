@@ -11,11 +11,13 @@ import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from anthropic import Omit
 from anthropic.types.beta import BetaTextBlock, BetaToolUseBlock
 
 from rua.code import read_code_settings
 from rua.code.agent import create_code_agent, overview
 from rua.code.control import manual_text
+from rua.direct import fuse_prompt
 from rua.direct.agent import OPENAI_LIMITATION
 from rua.direct.rotation import GIMBAL_LOCK
 
@@ -59,15 +61,13 @@ def test_a_claude_agent_keeps_the_last_ten_images() -> None:
 
     assert agent.config.max_tool_result_images == 10
     assert agent.config.max_steps == 30
-    assert agent.config.system_prompt == overview(read_code_settings({}, {}), SPEC)
+    assert agent.overview == overview(read_code_settings({}, {}), SPEC)
     assert agent.config.thinking == {"type": "adaptive"}
 
 
 def test_the_prompt_carries_the_manual_of_the_calls_that_are_on() -> None:
     settings = read_code_settings({}, {})
-    prompt = create_code_agent(
-        "claude-test", spec=SPEC, settings={}, max_turns=5
-    ).config.system_prompt
+    prompt = create_code_agent("claude-test", spec=SPEC, settings={}, max_turns=5).overview
 
     assert prompt is not None
     assert manual_text(settings).strip() in prompt
@@ -79,7 +79,7 @@ def test_the_prompt_carries_the_manual_of_the_calls_that_are_on() -> None:
 def test_a_call_that_is_switched_on_has_its_manual_in_the_prompt() -> None:
     prompt = create_code_agent(
         "claude-test", spec=SPEC, settings={"step": True}, max_turns=5
-    ).config.system_prompt
+    ).overview
 
     assert prompt is not None
     assert "robot.step(targets)" in prompt
@@ -119,9 +119,20 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
     assert trace.reward == 1.0
     names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
     assert names == {"python", "view_image", "done"}
-    system = fake.requests[0]["system"]
-    assert manual_text(read_code_settings({}, {})).strip() in system
-    served = str(fake.requests[0]["tools"]) + system
+    assert isinstance(fake.requests[0].get("system", Omit()), Omit)
+    first = fake.requests[0]["messages"][0]["content"][0]["text"]
+    assert first == fuse_prompt(agent.overview, LIFT_TASK.instruction)
+    assert manual_text(read_code_settings({}, {})).strip() in first
+    served = str(fake.requests[0]["tools"]) + first
     assert "MANUAL.md" in served
     assert not re.search(r"budget|\bturns?\b", served.replace(GIMBAL_LOCK, ""), re.I)
     assert fake.images_in(fake.requests[len(CELLS)]) == 1
+
+
+def test_the_system_placement_sets_the_overview_as_the_system_prompt() -> None:
+    settings = read_code_settings({"overview_placement": "system"}, {})
+
+    agent = create_code_agent("claude-test", spec=SPEC, settings=settings, max_turns=30)
+
+    assert agent.config.system_prompt == overview(settings, SPEC)
+    assert not hasattr(agent, "overview")

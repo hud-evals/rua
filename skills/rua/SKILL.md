@@ -467,7 +467,7 @@ agent = create_direct_agent("claude-sonnet-4-6", spec=embodiment.spec(), cameras
 `cameras` is the number of `rgb` camera features in the contract. An env with no camera needs
 `cameras=0, image_turns=None` (the default `image_turns` fails with `max_tool_result_images: Input should be
 greater than 0`).
-The agent's system prompt covers the `move` tool, the parts and their ranges. Put the task's goal in the env's
+The agent's first user message starts with an overview that covers the `move` tool, the parts and their ranges. Put the task's goal in the env's
 `task_description` so the prompt carries it. Direct Control drives one env at a time, not a vectorized one.
 
 ## 6. Record traces

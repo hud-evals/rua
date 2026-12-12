@@ -1,4 +1,4 @@
-"""The agent side of Code Control: the system prompt and a language-model agent to match.
+"""The agent side of Code Control: the overview and a language-model agent to match.
 
 The tool descriptions carry the interface. The prompt here is the overview, the robot spec and
 the manual of every call that is switched on, the same text as ``MANUAL.md`` in the workspace.
@@ -17,6 +17,7 @@ from rua.code.control import manual_text
 from rua.code.settings import read_code_settings
 from rua.direct import rotation
 from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported
+from rua.direct.fused import build_with_overview
 from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
 
 if TYPE_CHECKING:
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
 
 
 def overview(settings: Settings, spec: RobotSpec) -> str:
-    """The system prompt: the tools, the robot spec, what a reply shows, the manual."""
+    """The overview: the tools, the robot spec and the manual."""
     spaces = list(dict.fromkeys(part.space for part in spec.parts))
     paragraphs = [
         "You control a robot by writing Python. The tool `python` runs a cell in a kernel that "
@@ -81,7 +82,11 @@ def create_code_agent(
     images_kept: int | None = 10,
     **kwargs: Any,
 ) -> GatewayAgent:
-    """A HUD gateway agent with the Code Control prompt and a turn cap.
+    """A HUD gateway agent with the Code Control overview and a turn cap.
+
+    The ``overview_placement`` setting says where the overview goes. ``user``, the default, sends
+    no system prompt: the first user message is the overview, ``OVERVIEW_SEPARATOR`` and the task
+    prompt (see ``rua.direct.fused``). ``system`` sends the overview as the system prompt.
 
     ``max_turns`` caps the model's turns. The prompt never mentions it. ``images_kept`` keeps
     that many of the most recent images and replaces older ones with a text stub, and every
@@ -103,7 +108,6 @@ def create_code_agent(
     settings = read_code_settings(settings)
     rotation.check(spec, settings["rotation"])
     options: dict[str, Any] = {
-        "system_prompt": overview(settings, spec),
         "max_steps": max_turns,
     }
     if images_kept is not None:
@@ -111,4 +115,8 @@ def create_code_agent(
             raise ValueError(_unsupported(model, agent_type).replace("image_turns", "images_kept"))
         options["max_tool_result_images"] = min(images_kept, CLAUDE_MAX_IMAGES)
         options["thinking"] = {"type": "adaptive"}
-    return create_agent(model, **{**options, **kwargs})
+    return build_with_overview(
+        settings,
+        overview(settings, spec),
+        lambda placed: create_agent(model, **{**placed, **options, **kwargs}),
+    )

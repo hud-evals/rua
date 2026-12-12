@@ -28,12 +28,14 @@ SETTINGS: Settings = {
     "observe": False,
     "rotation": "offsets",
     "gimbal_note": True,
+    "overview_placement": "user",
 }
 
 _CHOICES = {
     "path_density": ("keyframes", "per_tick"),
     "frame_unit": ("steps", "seconds"),
     "rotation": FORMATS,
+    "overview_placement": ("user", "system"),
     "sandbox": ("auto", "bwrap", "none"),
 }
 _WORDS = {"1": True, "true": True, "yes": True, "on": True}
