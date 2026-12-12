@@ -109,11 +109,6 @@ def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
             "reason. It ends the episode, and no move is accepted after it."
         )
     paragraphs.append(ending)
-    if settings["hindsight"]:
-        paragraphs.append(
-            "After the task, call `hindsight` once to report what was difficult and what did "
-            "not work."
-        )
     return "\n\n".join(paragraphs)
 
 

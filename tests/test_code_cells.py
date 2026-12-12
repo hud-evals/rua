@@ -374,7 +374,6 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
             "success": True,
             "measure": result["measure"],
             "done_reason": None,
-            "hindsight": None,
             **ran_under,
             "cells": 3,
             "kernels_started": 1,

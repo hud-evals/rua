@@ -1,7 +1,7 @@
 """Code Control: an LLM controls a robot by writing Python cells, served over MCP.
 
 ``CodeControl(embodiment).attach(endpoint)`` serves ``python`` and ``view_image`` beside direct
-control's ``done`` and ``hindsight``. A cell runs in the episode's kernel, a child process whose
+control's ``done``. A cell runs in the episode's kernel, a child process whose
 ``robot`` client sends each call to this control over a unix socket. ``robot.move`` is the
 ``move`` tool of direct control: this class builds that tool from its parent and calls it, so a
 cell's motion gets the same schema check, refusals, vetoes, playback and recording.

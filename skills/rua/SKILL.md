@@ -514,7 +514,7 @@ observation features whose `names` match the vector's length.
 
 Defaults suit most runs. Tune with `DirectControl(embodiment, settings={...})` or a `RUA_DC_<NAME>` variable:
 `max_call_s` (10), `max_keyframes` (10), `notes` (on: `move` takes `note`, and the `done` tool is served),
-`frame_history` (camera frames shown in a reply), `settle`, `path_density`, `observe`, `hindsight`,
+`frame_history` (camera frames shown in a reply), `settle`, `path_density`, `observe`,
 `describe_cameras`, `rotation` (`euler`, `offsets` or `axes`: how an absolute orientation is given and read back). A name rua does not know raises `ValueError`.
 
 ## Docs

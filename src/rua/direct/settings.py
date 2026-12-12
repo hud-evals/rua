@@ -22,7 +22,6 @@ SETTINGS: Settings = {
     "max_call_s": 10.0,
     "max_keyframes": 10,
     "notes": True,
-    "hindsight": False,
     "settle": False,
     "describe_cameras": True,
     "observe": False,

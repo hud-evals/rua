@@ -26,7 +26,6 @@ icon: "hand-pointer"
 | Other tool | Effect |
 |------------|--------|
 | `done` | Ends the agent's moves: a later `move` is refused. It takes `reason` and is served only when notes are on. |
-| `hindsight` | Served only when `hindsight` is on. It asks what was hard and what did not work. |
 
 A part or dimension a keyframe leaves out holds, and so does one set to null. A position part the whole call leaves out keeps its last command, not the measured value, so a closed hand stays closed and an arm that sags under load does not drift down call by call. A `base_vel` part left out keeps its last commanded velocity. All parts share one clock.
 
@@ -146,7 +145,7 @@ The follower is a NumPy rewrite of the differential IK formulation in [mink](htt
 
 ## Grading
 
-`DirectControl.recording` holds the episode's played ticks, each with its state and the env's `privileged` state, and the `done_reason` and `hindsight` the agent gave. An env template grades it outside the sim:
+`DirectControl.recording` holds the episode's played ticks, each with its state and the env's `privileged` state, and the `done_reason` the agent gave. An env template grades it outside the sim:
 
 ```python
 from rua.direct import Task, grade
@@ -157,7 +156,7 @@ LIFT = Task("Lift the cube 5 cm.", last_above_first("privileged/cube_pos", index
 yield grade(LIFT, control.recording)
 ```
 
-`grade` returns `score` (1.0 or 0.0), `success`, the `measure`, and the agent's `done_reason` and `hindsight`, kept beside the measure so a review can check one against the other.
+`grade` returns `score` (1.0 or 0.0), `success`, the `measure`, and the agent's `done_reason`, kept beside the measure so a review can check one against the other.
 
 ## Settings
 
@@ -179,7 +178,6 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `max_call_s` | 10 s |
 | `max_keyframes` | 10 |
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |
-| `hindsight` | Off. When on, a `hindsight` tool is served. |
 | `describe_cameras` | On. The `move` description says once where each camera is, from each camera's [`camera`](/reference/contract#camera-placement) contract field. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
 
