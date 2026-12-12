@@ -46,7 +46,7 @@ async def test_the_default_tools_are_move_and_done(world: World, tmp_path: Path)
     ("settings", "tools", "note"),
     [
         (read_settings(dict(notes=False)), {"move"}, False),
-        (read_settings(dict(hindsight=True)), {"move", "done", "hindsight"}, True),
+        (read_settings(dict(notes=True)), {"move", "done"}, True),
     ],
 )
 async def test_each_setting_adds_or_drops_its_tools_and_the_note(

@@ -250,18 +250,6 @@ DONE_DESCRIPTION = (
 )
 
 
-def hindsight_schema() -> dict[str, Any]:
-    return object_schema(
-        {
-            "difficult": {"type": "string", "description": "What was hard about the task."},
-            "did_not_work": {"type": "string", "description": "What you tried that failed."},
-        }
-    )
-
-
-HINDSIGHT_DESCRIPTION = "Report what was difficult and what did not work, once, after the task."
-
-
 def bounds(part: Part, dim: Dim) -> tuple[float, float]:
     """The range a keyframe value may take, in the tool's units (degrees for angles)."""
     offsets = SPACES[part.space].offsets

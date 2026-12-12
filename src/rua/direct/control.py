@@ -42,10 +42,8 @@ from rua.direct.settings import read_settings
 from rua.direct.settle import Settle, Verdict, at_rest
 from rua.direct.tools import (
     DONE_DESCRIPTION,
-    HINDSIGHT_DESCRIPTION,
     describe,
     done_schema,
-    hindsight_schema,
     move_schema,
 )
 from rua.telemetry.recorder import TraceRecorder
@@ -254,26 +252,12 @@ class DirectControl:
                     fn=self._done,
                 )
             )
-        if self.settings["hindsight"]:
-            tools.append(
-                _SchemaTool(
-                    name="hindsight",
-                    description=HINDSIGHT_DESCRIPTION,
-                    parameters=hindsight_schema(),
-                    fn=self._hindsight,
-                )
-            )
         return tools
 
     async def _done(self, reason: str) -> Content:
         await self.open_recording()
         self.recording.done_reason = reason
         return [TextContent(type="text", text="Done. No more moves are accepted.")]
-
-    async def _hindsight(self, difficult: str, did_not_work: str) -> Content:
-        await self.open_recording()
-        self.recording.hindsight = f"difficult: {difficult}\ndid not work: {did_not_work}"
-        return [TextContent(type="text", text="Noted.")]
 
     async def open_recording(self) -> None:
         """Open the episode's trace telemetry at the scene as it is now, if it is not open.

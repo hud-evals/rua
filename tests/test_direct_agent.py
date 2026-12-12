@@ -248,16 +248,13 @@ def test_the_variables_reach_the_agent_and_the_control_alike(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("RUA_DC_FRAME_HISTORY", "-14,-7,0")
-    monkeypatch.setenv("RUA_DC_HINDSIGHT", "1")
 
     agent = create_direct_agent("claude-test", spec=SPEC, cameras=CAMERAS, max_turns=5)
     control = DirectControl(cube_embodiment("joint_abs"))
 
     assert agent.config.max_tool_result_images == 60
     assert "recent moments" in agent.overview
-    assert "`hindsight`" in agent.overview
     assert control.settings["frame_history"] == (-14, -7, 0)
-    assert control.settings["hindsight"] is True
     assert agent.overview == overview(control.settings, SPEC)
 
 
@@ -309,7 +306,7 @@ def test_an_openai_agent_builds_without_an_image_horizon() -> None:
 def test_the_prompt_gives_the_number_of_calls_and_no_time_limit_on_the_episode() -> None:
     for settings in (
         SETTINGS,
-        read_settings(dict(hindsight=True, settle=True)),
+        read_settings(dict(settle=True)),
         read_settings(dict(notes=False)),
         read_settings(dict(observe=True)),
     ):
@@ -377,8 +374,6 @@ def test_the_ten_second_cut_is_plain_and_the_next_call_is_the_one_to_adjust() ->
 def test_done_is_in_the_prompt_only_when_notes_are_on() -> None:
     assert "`done`" in overview(read_settings(dict(notes=True)), SPEC)
     assert "`done`" not in overview(read_settings(dict(notes=False)), SPEC)
-    assert "`hindsight`" not in overview(SETTINGS, SPEC)
-    assert "`hindsight`" in overview(read_settings(dict(hindsight=True)), SPEC)
 
 
 def test_the_prompt_says_which_moments_the_cameras_show() -> None:

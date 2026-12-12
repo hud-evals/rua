@@ -64,11 +64,6 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
             "Give each cell a short note saying what you see and why you chose it. When the "
             "task is finished, call `done` with a short reason. Moves are refused after that."
         )
-    if settings["hindsight"]:
-        paragraphs.append(
-            "After the task, call `hindsight` once to report what was difficult and what did "
-            "not work."
-        )
     paragraphs.append(manual_text(settings).strip())
     return "\n\n".join(paragraphs)
 

@@ -49,7 +49,7 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
             "RUA_CC_CELL_TIMEOUT_S": "90",
             "RUA_CC_OUTPUT_CHARS": "5000",
             "RUA_CC_SANDBOX": "none",
-            "RUA_DC_HINDSIGHT": "1",
+            "RUA_DC_SETTLE": "1",
             "RUA_CP_CELL_TIMEOUT_S": "1",
         },
     )
@@ -57,7 +57,7 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
     assert settings["cell_timeout_s"] == 90.0
     assert settings["output_chars"] == 5000
     assert settings["sandbox"] == "none"
-    assert settings["hindsight"] is True
+    assert settings["settle"] is True
 
 
 def test_an_override_wins_over_its_variable_and_an_unknown_name_is_refused() -> None:
@@ -106,8 +106,6 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
 
     assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text
     assert "`python`" in text and "`done`" in text and "`MANUAL.md`" in text
-    assert "`hindsight`" not in text
-    assert "`hindsight`" in code_overview(read_code_settings({"hindsight": True}, {}), spec)
     assert "`done`" not in code_overview(read_code_settings({"notes": False}, {}), spec)
     assert not re.search(
         r"budget|\bturns?\b|remaining|time limit|simulated|wait",
