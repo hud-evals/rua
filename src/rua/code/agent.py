@@ -1,6 +1,7 @@
 """The agent side of Code Control: the overview and a language-model agent to match.
 
-The tool descriptions carry the interface. The prompt here is the overview, the robot spec and
+The tool descriptions carry the interface, and the shell and file tools come from the agent's
+harness. The prompt here is the overview, the robot spec and
 the manual of every call that is switched on, the same text as ``MANUAL.md`` in the workspace.
 It names no budget, no turn count and no time limit, because the interface hides them from the
 agent.
@@ -35,8 +36,10 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         "You control a robot by writing Python. The tool `python` runs a cell in a kernel that "
         "lives for this episode, so names, imports and files carry from one cell to the next. "
         "In the kernel, `robot` is the robot, `np` is numpy and `show(image)` puts an image in "
-        "the reply. The manual of every call follows at the end of this message, and the same text "
-        "is in the file `MANUAL.md` in the working directory.",
+        "the reply. Your shell and file tools work in the same working directory, where "
+        "`rua cell -c CODE` or `rua cell file.py` runs a cell in the same kernel. The manual of "
+        "every call follows at the end of this message, and the same text is in the file "
+        "`MANUAL.md` in the working directory.",
         "`robot.move(keyframes)` moves the robot and returns when the motion has ended. A call "
         "carries a list of keyframes. Each keyframe has a time `t`, in seconds from the start of "
         f"the call, and names the parts it moves. {motion_text(spec)} A call that is refused or "

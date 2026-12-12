@@ -13,7 +13,7 @@ from rua.code.agent import overview as code_overview
 from rua.direct import SETTINGS, overview
 from rua.direct.rotation import GIMBAL_LOCK
 
-from .code_rig import CodeWorld, cell, code_env, replies
+from .code_rig import CodeWorld, cell, code_env, replies, workspace_file
 from .cube_sim import cube_embodiment
 
 if TYPE_CHECKING:
@@ -150,3 +150,27 @@ async def test_robot_spec_parts_name_the_arrows_under_the_axes_format(
         agent, _ = await run(cell(code))
 
     assert json.loads(replies(agent)[0].text) == ["x", "y", "z", "fingers", "jaw"]
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [{}, {"step": True}, {"hybrid": True}, {"step": True, "hybrid": True}, {"preview": False}],
+    ids=["core", "step", "hybrid", "step and hybrid", "no preview"],
+)
+async def test_the_tools_prompt_manual_and_kernel_serve_the_same_features(
+    world: CodeWorld, tmp_path: Path, switches: dict[str, bool]
+) -> None:
+    settings = read_code_settings({**switches, "rotation": "euler"}, {})
+    names = "[name for name in ('step', 'preview') if hasattr(robot, name)]"
+    async with code_env(world, tmp_path, settings=settings) as run:
+        agent, _ = await run(cell(names))
+        manual = workspace_file(world, "MANUAL.md").read_text()
+
+    prompt = code_overview(settings, cube_embodiment().spec())
+    on = {name for name in ("step", "preview") if settings[name]}
+    assert agent.tools == {"python", "done"} | ({"move"} if settings["hybrid"] else set())
+    assert manual == manual_text(settings)
+    assert replies(agent)[0].text == f"Out: {[n for n in ('step', 'preview') if n in on]}"
+    for name in ("step", "preview"):
+        assert (f"robot.{name}(" in prompt) == (name in on)
+    assert ("tool `move`" in prompt) == settings["hybrid"]

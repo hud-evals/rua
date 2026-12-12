@@ -138,6 +138,11 @@ class DirectControl:
         endpoint.add_direct_control(self)
         return self
 
+    async def capabilities(self, robot: Capability) -> list[Capability]:
+        """Serve the tools; return what the env publishes beside the robot: their ``mcp``
+        capability."""
+        return [await self.start(robot)]
+
     async def start(self, robot: Capability) -> Capability:
         """Serve the tools; return their ``mcp`` capability."""
         if self._capability is not None:

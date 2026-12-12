@@ -1,11 +1,14 @@
-"""The agent's workspace: a HUD ``Workspace`` that the episode's kernel runs in.
+"""The agent's workspace: a HUD ``Workspace`` that the episode's kernel and the agent's shell run
+in.
 
 Inside, under bubblewrap, a process sees ``/workspace``, writable; the system directories and the
 Python prefix, read-only, with the env's own packages hidden; the four kernel files at
 ``/opt/rua``, with the robot's client also as ``rua.py``, so a script can ``import rua``; and the
-robot's socket and the kernel's settings at ``/run/rua``. It has a network and a process list of
-its own, so it cannot reach the bridge or the internet, or signal any process of the env. Where
-bubblewrap cannot run, the workspace does not start, and so neither does the env.
+robot's socket, the kernel's settings and the ``rua`` command at ``/run/rua``. Every process
+starts with the workspace's own variables and none of the env's, so a token of the env never
+reaches it. It has a network and a process list of its own, so it cannot reach the bridge or the
+internet, or signal any process of the env. Where bubblewrap cannot run, the workspace does not
+start, and so neither does the env.
 
 When the env runs as root, every process in the workspace runs as uid and gid 1000, as in HUD's
 code tasks, so a file of the env that only root may read stays closed to the agent even where a
@@ -21,12 +24,12 @@ import os
 import shlex
 import sys
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hud.environment.workspace import DEFAULT_SYSTEM_MOUNTS, Mount, Workspace
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
 HERE = Path(__file__).parent
 KERNEL_FILES = ("kernel.py", "helpers.py", "robot.py", "wire.py")
@@ -45,12 +48,12 @@ def build(root: Path, run: Path, hidden: Iterable[Path] = ()) -> Workspace:
     mounts.append(Mount("ro", src=str(HERE / "robot.py"), dst=f"{KERNEL_DIR}/rua.py"))
     mounts.append(Mount("ro", src=str(run), dst=RUN_DIR))
     mounts += _python([_package("rua"), *hidden])
-    return Workspace(
+    return _OwnEnvironment(
         root,
         mounts=[*_parents(mounts), *mounts],
         network=False,
         require_isolation=True,
-        env={"PATH": _path(), "HOME": GUEST, "PYTHONPATH": KERNEL_DIR},
+        env=environment(),
         shell_uid=AGENT_UID,
         shell_gid=AGENT_GID,
     )
@@ -64,17 +67,18 @@ def hand_over(*paths: Path) -> None:
             os.lchown(path, AGENT_UID, AGENT_GID)
 
 
-def login_profile() -> str:
-    """The workspace's ``~/.bash_profile``. HUD runs every shell session as ``bash -l``, which
-    reads ``/etc/profile`` first, and on Debian that resets ``PATH``, dropping ``rua`` and the
-    kernel's Python."""
-    return f"export PATH={shlex.quote(_path())}\n"
+class _OwnEnvironment(Workspace):
+    """A workspace whose commands and shell sessions start from its own variables alone. HUD's
+    start from the env's, less its ``HUD_`` ones."""
+
+    def _command_env(self, env: Mapping[str, str] | None = None, **_: Any) -> dict[str, str]:
+        return {**self.env, **(env or {})}
 
 
-def kernel_env() -> dict[str, str]:
-    """What the kernel runs with: no tokens or settings of the env, and the workspace as home."""
+def environment() -> dict[str, str]:
+    """What every process in the workspace starts with, with the workspace as home."""
     return {
-        "PATH": _path(),
+        "PATH": f"{RUN_DIR}/bin:{Path(sys.executable).parent}:/usr/local/bin:/usr/bin:/bin",
         "HOME": GUEST,
         "MPLCONFIGDIR": f"{GUEST}/.matplotlib",
         "LANG": "C.UTF-8",
@@ -83,8 +87,11 @@ def kernel_env() -> dict[str, str]:
     }
 
 
-def _path() -> str:
-    return f"{RUN_DIR}/bin:{Path(sys.executable).parent}:/usr/local/bin:/usr/bin:/bin"
+def login_profile() -> str:
+    """The workspace's ``~/.bash_profile``. HUD runs every shell session as ``bash -l``, which
+    reads ``/etc/profile`` first, and on Debian that resets ``PATH``, dropping ``rua`` and the
+    kernel's Python."""
+    return f"export PATH={shlex.quote(environment()['PATH'])}\n"
 
 
 def package_of(module: str) -> Path | None:

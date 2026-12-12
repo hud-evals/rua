@@ -4,6 +4,10 @@ You work in a Python kernel that lives for this episode. A name you set in one c
 the next, and so are imports and files in the working directory. Everything is lost when the
 episode ends.
 
+The `python` tool and the shell reach the same kernel. In the shell, `rua cell -c CODE`,
+`rua cell file.py` or `echo CODE | rua cell` runs a cell and prints its reply, with a line
+`image <path>` for each image it showed. It exits 1 when the cell raised.
+
 A cell's reply has, in this order: what it printed, its error if it raised, the value of its
 last expression, then a JSON body with the robot's state after the cell and the seconds and
 steps the cell played. Images follow only if the cell called `show(image)`.

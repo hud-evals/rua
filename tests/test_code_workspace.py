@@ -151,6 +151,30 @@ async def test_as_root_the_kernel_runs_as_the_agent_and_reads_only_what_it_needs
     assert "PermissionError" in second.text
 
 
+async def test_the_agents_shell_runs_rua_cell_and_sees_none_of_the_envs_variables(
+    world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ROBOT_TOKEN", "secret-token")
+    seen: list[str] = []
+
+    async def shell() -> None:
+        assert world.control is not None and world.control._workspace is not None  # noqa: SLF001
+        client = await SSHClient.connect(world.control._workspace.capability("shell"))  # noqa: SLF001
+        commands = ("pwd", "rua cell -c 'held + 1'", "env", "id -u")
+        seen.extend([(await client.run(command, check=False)).stdout for command in commands])
+
+    async with code_env(world, tmp_path) as run:
+        await run(cell("held = 41"), shell)
+
+    where, out, variables, uid = seen
+    assert where.strip() == "/workspace"
+    if os.geteuid() == 0:
+        assert int(uid) == workspace.AGENT_UID
+    assert out.splitlines()[0] == "Out: 42"
+    assert "ROBOT_TOKEN" not in variables
+    assert "PATH=/run/rua/bin:" in variables
+
+
 async def test_a_cell_writes_the_workspace_and_a_private_tmp_and_nothing_else(
     world: CodeWorld, tmp_path: Path
 ) -> None:

@@ -1,6 +1,6 @@
 ---
 title: "Code Control"
-description: "Let an LLM control a robot by writing Python: attach CodeControl to an endpoint so the agent gets the python tool, then point a tool-calling agent at it."
+description: "Let an LLM control a robot by writing Python: attach CodeControl to an endpoint so the agent gets a Python kernel and a shell, then point a tool-calling agent at it."
 icon: "code"
 hidden: true
 ---
@@ -10,6 +10,8 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
 <Steps>
 <Step title="Write a single-env bridge">
   Code control drives single-env sims. The action needs a control kind, `names`, and bounds, as the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bridge) has.
+
+  The kernel and the agent's shell run in a [workspace](/reference/code-control#the-workspace) isolated with bubblewrap, so the env's machine needs it installed (`apt-get install bubblewrap`). It works on HUD's Modal runtime. When the env runs as root, the agent runs as uid 1000.
 </Step>
 <Step title="Attach CodeControl to the endpoint">
   ```python env.py
@@ -48,7 +50,7 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
       yield await sim.result(**control.result_extra())
   ```
 
-  The embodiment is the same one `DirectControl` takes, so a robot with its own embodiment can check more than a contract does. `sim.capabilities()` now returns `robot` and `control`, an `mcp` capability with the tools `python` and `done`. `control.result_extra()` adds the cells run and the robot calls to the episode's result.
+  The embodiment is the same one `DirectControl` takes, so a robot with its own embodiment can check more than a contract does. `sim.capabilities()` now returns `robot`, `control`, an `mcp` capability with the tools `python` and `done`, and `shell`, the workspace's `ssh` capability, which gives a HUD agent its shell and file tools. `control.result_extra()` adds the cells run and the robot calls to the episode's result.
 </Step>
 <Step title="Point a tool-calling agent at it">
   Any agent that opens `control` and calls its tools works:
@@ -82,4 +84,4 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
 
 Settings come from `RUA_CC_<NAME>` variables, or from the `settings` argument of `CodeControl(embodiment, settings=...)`, which wins. They are in the [reference](/reference/code-control#settings).
 
-The agent now has `python`, and replies as described in the [reference](/reference/code-control). The played ticks' camera video (30 fps, or the control rate when it is lower), with one state sample per frame and the state at the end of each request, also stream to the rollout's trace when `HUD_API_KEY` is set in the environment's process.
+The agent now has `python`, `done` and a shell with `rua cell`, and replies as described in the [reference](/reference/code-control). The played ticks' camera video (30 fps, or the control rate when it is lower), with one state sample per frame and the state at the end of each request, also stream to the rollout's trace when `HUD_API_KEY` is set in the environment's process.

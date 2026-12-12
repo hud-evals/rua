@@ -38,7 +38,7 @@ CodeControl(
 
 | Member | Description |
 |--------|-------------|
-| `attach(endpoint) -> CodeControl` | Serve beside the robot wire, as `DirectControl.attach` does. After it, `endpoint.capabilities()` has `control`. |
+| `attach(endpoint) -> CodeControl` | Serve beside the robot wire, as `DirectControl.attach` does. After it, `endpoint.capabilities()` has `control` and `shell`. |
 | `result_extra() -> dict` | What an episode result records. See [the episode result](#the-episode-result). |
 | `workspace` | The [workspace](#the-workspace)'s directory on the env's side, or `None` before the control starts. |
 | `code` | Every setting in use, as `read_code_settings` resolves it. |
@@ -54,6 +54,8 @@ An episode starts with the endpoint's `reset` and ends with its `result`. Each e
 | `done` | `reason` | Direct control's own tool. Moves are refused after it. |
 
 `move` is served only when `hybrid` is on. See [hybrid](#hybrid). Otherwise the agent moves the robot with `robot.move` in a cell.
+
+`CodeControl` also publishes `shell`, the [workspace](#the-workspace)'s `ssh` capability. A HUD agent turns it into its harness's shell and file tools, such as Claude's `bash` and text editor, which work in `/workspace` and can run [`rua cell`](#rua-cell). The tools, the overview, `MANUAL.md` and the names in the kernel follow the same settings, so a feature that is off is in none of them.
 
 ### The `python` reply
 
@@ -85,7 +87,7 @@ The kernel is a Python process in the [workspace](#the-workspace) that lives for
 | `np` | numpy. |
 | `show(image, caption=None)` | Saves an image and puts it in the reply. |
 
-The agent may import anything installed in the env's Python. The kernel starts with a cleaned environment: `PATH`, `HOME`, `MPLCONFIGDIR`, `LANG`, `PYTHONUNBUFFERED` and `PYTHONPATH`, which lets a script `import rua`, and none of the env's variables, so a token in the env's environment does not reach it.
+The agent may import anything installed in the env's Python. Every process in the workspace, the kernel and the shell alike, starts with the workspace's own variables: `PATH`, which has `rua`, `HOME`, `MPLCONFIGDIR`, `LANG`, `PYTHONUNBUFFERED` and `PYTHONPATH`, which lets a script `import rua`. None of the env's variables reach it, so a token in the env's environment does not.
 
 To look at a saved image again, show it: `show(Image.open("images/001.png"))` with `from PIL import Image`.
 
@@ -320,11 +322,11 @@ Each setting is its value in `overrides`, else its variable in `environ` (the pr
 
 ### The workspace
 
-The kernel runs in the agent's workspace, a HUD `Workspace` under [bubblewrap](https://github.com/containers/bubblewrap) that `CodeControl` starts with its server and stops with it. Inside, a process sees:
+The kernel and the agent's shell run in the agent's workspace, a HUD `Workspace` under [bubblewrap](https://github.com/containers/bubblewrap) that `CodeControl` starts with its server and stops with it. Inside, a process sees:
 
 - `/workspace`, writable. It is the working directory and `HOME`, and it starts each episode empty but for `MANUAL.md`.
 - The system directories and the Python prefix, read-only. The `rua` package and the embodiment's package are hidden when the prefix holds them.
-- The kernel's four files at `/opt/rua`, and the robot's socket and the kernel's settings at `/run/rua`, read-only.
+- The kernel's four files at `/opt/rua`, and the robot's socket, the kernel's settings and the `rua` command at `/run/rua`, read-only.
 - A private `/tmp`.
 
 It has its own network and process list, so it cannot reach the bridge, the env's ports or the internet, or signal a process of the env. The model services are reached through the control, so the kernel needs no network for them. The kernel caps itself with hard limits: `kernel_memory_mb` of data, so an allocation past it raises `MemoryError` in the cell, and `kernel_file_mb` for any one file. Core dumps are off. A cell cannot lift the limits. When an episode ends, every process left in the workspace is stopped.

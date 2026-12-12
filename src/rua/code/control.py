@@ -258,6 +258,13 @@ class CodeControl(DirectControl):
         endpoint.add_direct_control(self)
         return self
 
+    async def capabilities(self, robot: Capability) -> list[Capability]:
+        """The ``mcp`` capability and the workspace's ``ssh`` one, named ``shell``, which gives
+        an agent its shell and file tools."""
+        served = await self.start(robot)
+        assert self._workspace is not None
+        return [served, self._workspace.capability("shell")]
+
     async def start(self, robot: Capability) -> Capability:
         if self._workspace is None:
             self._workspace = await self._start_workspace()
@@ -587,11 +594,7 @@ class CodeControl(DirectControl):
     async def _run_cell(self, code: str) -> Content:
         """Run ``rua cell`` in the workspace with ``code`` and turn its reply into content."""
         assert self._workspace is not None
-        clean = [f"{name}={value}" for name, value in workspace.kernel_env().items()]
-        env = shutil.which("env") or "/usr/bin/env"
-        process = await self._workspace.launch(
-            [env, "-i", *clean, f"{workspace.RUN_DIR}/bin/rua", "cell", "--json"]
-        )
+        process = await self._workspace.launch([f"{workspace.RUN_DIR}/bin/rua", "cell", "--json"])
         process.stdin.write(code.encode())
         process.stdin.write_eof()
         finished = asyncio.ensure_future(process.complete())

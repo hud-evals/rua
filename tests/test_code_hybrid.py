@@ -103,6 +103,35 @@ async def test_a_part_a_move_leaves_out_holds_what_the_other_interface_set(
     assert len(grip) == 30 + 15 + 15 + 15
 
 
+async def test_tool_and_code_moves_alternate_omitted_parts_hold_and_a_bad_step_plays_no_tick(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    steps = (
+        "before = robot.observe().step\n"
+        "try:\n"
+        "    robot.step({'gripper': 2.0})\n"
+        "except robot.Refused as error:\n"
+        "    print(error.reason)\n"
+        "robot.step({})\n"
+        "(before, robot.observe().step)"
+    )
+    settings = {**HYBRID, "step": True}
+    async with code_env(world, tmp_path, settings=settings) as run:
+        agent, _ = await run(
+            move(ABOVE), cell(f"robot.move([{CLOSE!r}])"), move(LOWER), cell(steps)
+        )
+
+    actions = np.array(world.actions)
+    assert len(actions) == 30 + 15 + 15 + 1
+    arm, grip = actions[:, :GRIP_COLUMN], actions[:, GRIP_COLUMN]
+    np.testing.assert_allclose(arm[30:45], np.repeat(arm[29:30], 15, axis=0), atol=1e-3)
+    np.testing.assert_allclose(grip[45:], 1.0)
+    np.testing.assert_allclose(arm[60], arm[59], atol=1e-3)
+    out = replies(agent)[-1]
+    assert out.text.splitlines()[0] == "gripper: 2.0 is greater than the maximum of 1"
+    assert out.text.splitlines()[-1] == "Out: (60, 61)"
+
+
 class Racing(CodeAgent):
     """An agent that sends ``move`` while a long cell is running, as parallel tool calls do."""
 

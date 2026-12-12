@@ -118,7 +118,7 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
 
     assert trace.reward == 1.0
     names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
-    assert names == {"python", "done"}
+    assert names == {"python", "done", "bash", "str_replace_based_edit_tool"}
     assert isinstance(fake.requests[0].get("system", Omit()), Omit)
     first = fake.requests[0]["messages"][0]["content"][0]["text"]
     assert first == fuse_prompt(agent.overview, LIFT_TASK.instruction)
