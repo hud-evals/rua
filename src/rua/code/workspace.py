@@ -96,10 +96,14 @@ def login_profile() -> str:
 
 def package_of(module: str) -> Path | None:
     """The directory of ``module``'s top-level package, or ``None`` for a lone module."""
+    name = module.partition(".")[0]
     try:
-        return _package(module.partition(".")[0])
-    except (ImportError, TypeError):
+        found = sys.modules.get(name) or __import__(name)
+    except ImportError:
         return None
+    if not hasattr(found, "__path__") or getattr(found, "__file__", None) is None:
+        return None
+    return _package(name)
 
 
 def _package(name: str) -> Path:

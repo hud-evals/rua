@@ -171,16 +171,19 @@ def _spawn(workspace: Path) -> None:
 
 def _await_reply(kernel: socket.socket, timeout: float, wire: Any) -> dict[str, Any] | None:
     """The kernel's reply, interrupting the cell after ``timeout``. ``None`` is a kernel that
-    did not stop within the grace after the interrupt."""
-    if select.select([kernel], [], [], timeout)[0]:
-        return wire.recv(kernel)
-    wire.send(kernel, {"interrupt": True})
-    if select.select([kernel], [], [], INTERRUPT_GRACE_S)[0]:
-        reply = wire.recv(kernel)
-        if reply is not None:
-            reply["timed_out"] = True
-        return reply
-    return None
+    did not stop within the grace after the interrupt. A kernel that exits raises
+    ``ConnectionError``."""
+    timed_out = not select.select([kernel], [], [], timeout)[0]
+    if timed_out:
+        wire.send(kernel, {"interrupt": True})
+        if not select.select([kernel], [], [], INTERRUPT_GRACE_S)[0]:
+            return None
+    reply = wire.recv(kernel)
+    if reply is None:
+        raise ConnectionError("the kernel exited")
+    if timed_out:
+        reply["timed_out"] = True
+    return reply
 
 
 def _kill(workspace: Path) -> None:

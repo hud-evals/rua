@@ -3,9 +3,11 @@ nothing runs where the workspace cannot be isolated."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import socket
+import sys
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -365,8 +367,53 @@ def test_the_control_reads_a_shown_image_only_as_images_nnn_png_and_never_throug
     for path in ("images/002.png", "../secret.png", "images/../../secret.png", "/etc/passwd", 3):
         with pytest.raises((OSError, ValueError)):
             code_control.shown_image(root, path)
+    os.mkfifo(root / "images" / "003.png")
+    with pytest.raises(ValueError, match="not a file"):
+        code_control.shown_image(root, "images/003.png")
     shutil.rmtree(root / "images")
     (tmp_path / "001.png").write_bytes(b"host")
     (root / "images").symlink_to(tmp_path)
     with pytest.raises(OSError):
         code_control.shown_image(root, "images/001.png")
+
+
+def test_a_lone_module_hides_nothing_and_a_package_hides_its_folder(tmp_path: Path) -> None:
+    (tmp_path / "lone_embodiment.py").write_text("X = 1")
+    (tmp_path / "pkg_embodiment").mkdir()
+    (tmp_path / "pkg_embodiment" / "__init__.py").write_text("")
+    sys.path.insert(0, str(tmp_path))
+    try:
+        assert workspace.package_of("lone_embodiment") is None
+        assert workspace.package_of("pkg_embodiment.inner") == tmp_path / "pkg_embodiment"
+        assert workspace.package_of("no_such_module_here") is None
+    finally:
+        sys.path.remove(str(tmp_path))
+
+
+async def test_an_idle_connection_to_the_robot_socket_does_not_hold_up_the_episode_end(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    idle = (
+        "import socket, subprocess, sys\n"
+        "hold = 'import socket, time; s = socket.socket(socket.AF_UNIX); "
+        's.connect("/run/rua/robot.sock"); time.sleep(600)\'\n'
+        "subprocess.Popen([sys.executable, '-c', hold], start_new_session=True)\n"
+        "import time; time.sleep(1)"
+    )
+    async with code_env(world, tmp_path) as run:
+        await asyncio.wait_for(run(cell(idle)), 60)
+        agent, _ = await asyncio.wait_for(run(cell("1 + 1")), 60)
+
+    assert replies(agent)[0].text == "Out: 2"
+
+
+async def test_a_kernel_that_exits_mid_cell_is_reported_as_exited_not_timed_out(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell("height = 1"), cell("import os\nos._exit(3)"), cell("1 + 1"))
+
+    _, exited, after = replies(agent)
+    assert exited.text.startswith("The kernel exited during this cell.")
+    assert "ran longer" not in exited.text
+    assert after.text == "Out: 2"

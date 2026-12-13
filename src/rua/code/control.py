@@ -21,6 +21,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import weakref
@@ -180,17 +181,18 @@ def _least_seconds(reason: str | None) -> float | None:
 @dataclass
 class _Session:
     """One episode's request socket. ``turn`` lets one request at a time play, from any process
-    in the workspace, ``requests`` are the ones in flight, and ``cells`` is held by a ``python``
-    call while its cell runs."""
+    in the workspace, ``requests`` are the ones in flight, ``connections`` every connection's
+    handler, idle ones too, and ``cells`` is held by a ``python`` call while its cell runs."""
 
     cells: asyncio.Lock = field(default_factory=asyncio.Lock)
     turn: asyncio.Lock = field(default_factory=asyncio.Lock)
     server: asyncio.Server | None = None
     requests: set[asyncio.Task[Any]] = field(default_factory=set)
+    connections: set[asyncio.Task[Any]] = field(default_factory=set)
     cell: int = 0  # the cell running, 0 for none
 
     def close(self) -> None:
-        for task in self.requests:
+        for task in (*self.requests, *self.connections):
             task.cancel()
         if self.server is not None:
             self.server.close()
@@ -380,10 +382,10 @@ class CodeControl(DirectControl):
         session, self._session = self._session, None
         if session is not None:
             session.close()
-            if session.server is not None:
-                await session.server.wait_closed()
         if self._workspace is not None:
             await self._workspace.discard_sandbox()
+        if session is not None and session.server is not None:
+            await session.server.wait_closed()
         await super().end_episode()
 
     def _tools(self) -> list[Tool]:
@@ -560,6 +562,9 @@ class CodeControl(DirectControl):
     ) -> None:
         """Answer one request. A client that hangs up first cancels it, and so stops a move. A
         request ``done`` cancels answers that the episode has ended."""
+        handler = asyncio.current_task()
+        assert handler is not None
+        session.connections.add(handler)
         try:
             message = await wire.arecv(reader)
             if message is None:
@@ -586,6 +591,7 @@ class CodeControl(DirectControl):
         except (ConnectionError, ValueError):
             pass
         finally:
+            session.connections.discard(handler)
             writer.close()
 
     async def _answer(self, session: _Session, message: dict[str, Any]) -> dict[str, Any]:
@@ -665,7 +671,7 @@ class CodeControl(DirectControl):
         if session is not None:
             session.cell = 0
         if images:
-            await self.record_images(self._shown(images, strict=False))
+            await self.record_images(await asyncio.to_thread(self._shown, images, strict=False))
         body: dict[str, Any] = {"step": len(self.recording.ticks)}
         try:
             if not self._lock.locked():
@@ -705,7 +711,8 @@ class CodeControl(DirectControl):
             content.append(TextContent(type="text", text=reply["text"]))
         content.append(TextContent(type="text", text=json.dumps(reply["body"])))
         try:
-            saved = list(self._shown(reply["images"], strict=True).values())
+            shown = await asyncio.to_thread(self._shown, reply["images"], strict=True)
+            saved = list(shown.values())
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise ToolError(f"the cell's images could not be read: {exc!r}") from exc
         fitted = await asyncio.to_thread(_fit, saved)
@@ -761,15 +768,19 @@ def _smaller(size: tuple[int, int] | None) -> str:
 
 def shown_image(root: Path, path: object) -> bytes:
     """The bytes of ``images/NNN.png`` in the workspace ``root``. The kernel names the file, so
-    a path of another form, or one that passes through a symlink, raises rather than being
-    read."""
+    a path of another form, one that passes through a symlink, or anything but a plain file,
+    such as a pipe that would block, raises rather than being read."""
     if not isinstance(path, str) or not re.fullmatch(r"images/[0-9]{3,}\.png", path):
         raise ValueError(f"not an image the cell showed: {path!r}")
     folder = os.open(root / "images", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        file = os.open(path.removeprefix("images/"), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+        file = os.open(path.removeprefix("images/"), flags, dir_fd=folder)
     finally:
         os.close(folder)
+    if not stat.S_ISREG(os.fstat(file).st_mode):
+        os.close(file)
+        raise ValueError(f"{path} is not a file")
     with os.fdopen(file, "rb") as opened:
         data = opened.read(SHOWN_IMAGE_BYTES + 1)
     if len(data) > SHOWN_IMAGE_BYTES:
