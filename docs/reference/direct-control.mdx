@@ -190,6 +190,7 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `overview_placement` | `user`: the overview is the start of the first user message, `overview + "\n\n" + task prompt`, and the agent sends no system prompt. `RUA_DC_OVERVIEW_PLACEMENT=system` sends the overview as the system prompt instead, with the task prompt as the first user message, as before. The overview text is the same either way. Read by `create_direct_agent` and `create_code_agent`. |
 | `frame_history` | `(0,)`: each camera now only. `RUA_DC_FRAME_HISTORY=-14,-7,0` also shows each camera 14 and 7 control steps ago, oldest first. `frame_unit` is `steps`, or `seconds`. |
 | `observe` | Off. When on, a keyframe can take `observe: true`, and the reply shows every camera at that keyframe's `t`. At most 5 keyframes of a call may observe. |
+| `video_native` | Off. When on, the agent is sent a video clip of each move after its reply (`RUA_DC_VIDEO_NATIVE=1`), the `move` description says so, and `create_direct_agent` raises a `ValueError` for a model whose catalog `input_types` lacks `video`. See [Recording traces](/guides/recording-traces). |
 | `max_call_s` | 10 s |
 | `max_keyframes` | 10 |
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |

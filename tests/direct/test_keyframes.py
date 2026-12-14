@@ -249,6 +249,7 @@ def test_one_variable_per_setting_and_code_beats_the_variable():
         "RUA_DC_OVERVIEW_PLACEMENT": "system",
         "RUA_DC_TRIES": "10",
         "RUA_DC_TRY_PERTURB": "1",
+        "RUA_DC_VIDEO_NATIVE": "1",
     }
     assert read_settings(environ=environ) == {
         "path_density": "per_tick",
@@ -265,6 +266,7 @@ def test_one_variable_per_setting_and_code_beats_the_variable():
         "overview_placement": "system",
         "tries": 10,
         "try_perturb": True,
+        "video_native": True,
     }
     settings = read_settings({"notes": True, "max_call_s": 2}, environ)
     assert settings["notes"] is True
