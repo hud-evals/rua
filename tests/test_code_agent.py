@@ -14,10 +14,10 @@ import pytest
 from anthropic import Omit
 from anthropic.types.beta import BetaTextBlock, BetaToolUseBlock
 
-from rua.code import read_code_settings
+from rua.code import CodeControl, read_code_settings
 from rua.code.agent import create_code_agent, overview
 from rua.code.control import manual_text
-from rua.direct import fuse_prompt
+from rua.direct import DirectControl, fuse_prompt
 from rua.direct.agent import OPENAI_LIMITATION
 from rua.direct.agent import overview as direct_overview
 from rua.direct.rotation import GIMBAL_LOCK
@@ -152,3 +152,29 @@ def test_the_system_placement_sets_the_overview_as_the_system_prompt() -> None:
 
     assert agent.config.system_prompt == overview(settings, SPEC)
     assert not hasattr(agent, "overview")
+
+
+async def test_the_envs_prompt_carries_the_overview_once_for_an_agent_that_adds_it(
+    tmp_path: Path,
+) -> None:
+    fake = CellAnthropic()
+    settings = {"rotation": "euler"}
+    agent = create_code_agent(
+        "claude-test", spec=SPEC, settings=settings, max_turns=10, model_client=fake
+    )
+    async with code_env(CodeWorld(), tmp_path, settings=settings) as run:
+        await run.play(agent)
+
+    first = fake.requests[0]["messages"][0]["content"][0]["text"]
+    assert first.startswith(fuse_prompt(agent.overview, ""))
+    assert first.count(agent.overview) == 1
+
+
+def test_the_task_prompt_has_the_overview_in_front_unless_it_goes_in_the_system_prompt() -> None:
+    settings = read_code_settings({}, {})
+    code = CodeControl(cube_embodiment(), settings=settings)
+    system = CodeControl(cube_embodiment(), settings={"overview_placement": "system"})
+
+    assert code.task_prompt("Lift.") == fuse_prompt(overview(settings, SPEC), "Lift.")
+    assert system.task_prompt("Lift.") == "Lift."
+    assert DirectControl(cube_embodiment()).task_prompt("Lift.") == "Lift."

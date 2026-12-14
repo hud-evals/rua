@@ -619,6 +619,11 @@ class DirectControl:
             self._trace_id = get_mcp_trace_id()
         return self._trace_id
 
+    def task_prompt(self, prompt: str) -> str:
+        """The prompt the endpoint's ``reset`` returns. The overview states the agent's turn cap,
+        which the env does not know, so the prompt is unchanged."""
+        return prompt
+
     async def record_images(self, images: Mapping[str, bytes]) -> None:
         """Put PNG images the agent was shown in the trace, by name, at the latest tick."""
         if (recorder := self._recorder) is None or not images:

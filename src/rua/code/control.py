@@ -45,6 +45,7 @@ from rua.code.step import Stepper, serve_step
 from rua.direct import control as direct
 from rua.direct import rotation as orientation
 from rua.direct.control import DirectControl, _SchemaTool
+from rua.direct.fused import fuse_prompt
 from rua.direct.reply import Content, Outcome, render
 from rua.direct.settings import SETTINGS
 from rua.direct.tools import NOTE, bounds, describe, object_schema, part_lines
@@ -264,6 +265,16 @@ class CodeControl(DirectControl):
     def attach(self, endpoint: RobotEndpoint) -> CodeControl:
         super().attach(endpoint)
         return self
+
+    def task_prompt(self, prompt: str) -> str:
+        """The prompt the endpoint's ``reset`` returns: the overview, ``OVERVIEW_SEPARATOR`` and
+        ``prompt``, so an agent the env does not build, such as a CLI agent, gets the overview in
+        its first user message too. ``prompt`` alone when ``overview_placement`` is ``system``."""
+        if self.code["overview_placement"] == "system":
+            return prompt
+        from rua.code.agent import overview  # noqa: PLC0415  (rua.code.agent imports this module)
+
+        return fuse_prompt(overview(self.code, self.embodiment.spec()), prompt)
 
     async def capabilities(self, robot: Capability) -> list[Capability]:
         """The ``mcp`` capability and the workspace's ``ssh`` one, named ``shell``, which gives

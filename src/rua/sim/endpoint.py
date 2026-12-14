@@ -251,6 +251,7 @@ class RobotEndpoint:
             await self._end_direct_episodes()
             for control in self._direct_controls:
                 await control.reset()
+                ep["prompt"] = control.task_prompt(ep["prompt"])
             return ep
 
     async def result(self, *, token: str | None = None, **extra: Any) -> dict[str, Any]:
