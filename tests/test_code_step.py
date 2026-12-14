@@ -130,11 +130,15 @@ async def test_each_step_and_move_of_a_cell_is_recorded_as_a_request_on_the_trac
 
     assert replies(agent)[0].text.endswith("Out: 15")
     requests = [
-        (p["tick"], p["status"], p["played"])
+        (p["t0"], p["t1"], p["status"])
         for p in steps(trace.trace_id, schema=ROBOT_STEP_SCHEMA)
         if p.get("source") == "inference"
     ]
-    assert requests == [(0, "completed", 1), (1, "vetoed", 0), (1, "completed", 15)]
+    assert requests == [
+        (0, 133333, "completed"),
+        (133333, 133333, "vetoed"),
+        (133333, 1133333, "completed"),
+    ]
 
 
 async def test_a_step_over_the_speed_limit_raises_plays_nothing_and_names_the_largest_change(
