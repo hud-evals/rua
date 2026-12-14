@@ -78,7 +78,7 @@ a registry target) rebuild the env when they change. Other task args are episodi
 | Batched | The env (or its `unwrapped`) has `num_envs`, or is a gymnasium `VectorEnv`. |
 | Cameras | Flattened leaves of rank 3 (4 batched) with last dim 1, 3 or 4. |
 | State | Flattened numeric leaves of rank 1 or less (2 or less batched). Other leaves are dropped. |
-| Success | `info["success"]`, `info["is_success"]` or `info["task_success"]`; else Isaac Lab's `termination_manager.get_term("success")`. |
+| Success | Per env, the first of `info["success"]`, `info["is_success"]` or `info["task_success"]` that it set (by `_<key>` mask in a vector env); else Isaac Lab's `termination_manager.get_term("success")` on the step it is done. A slot keeps the latest value until its env is done. `score` is `1.0` or `0.0` from it when reported during the episode, else `total_reward`. |
 | Control rate | `fps`, else the contract's `control_rate`, else `metadata["render_fps"]`, else `1 / unwrapped.step_dt`, else 10. |
 
 `start()` builds the env once to derive the contract when no contract file exists, and raises `RuntimeError`

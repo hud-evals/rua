@@ -205,7 +205,7 @@ icon: "cube"
     {"score": 1.0, "success": True, "total_reward": -1.0}
     ```
 
-    `success` is the first of `info["success"]`, `info["is_success"]` or `info["task_success"]` that the env set. `score` is `1.0` or `0.0` from `success` when the env reports one, and `total_reward` otherwise.
+    `success` is the first of `info["success"]`, `info["is_success"]` or `info["task_success"]` that the env set for the slot, honoring a vector env's `_success`-style masks. Each step updates it until the slot's env is done. `score` is `1.0` or `0.0` from `success` when the env reported it during the episode, even if the episode was graded before it was done, and `total_reward` otherwise. An env that sets the key only on its final step therefore scores `total_reward` when graded before that step.
   </Accordion>
 
   <Accordion title="What if I skip contract.json?">
