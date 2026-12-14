@@ -12,7 +12,7 @@ from hud.capabilities.ssh import SSHClient
 from tests.conftest import ROBOT_STEP_SCHEMA, steps
 
 from .code_rig import CodeWorld, cell, code_env, replies
-from .cube_sim import LIFT_TASK
+from .cube_sim import LIFT_TASK, RATE
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -103,7 +103,7 @@ async def test_after_done_no_process_moves_the_robot(world: CodeWorld, tmp_path:
     printed, last = replies(agent)[-1].text.splitlines()
     outcome, first, second = printed.rsplit(" ", 2)
     assert outcome == "['EpisodeOver']"
-    assert 0 < int(first) < 300
+    assert 0 < int(first) < SLOW[0]["t"] * RATE
     assert int(second) == int(first)
     assert int(first) <= len(world.actions) <= int(first) + 1
     assert last == "Out: 'robot.Refused: you already called done. No more moves are accepted.'"
