@@ -1,8 +1,9 @@
 """The agent side of Code Control: the overview and a language-model agent to match.
 
 The tool descriptions carry the interface, and the shell and file tools come from the agent's
-harness. The prompt here is the overview, the robot spec and
-the manual of every call that is switched on, the same text as ``MANUAL.md`` in the workspace.
+harness. The prompt here is the overview, with the same sections as Direct Control's, the robot
+spec and the manual of every call that is switched on, the same text as ``MANUAL.md`` in the
+workspace.
 It names no budget, no turn count and no time limit, because the interface hides them from the
 agent.
 """
@@ -17,9 +18,9 @@ from hud.types import AgentType
 from rua.code.control import manual_text
 from rua.code.settings import read_code_settings
 from rua.direct import rotation
-from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported
+from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported, sections
 from rua.direct.fused import build_with_overview
-from rua.direct.tools import MEANING, frames_text, motion_text, part_lines, tries_text
+from rua.direct.tools import frames_text, part_lines, path_text, tries_text
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -30,8 +31,9 @@ if TYPE_CHECKING:
 
 
 def overview(settings: Settings, spec: RobotSpec) -> str:
-    """The overview: the tools, the robot spec and the manual."""
-    spaces = list(dict.fromkeys(part.space for part in spec.parts))
+    """The overview: the tools, Direct Control's sections on commanding, replies and how to move,
+    the robot spec and the manual."""
+    motion = path_text(spec) if settings["path_density"] == "keyframes" else ""
     paragraphs = [
         "You control a robot by writing Python. The tool `python` runs a cell in a kernel that "
         "lives for this episode, so names, imports and files carry from one cell to the next. "
@@ -40,19 +42,28 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         "`rua cell -c CODE` or `rua cell file.py` runs a cell in the same kernel. The manual of "
         "every call follows at the end of this message, and the same text is in the file "
         "`MANUAL.md` in the working directory.",
-        "`robot.move(keyframes)` moves the robot and returns when the motion has ended. A call "
-        "carries a list of keyframes. Each keyframe has a time `t`, in seconds from the start of "
-        f"the call, and names the parts it moves. {motion_text(spec)} A call that is refused or "
-        "vetoed raises, the robot does not move, and the reason says why. Read the reason and "
-        "move again. `robot.observe()` returns the state and the cameras and moves nothing.",
-        "Spaces: " + "; ".join(f"{space} is {MEANING[space]}" for space in spaces) + ".",
-        "This robot's parts, with each dimension's range and unit:\n"
-        + "\n".join(part_lines(spec, settings["rotation"])),
-        frames_text(spec, settings),
-        "A reply has what the cell printed, its error, the value of its last expression, and a "
-        "JSON body with the robot's state. Images appear only when a cell shows them, so look "
-        "at the cameras with `show` before you decide where to move. `show(Image.open(path))` "
-        "shows a saved image again.",
+        " ".join(
+            [
+                "`robot.move(keyframes)` moves the robot and returns when the motion has ended. "
+                "`robot.observe()` returns the state and the cameras and moves nothing.",
+                *([motion] if motion else []),
+            ]
+        ),
+        *sections(
+            settings,
+            spec,
+            "A cell's reply has what it printed, its error, the value of its last expression, "
+            "and a JSON body with the robot's state. Images appear only when a cell shows them, "
+            "so look at the cameras with `show` before you decide where to move. "
+            "`show(Image.open(path))` shows a saved image again. `robot.move` returns a status "
+            "and each part's measured state, and raises `robot.Refused` or `robot.Vetoed` "
+            "instead of returning those two statuses.",
+            cameras=False,
+        ),
+        "This robot\nIts parts, with each dimension's range and unit:\n"
+        + "\n".join(part_lines(spec, settings["rotation"]))
+        + "\n"
+        + frames_text(spec, settings),
     ]
     if settings["hybrid"]:
         paragraphs.append(

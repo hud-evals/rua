@@ -19,6 +19,7 @@ from rua.code.agent import create_code_agent, overview
 from rua.code.control import manual_text
 from rua.direct import fuse_prompt
 from rua.direct.agent import OPENAI_LIMITATION
+from rua.direct.agent import overview as direct_overview
 from rua.direct.rotation import GIMBAL_LOCK
 
 from .code_rig import CodeWorld, code_env
@@ -125,8 +126,23 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
     assert manual_text(read_code_settings({}, {})).strip() in first
     served = str(fake.requests[0]["tools"]) + first
     assert "MANUAL.md" in served
-    assert not re.search(r"budget|\bturns?\b", served.replace(GIMBAL_LOCK, ""), re.I)
+    assert not re.search(
+        r"budget|\bturns?\b(?! along)|calls in this episode", served.replace(GIMBAL_LOCK, ""), re.I
+    )
     assert fake.images_in(fake.requests[len(CELLS)]) == 1
+
+
+def test_the_overview_has_the_sections_of_direct_controls() -> None:
+    settings = read_code_settings({}, {})
+    headings = ["How you command the robot", "Holding and pausing", "Replies", "How to move"]
+    headings.append("This robot")
+
+    def sections_of(prompt: str) -> list[str]:
+        firsts = [paragraph.split("\n")[0] for paragraph in prompt.split("\n\n")]
+        return [first for first in firsts if first in headings]
+
+    assert sections_of(overview(settings, SPEC)) == headings
+    assert sections_of(direct_overview(settings, SPEC, max_turns=5)) == headings
 
 
 def test_the_system_placement_sets_the_overview_as_the_system_prompt() -> None:

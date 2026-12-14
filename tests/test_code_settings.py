@@ -103,7 +103,7 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
     assert "`python`" in text and "`done`" in text and "`MANUAL.md`" in text
     assert "`done`" not in code_overview(read_code_settings({"notes": False}, {}), spec)
     assert not re.search(
-        r"budget|\bturns?\b|remaining|time limit|simulated|wait",
+        r"budget|\bturns?\b(?! along)|calls in this episode|remaining|time limit|simulated|wait",
         text.replace(GIMBAL_LOCK, ""),
         re.I,
     )
