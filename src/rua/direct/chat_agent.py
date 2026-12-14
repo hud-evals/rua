@@ -3,14 +3,15 @@
 hud's ``OpenAIChatAgent`` sends only the last image of a tool result and never drops an old
 one, so a multi-camera reply reaches the model as one camera and a long episode ends in the
 provider's request size limit. This subclass sends every image and replaces the images of
-turns older than ``image_turns`` with a text stub, the same horizon a Claude agent gets.
+turns older than ``image_turns`` with a text stub, the same horizon a Claude agent gets. A clip
+(``video_clips``) is pruned with the images of its turn.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
-from hud.agents.openai_compatible.agent import OpenAIChatAgent
+from hud.agents.openai_compatible.agent import OpenAIChatAgent, OpenAIChatRunState
 from hud.agents.types import OpenAIChatConfig
 from hud.types import ImageContent
 from pydantic import Field
@@ -48,13 +49,14 @@ class ChatHorizonAgent(OpenAIChatAgent):
             return formatted
         tool_message, user_message = formatted
         content = cast("list[dict[str, Any]]", user_message["content"])
+        clips = [part for part in content if part["type"] == "video_url"]
         content[1:] = [
             {
                 "type": "image_url",
                 "image_url": {"url": f"data:{image.mimeType};base64,{image.data}"},
             }
             for image in images
-        ]
+        ] + clips
         return [tool_message, user_message]
 
     async def get_response(
@@ -65,15 +67,21 @@ class ChatHorizonAgent(OpenAIChatAgent):
         citations_enabled: bool = False,
     ) -> AgentStep:
         if self.config.image_turns is not None:
-            drop_old_images(state.messages, self.config.image_turns)
+            pruned = drop_old_images(state.messages, self.config.image_turns)
+            observed = cast("OpenAIChatRunState", state).observed
+            observed[:] = [ref for ref in observed if ref["tool_call_id"] not in pruned]
         return await super().get_response(
             state, system_prompt=system_prompt, citations_enabled=citations_enabled
         )
 
 
-def drop_old_images(messages: list[ChatCompletionMessageParam], turns: int) -> None:
-    """Replace the images of all but the newest ``turns`` tool results with a text stub."""
-    kept = 0
+MEDIA = ("image_url", "video_url")
+
+
+def drop_old_images(messages: list[ChatCompletionMessageParam], turns: int) -> set[str]:
+    """Replace the images and clips of all but the newest ``turns`` tool results with a text
+    stub. Returns the ids of the tool calls it pruned."""
+    kept, pruned = 0, set[str]()
     for index in range(len(messages) - 1, 0, -1):
         message = messages[index]
         content = message.get("content")
@@ -84,11 +92,13 @@ def drop_old_images(messages: list[ChatCompletionMessageParam], turns: int) -> N
         ):
             continue
         parts = cast("list[dict[str, Any]]", content)
-        if not any(part.get("type") == "image_url" for part in parts):
+        if not any(part.get("type") in MEDIA for part in parts):
             continue
         kept += 1
         if kept > turns:
+            pruned.add(cast("dict[str, Any]", messages[index - 1])["tool_call_id"])
             content[:] = [
-                {"type": "text", "text": IMAGE_STUB} if part.get("type") == "image_url" else part
+                {"type": "text", "text": IMAGE_STUB} if part.get("type") in MEDIA else part
                 for part in parts
             ]
+    return pruned
