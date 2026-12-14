@@ -317,7 +317,7 @@ The kernel runs in the agent's workspace, a HUD `Workspace` under [bubblewrap](h
 
 It has its own network and process list, so it cannot reach the bridge, the env's ports or the internet, or signal a process of the env. The model services are reached through the control, so the kernel needs no network for them. The kernel caps itself with hard limits: `kernel_memory_mb` of data, so an allocation past it raises `MemoryError` in the cell, and `kernel_file_mb` for any one file. Core dumps are off. A cell cannot lift the limits. When an episode ends, every process left in the workspace is stopped.
 
-Where bubblewrap cannot isolate the workspace, the env does not start: `CodeControl` raises a `RuntimeError` that says why. Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's default seccomp profile refuses both, and so does gVisor, which is how HUD runs plain images on Modal. `control.workspace` is the workspace's directory on the env's side. It keeps the last episode's files until the next episode starts.
+Where bubblewrap cannot isolate the workspace, the env does not start: `CodeControl` raises a `RuntimeError` that says why. Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's default seccomp profile refuses both. When the env runs as root, every process in the workspace runs as uid and gid 1000, so keep the env's own files, such as its bridge and grader, owned by root and unreadable by others. `control.workspace` is the workspace's directory on the env's side. It keeps the last episode's files until the next episode starts.
 
 ## The episode result
 

@@ -14,6 +14,7 @@ import pytest
 from rua.code import control as code_control
 from rua.code import workspace
 
+from . import cube_sim
 from .code_rig import CodeWorld, cell, code_env, replies, workspace_file
 from .cube_sim import LIFT_TASK
 
@@ -104,6 +105,48 @@ async def test_a_cell_cannot_read_the_interface_the_env_or_its_processes(
     seen = replies(agent)[0].text.splitlines()
     assert seen[:3] == ["[False, False, False]", "no interface", "False"]
     assert "HUD_API_KEY" not in seen[3] and "ROBOT_TOKEN" not in seen[3]
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="the workspace drops to the agent's uid as root only")
+async def test_as_root_the_kernel_runs_as_the_agent_and_reads_only_what_it_needs(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    grader = tmp_path / "grader.py"
+    grader.write_text("SECRET = 1")
+    grader.chmod(0o600)
+    closed = [str(Path(code_control.__file__)), str(Path(cube_sim.__file__)), str(grader)]
+    cells = (
+        "import os\n"
+        "print(os.getuid(), os.getgid())\n"
+        f"for path in ['/opt/rua/kernel.py', *{closed!r}]:\n"
+        "    try:\n"
+        "        open(path).read()\n"
+        "        print('read')\n"
+        "    except OSError as exc:\n"
+        "        print(type(exc).__name__)\n"
+        "print(robot.observe().step)\n"
+        "show(np.zeros((4, 4, 3), np.uint8))"
+    )
+
+    def leave_a_root_only_file() -> None:
+        shown = workspace_file(world, "grader.py")
+        shown.write_text("SECRET = 1")
+        shown.chmod(0o600)
+
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(
+            cell(cells), leave_a_root_only_file, cell("open('/workspace/grader.py').read()")
+        )
+        image = workspace_file(world, "images/001.png").stat()
+
+    first, second = replies(agent)
+    seen = first.text.splitlines()
+    assert seen[0] == f"{workspace.AGENT_UID} {workspace.AGENT_GID}"
+    assert seen[1] == "read"
+    assert "read" not in seen[2:5]
+    assert seen[5] == "0"
+    assert (image.st_uid, image.st_gid) == (workspace.AGENT_UID, workspace.AGENT_GID)
+    assert "PermissionError" in second.text
 
 
 async def test_a_cell_writes_the_workspace_and_a_private_tmp_and_nothing_else(

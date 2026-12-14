@@ -7,15 +7,19 @@ and a process list of its own, so it cannot reach the bridge or the internet, or
 process of the env. Where bubblewrap cannot run, the workspace does not start, and so neither
 does the env.
 
+When the env runs as root, every process in the workspace runs as uid and gid 1000, as in HUD's
+code tasks, so a file of the env that only root may read stays closed to the agent even where a
+mount shows it. Off root, processes keep the env's own uid.
+
 Bubblewrap needs unprivileged user namespaces and a mountable ``/proc``. Docker's default seccomp
-profile refuses both, and so does gVisor, which is how HUD runs plain images on Modal.
+profile refuses both.
 """
 
 from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from hud.environment.workspace import DEFAULT_SYSTEM_MOUNTS, Mount, Workspace
@@ -28,6 +32,7 @@ KERNEL_FILES = ("kernel.py", "helpers.py", "robot.py", "wire.py")
 KERNEL_DIR = "/opt/rua"
 RUN_DIR = "/run/rua"
 GUEST = "/workspace"
+AGENT_UID = AGENT_GID = 1000
 
 
 def build(root: Path, run: Path, hidden: Iterable[Path] = ()) -> Workspace:
@@ -38,7 +43,22 @@ def build(root: Path, run: Path, hidden: Iterable[Path] = ()) -> Workspace:
     ]
     mounts.append(Mount("ro", src=str(run), dst=RUN_DIR))
     mounts += _python([_package("rua"), *hidden])
-    return Workspace(root, mounts=mounts, network=False, require_isolation=True)
+    return Workspace(
+        root,
+        mounts=[*_parents(mounts), *mounts],
+        network=False,
+        require_isolation=True,
+        shell_uid=AGENT_UID,
+        shell_gid=AGENT_GID,
+    )
+
+
+def hand_over(*paths: Path) -> None:
+    """Give each of ``paths`` to the agent's uid, which the workspace runs as when the env is
+    root. Off root this does nothing."""
+    if os.geteuid() == 0:
+        for path in paths:
+            os.lchown(path, AGENT_UID, AGENT_GID)
 
 
 def kernel_env() -> dict[str, str]:
@@ -86,6 +106,22 @@ def _python(hidden: Iterable[Path]) -> list[Mount]:
         if path.is_dir() and any(path.is_relative_to(root) for root in bound)
     ]
     return mounts
+
+
+def _parents(mounts: Iterable[Mount]) -> list[Mount]:
+    """An empty, world-readable tmpfs on each directory above ``mounts`` that nothing else
+    mounts. Bubblewrap makes the directories it creates for a mount root-only, so the agent's uid
+    could not reach the mount through them."""
+    mounts = list(mounts)
+    every = [*DEFAULT_SYSTEM_MOUNTS, *mounts]
+    points = {PurePosixPath("/"), *(PurePosixPath(m.dst) for m in every)}
+    trees = [PurePosixPath(m.dst) for m in every if m.kind in ("ro", "rw")]
+    parents: set[PurePosixPath] = set()
+    for mount in mounts:
+        for parent in PurePosixPath(mount.dst).parents:
+            if parent not in points and not any(parent.is_relative_to(t) for t in trees):
+                parents.add(parent)
+    return [Mount("tmpfs", dst=str(path)) for path in sorted(parents, key=lambda p: len(p.parts))]
 
 
 def _prefixes() -> list[Path]:

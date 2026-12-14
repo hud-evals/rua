@@ -509,8 +509,10 @@ class CodeControl(DirectControl):
         await ws.discard_sandbox()
         root = ws.root
         await asyncio.to_thread(_empty, root)
-        for folder in ("images", "outputs", ".rua"):
-            (root / folder).mkdir()
+        folders = [root / folder for folder in ("images", "outputs", ".rua")]
+        for folder in folders:
+            folder.mkdir()
+        workspace.hand_over(*folders)
         (root / "MANUAL.md").write_text(manual_text(self.code))
         session = self._session = _Session()
         path = private / "run" / "robot.sock"
