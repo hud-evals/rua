@@ -455,7 +455,6 @@ class SpyRecorder:
     opened: ClassVar[list[SpyRecorder]] = []
 
     def __init__(self, **kwargs: Any) -> None:
-        self.trace_id = kwargs["trace_id"]
         self.ticks: list[int] = []
         self.frames: list[np.ndarray] = []
         self.opened.append(self)
@@ -467,8 +466,11 @@ class SpyRecorder:
     def flush_observation(self) -> None:
         pass
 
-    def record_inference(self, chunk: Any, **request: Any) -> None:
+    def record_action(self, name: str, **request: Any) -> None:
         pass
+
+    def flush(self) -> dict[str, int]:
+        return {"t0": 0, "t1": 0, "fps": 15}
 
     def close(self) -> None:
         pass
@@ -485,15 +487,13 @@ async def test_moves_from_cells_are_recorded_in_the_trace_like_the_move_tool_s(
     world: CodeWorld, tmp_path: Path, traced: list[SpyRecorder]
 ) -> None:
     direct = World(embodiment=cube_embodiment())
-    _, direct_trace = await drive(direct, folder(tmp_path, "direct"), move(*REACH))
+    await drive(direct, folder(tmp_path, "direct"), move(*REACH))
     [by_tool] = traced
     traced.clear()
     async with code_env(world, folder(tmp_path, "code")) as run:
-        _, trace = await run(cell(f"robot.move({REACH!r})"))
+        await run(cell(f"robot.move({REACH!r})"))
 
     [by_cell] = traced
-    assert by_tool.trace_id == direct_trace.trace_id
-    assert by_cell.trace_id == trace.trace_id
     assert by_cell.ticks == by_tool.ticks == list(range(46))
     assert not np.array_equal(by_cell.frames[0], by_cell.frames[-1])
     for ours, theirs in zip(by_cell.frames, by_tool.frames, strict=True):
@@ -504,13 +504,10 @@ async def test_each_episode_records_moves_under_its_own_trace(
     world: CodeWorld, tmp_path: Path, traced: list[SpyRecorder]
 ) -> None:
     async with code_env(world, tmp_path) as run:
-        _, first = await run(cell(f"robot.move({REACH!r})"))
-        _, second = await run(cell("robot.observe()"), cell(f"robot.move({REACH!r})"))
+        await run(cell(f"robot.move({REACH!r})"))
+        await run(cell("robot.observe()"), cell(f"robot.move({REACH!r})"))
 
-    assert [(r.trace_id, len(r.ticks)) for r in traced] == [
-        (first.trace_id, 46),
-        (second.trace_id, 46),
-    ]
+    assert [len(r.ticks) for r in traced] == [46, 46]
 
 
 async def test_cells_drive_the_sim_and_observe_reports_what_the_sim_shows(
