@@ -28,6 +28,8 @@ SETTINGS: Settings = {
     "rotation": "offsets",
     "gimbal_note": True,
     "overview_placement": "user",
+    "tries": 1,
+    "try_perturb": False,
 }
 
 _CHOICES = {
@@ -112,3 +114,5 @@ def _check(settings: Settings) -> None:
         raise ValueError("setting 'frame_history': must increase and end at 0 (now)")
     if settings["max_call_s"] <= 0 or settings["max_keyframes"] < 1:
         raise ValueError("settings 'max_call_s' and 'max_keyframes' must be positive")
+    if settings["tries"] < 1:
+        raise ValueError("setting 'tries' must be at least 1")

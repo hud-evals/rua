@@ -188,6 +188,7 @@ async def code_env(
         cube_embodiment(reference),
         settings={"rotation": "euler", **(settings or {})},
         cameras=cameras,
+        task=task,
     )
     async with sim_env(cube_sim(tmp_path, make, reference=reference), "arm", control=control) as (
         env,

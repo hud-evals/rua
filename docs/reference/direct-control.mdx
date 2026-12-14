@@ -26,6 +26,7 @@ icon: "hand-pointer"
 | Other tool | Effect |
 |------------|--------|
 | `done` | Ends the agent's moves: a later `move` is refused. It takes `reason` and is served only when notes are on. |
+| `reset` | Served only when the `tries` setting is above 1. Grades the try in progress and, if tries are left, resets the sim to the episode's start for the next one. See [Tries](#tries). |
 
 A part or dimension a keyframe leaves out holds, and so does one set to null. A position part the whole call leaves out keeps its last command, not the measured value, so a closed hand stays closed and an arm that sags under load does not drift down call by call. A `base_vel` part left out keeps its last commanded velocity. All parts share one clock.
 
@@ -59,7 +60,7 @@ A veto for a hand path that cannot be followed adds a `blocked` object, when the
 | Case | Result |
 |------|--------|
 | Bad call: an unknown part or dimension, a value outside the schema's range, a missing or non-increasing `t`, more than `max_keyframes` keyframes | Refused with a JSON reply and the camera frames, not a tool error. Nothing plays and the robot holds. The reason names the part and keyframe. |
-| A call after `done` | Refused: no more moves are accepted. |
+| A call after `done`, or after the last try was graded | Refused: no more moves are accepted. |
 | Joint limit, self-collision, one arm hitting another, unreachable pose, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. The embodiment decides which of these it can check. A speed or acceleration veto names the part, keyframe and limit and gives the minimum feasible time. |
 | A contract arm's controller limit | Vetoed when a row would leave the controller's declared limits. There is no minimum time. |
 | A contract arm that reads past a limit | Played, with the rows clipped into the declared limits, so a call can move it back inside. |
@@ -158,6 +159,20 @@ yield grade(LIFT, control.recording)
 
 `grade` returns `score` (1.0 or 0.0), `success`, the `measure`, and the agent's `done_reason`, kept beside the measure so a review can check one against the other.
 
+## Tries
+
+With the `tries` setting at N above 1, the agent gets N tries at the episode and the tool `reset`. A call grades the try in progress the way the episode is graded: by `DirectControl(task=...)` on the recording when the control has a task, else by the sim's `result`. If tries are left, it then resets the sim to the episode's start, starts a new recording, and replies with the try's grade and the reset scene:
+
+```json
+{"try": 1, "score": 0.0, "success": false, "tries_left": 2, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3, "y": 0.0, "z": 0.12, "roll": -180.0, "pitch": 0.0, "yaw": 0.0}}, "gripper": {"grip": 0.0}}}
+```
+
+The last try's call grades it, resets nothing, and every later move is refused. The episode's grade is the template's usual one, so it is the score of the try in progress when the episode ends: the last try's after the last reset, or the current one's when the agent ends earlier. It is not the best try's. `control.result_extra()` gives `tries` and `try_scores`, the score of each try `reset` graded; merge it into the grade the template yields to put them in the trace: `yield {**grade(task, control.recording), **control.result_extra()}`.
+
+The reset is the bridge's own `reset`, called again with the episode's task args, on the same slot and the same trace. A seeded episode replays its seed, so each try starts from the same scene. With `try_perturb` on, the reset also gets `perturb=<try number>`, which a `GymBridge` passes to the env's `reset` in `options`; what it changes is the env's choice. A lockstep batch shares one reset, so tries need a single-env bridge. An env whose task changes per episode sets `control.task` in its template.
+
+A `max_ticks` cap counts the whole episode, every try together.
+
 ## Settings
 
 The interface settings are the tunable factors of the interface itself. `rua.direct.SETTINGS` holds each setting's one default. `DirectControl(embodiment)` and `create_direct_agent(...)` resolve every setting the same way, so the tool and the prompt agree: the value in their `settings=` argument, else the `RUA_DC_<NAME>` variable, else the default. A setting it does not know, or a value that does not parse, raises a `ValueError` that names it.
@@ -180,6 +195,8 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |
 | `describe_cameras` | On. The `move` description says once where each camera is, from each camera's [`camera`](/reference/contract#camera-placement) contract field. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
+| `tries` | 1. Above 1, the agent gets that many tries and the `reset` tool; see [Tries](#tries). |
+| `try_perturb` | Off. When on, each reset passes `perturb=<try number>` to the sim's reset, for an env that varies its start mildly. |
 
 An episode has no limit of rua's own. If a benchmark's standard implementation has a time limit, the environment states it in the task prompt.
 

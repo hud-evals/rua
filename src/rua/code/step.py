@@ -54,7 +54,6 @@ _STATUS: dict[str, RequestStatus] = {
 }
 _ACCEL_SLACK = 1e-9
 _UNITS = {"m": "m", "rad": "deg", "1": "grip"}
-_DONE = "you already called done. No more moves are accepted."
 _SPEED = re.compile(
     r"^(?P<part>[^,:]+), keyframe \d+: (?P<what>.+?) (?:moves too fast|accelerates too hard) "
     r"between t=\S+ s and t=\S+ s, peak (?P<peak>[0-9.e+-]+) against a limit of "
@@ -92,8 +91,8 @@ class Stepper:
                 tick = control._tick - 1  # noqa: SLF001
                 try:
                     self._schema(targets)
-                    if control.recording.done_reason is not None:
-                        raise wire.RequestError("Refused", _DONE)
+                    if (closed := control.closed()) is not None:
+                        raise wire.RequestError("Refused", closed)
                     if obs["terminated"]:
                         raise wire.RequestError("EpisodeOver", "the episode has ended")
                     measured = control.embodiment.measure(obs["data"])

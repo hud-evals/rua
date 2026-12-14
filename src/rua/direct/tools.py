@@ -250,6 +250,24 @@ DONE_DESCRIPTION = (
 )
 
 
+def tries_text(tries: int) -> str:
+    """The overview's paragraph on tries, for an episode with more than one."""
+    return (
+        f"You get {tries} tries. `reset` ends the try in progress, gives its score from "
+        "0 to 1 and how many tries are left, and puts the scene back as it was at the start for "
+        "the next one. Your final score is the score of the try in progress when the episode ends."
+    )
+
+
+def reset_description(tries: int) -> str:
+    return (
+        f"End the try in progress and grade it. You get {tries} tries. The reply gives the try's "
+        "score, from 0 to 1, and how many tries are left. If any are left, the scene is reset to "
+        "how the episode started and the reply shows it. After the last try nothing more moves. "
+        "Your final score is the score of the try in progress when the episode ends."
+    )
+
+
 def bounds(part: Part, dim: Dim) -> tuple[float, float]:
     """The range a keyframe value may take, in the tool's units (degrees for angles)."""
     offsets = SPACES[part.space].offsets

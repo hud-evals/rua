@@ -305,6 +305,32 @@ class RobotBridge(ABC):
         ended = {"ended_by": "max_ticks"} if slot.capped else {}
         return {**grade, "max_ticks": slot.max_ticks, **ended}
 
+    async def _grade_episode(self, token: str | None) -> dict[str, Any]:
+        """Control-plane grade: this slot's score so far, read on the sim thread. Frees nothing."""
+        slot = self._registry.resolve(token)
+        return (await self._run_on_sim(self.result_slots))[slot.index]
+
+    async def _retry_episode(self, token: str | None, **options: Any) -> dict[str, Any]:
+        """Control-plane retry: reset the sim again with this episode's own task args.
+
+        The slot keeps its token and connection, and ``options`` are added to the args. A lockstep
+        batch shares one reset, so only a single-env bridge can retry one slot.
+        """
+        slot = self._registry.resolve(token)
+        if self.num_envs != 1:
+            raise ValueError(
+                f"retry resets the whole batch of {self.num_envs} envs, so it needs a "
+                "single-env bridge"
+            )
+        self.total_reward = 0.0
+        self.success = False
+        self.terminated = False
+        kwargs = {**self._episode_kwargs, **options}
+        self.task_description = await self._run_on_sim(self.reset, **kwargs)
+        slot.action = None
+        slot.idle = False
+        return {"prompt": self.task_description}
+
     @abstractmethod
     def reset(self, **kwargs: Any) -> str:
         """Reset the sim for a new episode; return the task prompt."""
@@ -519,7 +545,8 @@ class RobotBridge(ABC):
     async def serve_control(self, host: str = "127.0.0.1", port: int = 0) -> asyncio.Server:
         """Serve the JSON-RPC side channel.
 
-        Its methods are ``capabilities``, ``url``, ``contract``, ``reset`` and ``result``.
+        Its methods are ``capabilities``, ``url``, ``contract``, ``reset``, ``result``, ``grade``
+        and ``retry``.
         """
         return await asyncio.start_server(self._handle_control, host, port)
 
@@ -564,6 +591,14 @@ class RobotBridge(ABC):
             if token is not None and not isinstance(token, str):
                 raise ValueError("result: 'token' must be a string when given")
             return await self._release_episode(token)
+        if method in ("grade", "retry"):
+            params = dict(params)
+            token = params.pop("token", None)
+            if token is not None and not isinstance(token, str):
+                raise ValueError(f"{method}: 'token' must be a string when given")
+            if method == "grade":
+                return await self._grade_episode(token)
+            return await self._retry_episode(token, **params)
         raise ValueError(f"unknown method {method!r}")
 
 

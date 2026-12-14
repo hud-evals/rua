@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from hud.environment.workspace import Workspace
 
     from rua.direct.embodiment import Embodiment
+    from rua.direct.recording import Task
     from rua.direct.settings import Settings
     from rua.sim.endpoint import RobotEndpoint
 
@@ -223,6 +224,7 @@ class CodeControl(DirectControl):
         cameras: CameraSource | None = None,
         robot: str = "robot",
         name: str = "control",
+        task: Task | None = None,
     ) -> None:
         self.code = read_code_settings(settings)
         self.camera_source = cameras
@@ -231,6 +233,7 @@ class CodeControl(DirectControl):
             settings={setting: self.code[setting] for setting in SETTINGS},
             robot=robot,
             name=name,
+            task=task,
         )
         self.services = services.Services(self.code)
         self._private: Path | None = None
@@ -259,7 +262,7 @@ class CodeControl(DirectControl):
         return None if self._private is None else self._private / "workspace"
 
     def attach(self, endpoint: RobotEndpoint) -> CodeControl:
-        endpoint.add_direct_control(self)
+        super().attach(endpoint)
         return self
 
     async def capabilities(self, robot: Capability) -> list[Capability]:
@@ -322,6 +325,7 @@ class CodeControl(DirectControl):
         """What an episode result records: the cells played and what they asked of the robot.
         An env passes it on: ``endpoint.result(**control.result_extra())``."""
         extra: dict[str, Any] = {
+            **super().result_extra(),
             "cells": self.cells_run,
             "kernels_started": self.kernels_started,
             "robot_calls": self.call_summary(),
@@ -363,7 +367,6 @@ class CodeControl(DirectControl):
         if self._session is not None:
             self._session.close()
         self._session = None
-        self.services.reset()
         self.cells_run = 0
         self.kernels_started = 0
         self.move_tool_calls = 0
@@ -377,6 +380,15 @@ class CodeControl(DirectControl):
     async def _open_recording(self, obs: dict[str, Any]) -> None:
         self._latest = obs  # every move starts here, with the robot as it is
         await super()._open_recording(obs)
+
+    def begin_try(self) -> None:
+        """A new try keeps the kernel, its namespace and the workspace; only the scene restarts."""
+        super().begin_try()
+        self.services.reset()
+
+    async def _reset(self) -> Content:
+        async with self._between_cells() as turn, turn:
+            return await super()._reset()
 
     async def end_episode(self) -> None:
         session, self._session = self._session, None

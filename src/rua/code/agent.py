@@ -19,7 +19,7 @@ from rua.code.settings import read_code_settings
 from rua.direct import rotation
 from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported
 from rua.direct.fused import build_with_overview
-from rua.direct.tools import MEANING, frames_text, motion_text, part_lines
+from rua.direct.tools import MEANING, frames_text, motion_text, part_lines, tries_text
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -66,6 +66,10 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         paragraphs.append(
             "Give each cell a short note saying what you see and why you chose it. When the "
             "task is finished, call `done` with a short reason. Moves are refused after that."
+        )
+    if settings["tries"] > 1:
+        paragraphs.append(
+            tries_text(settings["tries"]) + " The kernel, its variables and its files stay."
         )
     paragraphs.append(manual_text(settings).strip())
     return "\n\n".join(paragraphs)
