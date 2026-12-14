@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from hud.capabilities.ssh import SSHClient
+from hud.environment.workspace import Mount
 
 from rua.code import control as code_control
 from rua.code import workspace
@@ -260,6 +262,35 @@ async def test_a_process_a_cell_leaves_running_ends_with_the_episode(
 
     assert [reply.text for reply in replies(first)] == ["Out: True", "Out: True"]
     assert replies(second)[0].text == "Out: False"
+
+
+async def test_a_login_shell_finds_rua_and_the_kernels_python_after_a_profile_resets_path(
+    world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    profile = tmp_path / "profile"
+    profile.write_text('PATH="/usr/local/bin:/usr/bin:/bin:/usr/games"\nexport PATH\n')
+    build = workspace.build
+
+    def debian(*args: object, **kwargs: object) -> object:
+        ws = build(*args, **kwargs)  # type: ignore[arg-type]
+        ws.mounts = (*ws.mounts, Mount("ro", src=str(profile), dst="/etc/profile"))
+        return ws
+
+    monkeypatch.setattr(workspace, "build", debian)
+    seen: list[str] = []
+
+    async def shell() -> None:
+        assert world.control is not None and world.control._workspace is not None  # noqa: SLF001
+        client = await SSHClient.connect(world.control._workspace.capability("shell"))  # noqa: SLF001
+        commands = ("rua cell -c 'held + 1'", "python -c 'import numpy, rua; print(\"ok\")'")
+        seen.extend([(await client.run(command, check=False)).stdout for command in commands])
+
+    async with code_env(world, tmp_path) as run:
+        await run(cell("held = 41"), shell)
+
+    out, imported = seen
+    assert out.splitlines()[0] == "Out: 42"
+    assert imported.strip() == "ok"
 
 
 async def test_the_env_does_not_start_where_the_workspace_cannot_be_isolated(

@@ -519,6 +519,7 @@ class CodeControl(DirectControl):
             folder.mkdir()
         workspace.hand_over(*folders)
         (root / "MANUAL.md").write_text(manual_text(self.code))
+        (root / ".bash_profile").write_text(workspace.login_profile())
         session = self._session = _Session()
         path = private / "run" / "robot.sock"
         path.unlink(missing_ok=True)

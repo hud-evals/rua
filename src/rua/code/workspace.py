@@ -18,6 +18,7 @@ profile refuses both.
 from __future__ import annotations
 
 import os
+import shlex
 import sys
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -49,7 +50,7 @@ def build(root: Path, run: Path, hidden: Iterable[Path] = ()) -> Workspace:
         mounts=[*_parents(mounts), *mounts],
         network=False,
         require_isolation=True,
-        env={"PATH": _path(), "PYTHONPATH": KERNEL_DIR},
+        env={"PATH": _path(), "HOME": GUEST, "PYTHONPATH": KERNEL_DIR},
         shell_uid=AGENT_UID,
         shell_gid=AGENT_GID,
     )
@@ -61,6 +62,13 @@ def hand_over(*paths: Path) -> None:
     if os.geteuid() == 0:
         for path in paths:
             os.lchown(path, AGENT_UID, AGENT_GID)
+
+
+def login_profile() -> str:
+    """The workspace's ``~/.bash_profile``. HUD runs every shell session as ``bash -l``, which
+    reads ``/etc/profile`` first, and on Debian that resets ``PATH``, dropping ``rua`` and the
+    kernel's Python."""
+    return f"export PATH={shlex.quote(_path())}\n"
 
 
 def kernel_env() -> dict[str, str]:
