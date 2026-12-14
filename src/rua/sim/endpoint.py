@@ -227,7 +227,8 @@ class RobotEndpoint:
                     f"direct control needs robot capability {control.robot!r}; "
                     f"available: {[capability.name for capability in capabilities]}"
                 )
-            capabilities += await control.capabilities(robot)
+            served = await control.capabilities(robot)
+            capabilities += [c for c in (control.observations, *served) if c is not None]
         return capabilities
 
     async def reset(self, **task_args: Any) -> dict[str, Any]:
