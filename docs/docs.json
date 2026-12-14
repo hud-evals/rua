@@ -69,7 +69,6 @@
             "reference/direct-control",
             "reference/sim",
             "reference/contract",
-            "reference/telemetry",
             { "group": "Embodiment catalogue", "root": "catalog/index", "expanded": false, "pages": ["catalog/bimanual", "catalog/upper-body", "catalog/dexterous-hand", "catalog/drone", "catalog/humanoid", "catalog/legged", "catalog/mobile-base", "catalog/mobile-manipulator", "catalog/single-arm"] }
           ] },
           { "group": "More", "pages": ["more/faq"] }

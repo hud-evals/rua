@@ -137,7 +137,12 @@ def render(
     content: Content = [TextContent(type="text", text=json.dumps(body))]
     for image in images:
         content.append(TextContent(type="text", text=_caption(image.frame, image.size)))
-        content.append(ImageContent(type="image", data=image.data, mime_type=image.mime))
+        stamp = {"camera": image.frame.camera, "t": image.frame.t}
+        content.append(
+            ImageContent(
+                type="image", data=image.data, mime_type=image.mime, meta={"hud/video": stamp}
+            )
+        )
     return content
 
 
