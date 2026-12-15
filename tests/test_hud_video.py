@@ -61,7 +61,7 @@ async def clipped(agent_class: type, config: type, **stamp: Any) -> tuple[Any, T
         data = base64.b64encode(FILES[index]).decode()
         payload = {"camera": "observation/front", "index": index, "t0": t0, "t1": t1}
         buffer.add(ObservedRecord("step.video_segment", {**payload, "segment": {"data": data}}))
-    await agent._append_clip(SimpleNamespace(observations=buffer), result)  # noqa: SLF001
+    await agent._append_clips(SimpleNamespace(observations=buffer), result)  # noqa: SLF001
     return agent, result
 
 
