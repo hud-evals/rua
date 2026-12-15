@@ -106,6 +106,7 @@ def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
         "Rules",
         _rules(spec, settings),
         *(["Set note to what you see and why you chose this move."] if settings["notes"] else []),
+        *(["A video clip of the move follows its reply."] if settings["video_native"] else []),
         *_example_lines(spec, settings),
     ]
     return "\n".join(lines)

@@ -7,30 +7,36 @@ import contextlib
 import importlib
 import logging
 import queue
+import struct
 import threading
 from collections.abc import Callable
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-
-from rua.telemetry.steps import VideoSegmentStep
+from hud.types import VideoContent, VideoSegmentStep
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 logger = logging.getLogger(__name__)
 
-# Receives (segment index, segment bytes) on the encoder thread.
-SegmentCallback = Callable[[int, bytes], None]
+# Receives (segment index, bytes, first frame, end frame) on the encoder thread.
+SegmentCallback = Callable[[int, bytes, int, int], None]
+Outbox = Callable[[str, dict[str, Any]], None]
+
+_FLUSH = object()
+# A flush ends the container, and the next one restarts its clock at zero, so each fragment's
+# decode time is rewritten to its first frame in units of 1/_FRAME_TICKS frame.
+_FRAME_TICKS = 1000
 
 
 class SegmentEncoder:
     """Encode one camera's frames to CMAF segments, passed to ``on_segment`` on the encoder thread.
 
     Segment 0 is the init segment; each later one is a fragment of about
-    ``segment_seconds``. The encoder is also the file-like sink PyAV muxes into, so
-    ``write`` dispatches each segment as soon as it is whole.
+    ``segment_seconds``, or less when ``flush`` cut it. The encoder is also the file-like sink
+    PyAV muxes into, so ``write`` dispatches each segment as soon as it is whole.
     """
 
     def __init__(
@@ -50,13 +56,13 @@ class SegmentEncoder:
         self._gop = max(1, round(self.fps * segment_seconds))  # keyframe interval, in frames
         self._crf = int(crf)
         self._keep_every_frame = keep_every_frame
-        self._queue: queue.Queue[NDArray[Any] | None] = queue.Queue(max_queued_frames)
+        self._queue: queue.Queue[Any] = queue.Queue(max_queued_frames)
         # Box-assembly state, touched only on the encoder thread.
         self._buf = bytearray()
         self._pos = self._scan = 0  # write position, and how far boxes have been parsed
         self._index = 0
-        self._init_sent = False
         self._pending = b""
+        self._encoded = self._frag = 0  # frames encoded, and those before the open fragment
         self._thread = threading.Thread(
             target=self._run, name=f"hud-robot-video-{camera}", daemon=True
         )
@@ -72,6 +78,10 @@ class SegmentEncoder:
         with contextlib.suppress(queue.Full):
             self._queue.put_nowait(frame)
 
+    def cut(self) -> None:
+        """Close the fragment being built, so the next frame starts a keyframe in a new one."""
+        self._put_blocking(_FLUSH)
+
     def finalize(self, timeout: float = 15.0) -> None:
         """Flush the tail fragment and stop the encoder thread (best-effort)."""
         if self._keep_every_frame:
@@ -85,7 +95,7 @@ class SegmentEncoder:
                 self._queue.put_nowait(None)
         self._thread.join(timeout)
 
-    def _put_blocking(self, item: NDArray[Any] | None) -> None:
+    def _put_blocking(self, item: object) -> None:
         while self._thread.is_alive():  # a dead encoder drains nothing, so stop waiting
             try:
                 self._queue.put(item, timeout=0.1)
@@ -109,16 +119,23 @@ class SegmentEncoder:
                 break  # box header/body not fully written yet
             box = bytes(self._buf[self._scan : self._scan + size])
             self._scan += size
-            # first moof closes the init segment → ship ftyp+moov, then start a fragment
-            if btype == b"moof" and not self._init_sent:
-                self._dispatch(self._pending)
-                self._init_sent, self._pending = True, b""
+            # the first moof closes the init segment → ship ftyp+moov; a container opened after
+            # a flush repeats it, which is dropped
+            if btype == b"moof":
+                if not self._index:
+                    self._dispatch(self._pending, 0, 0)
+                self._pending, box = b"", self._timed(box)
             self._pending += box
             # mdat ends a fragment → ship this moof+mdat as one segment
-            if self._init_sent and btype == b"mdat":
-                self._dispatch(self._pending)
-                self._pending = b""
+            if btype == b"mdat":
+                self._dispatch(self._pending, self._frag, self._encoded)
+                self._pending, self._frag = b"", self._encoded
         return len(b)
+
+    def _timed(self, moof: bytes) -> bytes:
+        """``moof`` with its decode time (a 64-bit ``tfdt``) set to ``self._frag`` frames."""
+        at = moof.index(b"tfdt") + 8
+        return moof[:at] + struct.pack(">Q", self._frag * _FRAME_TICKS) + moof[at + 8 :]
 
     def seek(self, offset: int, whence: int = 0) -> int:
         self._pos = (0, self._pos, len(self._buf))[whence] + offset
@@ -130,23 +147,26 @@ class SegmentEncoder:
     def flush(self) -> None:  # PyAV/ffmpeg may call flush()
         pass
 
-    def _dispatch(self, data: bytes) -> None:
+    def _dispatch(self, data: bytes, first: int, end: int) -> None:
         if not data:
             return
         try:
-            self._on_segment(self._index, data)
+            self._on_segment(self._index, data, first, end)
         except Exception:  # a bad dispatch must not kill encoding
             logger.warning("video segment dispatch failed (camera %s)", self.camera, exc_info=True)
         self._index += 1
 
     def _run(self) -> None:
         container = stream = None
-        encoded = 0
         try:
             av: Any = importlib.import_module("av")
 
-            while (arr := self._queue.get()) is not None:
-                frame = _to_rgb24(arr)
+            while (item := self._queue.get()) is not None:
+                if item is _FLUSH:
+                    self._close(container, stream)
+                    container = None
+                    continue
+                frame = _to_rgb24(item)
                 if frame is None:
                     continue
                 if container is None:
@@ -155,7 +175,10 @@ class SegmentEncoder:
                         self,
                         mode="w",
                         format="mp4",
-                        options={"movflags": "+frag_keyframe+empty_moov+default_base_moof"},
+                        options={
+                            "movflags": "+frag_keyframe+empty_moov+default_base_moof",
+                            "video_track_timescale": str(self.fps * _FRAME_TICKS),
+                        },
                     )
                     stream = container.add_stream("libx264", rate=self.fps)
                     stream.width, stream.height = w, h
@@ -173,38 +196,33 @@ class SegmentEncoder:
                     }
                 assert stream is not None
                 vframe = av.VideoFrame.from_ndarray(frame, format="rgb24")
-                vframe.pts, vframe.time_base = encoded, Fraction(1, self.fps)
+                vframe.pts, vframe.time_base = self._encoded, Fraction(1, self.fps)
                 for packet in stream.encode(vframe):
                     container.mux(packet)
-                encoded += 1
+                self._encoded += 1
         except Exception:  # isolate encoder faults from the rollout
             logger.warning("video encode failed (camera %s)", self.camera, exc_info=True)
         finally:
-            if container is not None and stream is not None:
-                with contextlib.suppress(Exception):
-                    for packet in stream.encode(None):  # flush, writing the final fragment
-                        container.mux(packet)
-                    container.close()
+            self._close(container, stream)
+
+    @staticmethod
+    def _close(container: Any, stream: Any) -> None:
+        """Write the open container's last fragment and end it; the next frame opens a new one."""
+        if container is not None and stream is not None:
+            with contextlib.suppress(Exception):
+                for packet in stream.encode(None):
+                    container.mux(packet)
+                container.close()
 
 
 class VideoStreamer:
-    """One ``SegmentEncoder`` thread per camera, emitting ``VideoSegmentStep`` spans.
+    """One ``SegmentEncoder`` thread per camera, sending each ``VideoSegmentStep`` to ``outbox``.
 
-    ``fps`` is the video's frame rate. Each segment's ``fps`` field is ``tick_rate`` (the video's
-    ``fps`` unless given): the control ticks per second of video time, which the viewer maps
-    onto the video's clock.
-
-    The spans carry ``trace_id`` explicitly, since encoder threads lack the trace context.
+    ``fps`` is the video's frame rate. A segment's ``t0`` and ``t1`` are the microseconds of its
+    first frame and of the frame after its last, on the video's clock.
     """
 
-    def __init__(
-        self,
-        *,
-        fps: int,
-        trace_id: str | None,
-        keep_every_frame: bool = False,
-        tick_rate: int | None = None,
-    ) -> None:
+    def __init__(self, *, fps: int, outbox: Outbox, keep_every_frame: bool = False) -> None:
         try:
             importlib.import_module("av")
         except Exception as exc:
@@ -212,8 +230,7 @@ class VideoStreamer:
                 "robot video streaming requires PyAV (`av`), a rua dependency; reinstall rua"
             ) from exc
         self._fps = fps
-        self._tick_rate = tick_rate or fps
-        self._trace_id = trace_id
+        self._outbox = outbox
         self._keep_every_frame = keep_every_frame
         self._encoders: dict[str, SegmentEncoder] = {}
 
@@ -231,6 +248,11 @@ class VideoStreamer:
                 self._encoders[name] = self._make_encoder(name)
             self._encoders[name].submit(arr)
 
+    def flush(self) -> None:
+        """Close every camera's current fragment, so the frames so far can be played."""
+        for encoder in self._encoders.values():
+            encoder.cut()
+
     def finalize(self) -> None:
         """Flush every camera's tail fragment at teardown (best-effort)."""
         for encoder in self._encoders.values():
@@ -238,23 +260,21 @@ class VideoStreamer:
                 encoder.finalize()
 
     def _make_encoder(self, camera: str) -> SegmentEncoder:
-        trace_id, tick_rate = self._trace_id, self._tick_rate
+        fps, outbox = self._fps, self._outbox
 
-        def on_segment(index: int, data: bytes) -> None:
-            VideoSegmentStep(
+        def on_segment(index: int, data: bytes, first: int, end: int) -> None:
+            step = VideoSegmentStep(
                 camera=camera,
                 index=index,
-                fps=tick_rate,
-                segment={
-                    "type": "video",
-                    "data": base64.b64encode(data).decode("ascii"),
-                    "mimeType": "video/mp4",
-                },
-            ).emit(trace_id=trace_id)
+                t0=first * 1_000_000 // fps,
+                t1=end * 1_000_000 // fps,
+                segment=VideoContent(
+                    type="video", data=base64.b64encode(data).decode("ascii"), mimeType="video/mp4"
+                ),
+            )
+            outbox(step.source, step.model_dump(mode="json", exclude_none=True))
 
-        return SegmentEncoder(
-            camera, on_segment, fps=self._fps, keep_every_frame=self._keep_every_frame
-        )
+        return SegmentEncoder(camera, on_segment, fps=fps, keep_every_frame=self._keep_every_frame)
 
 
 def _to_rgb24(arr: NDArray[Any]) -> NDArray[np.uint8] | None:

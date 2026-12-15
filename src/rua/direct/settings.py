@@ -30,6 +30,7 @@ SETTINGS: Settings = {
     "overview_placement": "user",
     "tries": 1,
     "try_perturb": False,
+    "video_native": False,
 }
 
 _CHOICES = {

@@ -369,7 +369,7 @@ The endpoint's `reset` also returns the task prompt with the overview and the bl
 | `images_kept` | The images of the most recent turns that stay in the model's context. Older images are replaced by a text stub, and the agent gets one back by showing it again. Default 10. The limit is capped at 100 images, the most Anthropic accepts in one request. `None` keeps every image. Must be at least 1. |
 | `kwargs` | Go to `hud.agents.create_agent`. |
 
-`images_kept` works with Claude agents only today. Any other agent type raises a `ValueError` unless `images_kept` is `None`. `rua.code.agent.overview(settings, spec)` takes the resolved settings and returns the prompt alone: the overview's sections, the robot's parts and frames, and the manual of every call the settings serve.
+`images_kept` works with Claude agents only today. Any other agent type raises a `ValueError` unless `images_kept` is `None`. With `video_native` on (`RUA_DC_VIDEO_NATIVE=1`), the agent is sent a clip of what each `python` cell and `move` call played, one per camera, after its reply, the `python` description says so, and a model whose catalog `input_types` lacks `video` raises a `ValueError`. See [Recording traces](/guides/recording-traces). `rua.code.agent.overview(settings, spec)` takes the resolved settings and returns the prompt alone: the overview's sections, the robot's parts and frames, and the manual of every call the settings serve.
 
 [`examples/yam/code_llm.py`](https://github.com/hud-evals/rua/blob/main/examples/yam/code_llm.py) runs language-model episodes on the YAM example sim and checks the result:
 

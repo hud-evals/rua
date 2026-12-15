@@ -3,9 +3,9 @@
 ``DirectControl(embodiment).attach(endpoint)`` serves the one ``move`` tool, whose keyframes name
 the parts of the embodiment's spec, beside the ``robot`` capability. A call is parsed against the
 measured state, checked by the embodiment, played tick by tick on the wire, and answered with
-every part's measured state and the camera frames. The rollout's trace gets the camera video at
-``VIDEO_FPS`` with one state span per frame, and the state at the end of each request; recording
-needs ``HUD_API_KEY`` in the env process.
+every part's measured state and the camera frames. The episode's recording, the camera video at
+``VIDEO_FPS`` with one state step per frame and one action step per request, waits in an outbox
+that the rollout polls through the ``observations`` capability.
 """
 
 from __future__ import annotations
@@ -13,10 +13,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import math
 import socket
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -24,10 +26,10 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from fastmcp.tools import Tool
+from fastmcp.tools import Tool, ToolResult
 from hud.capabilities import Capability
-from hud.telemetry import flush
-from hud.telemetry.context import get_current_trace_id, get_mcp_trace_id
+from hud.environment.utils import InvalidFrameError, read_frame, reply, send_frame
+from hud.utils.time import now_iso
 from jsonschema import ValidationError, validate
 from mcp.types import TextContent
 
@@ -50,12 +52,11 @@ from rua.direct.tools import (
     reset_description,
 )
 from rua.telemetry.recorder import TraceRecorder
-from rua.telemetry.steps import StateFeature
+from rua.telemetry.steps import ROBOT_STEP_SCHEMA, StateFeature
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from fastmcp.tools import ToolResult
     from numpy.typing import NDArray
 
     from rua.direct.embodiment import Embodiment
@@ -63,6 +64,9 @@ if TYPE_CHECKING:
     from rua.telemetry.steps import RequestStatus
 
 VIDEO_FPS = 30
+OUTBOX_BYTES = 32 * 1024 * 1024
+
+logger = logging.getLogger(__name__)
 
 _DONE_REFUSAL = "you already called done. No more moves are accepted."
 _TRIES_OVER = "that was your last try. No more moves are accepted."
@@ -154,8 +158,13 @@ class DirectControl:
         self._lock = asyncio.Lock()  # a slot takes one wire connection at a time
         self._serving: asyncio.Task[None] | None = None
         self._capability: Capability | None = None
+        self.observations: Capability | None = None
+        self._observing: asyncio.Server | None = None
+        self._outbox: list[dict[str, Any]] = []  # records the rollout has not polled yet
+        self._queued = 0
+        self._outbox_lock = threading.Lock()
         self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
-        self._trace_id: str | None = None  # this episode's trace, once known
+        self._clip: dict[str, Any] | None = None  # the video the last move played
         self._tick = 0
         self._history: FrameHistory | None = None  # this episode's frames, by tick
         self._recording = asyncio.Lock()  # one tick is recorded (or the recorder closed) at a time
@@ -184,7 +193,11 @@ class DirectControl:
         }
         self._state_names = [n for n, f in self._obs_space.items() if f.get("type") != "rgb"]
         self._hidden = [n for n, f in features.items() if f["role"] == "privileged"]
+        self._action_names = next(
+            (list(f.get("names") or []) for f in features.values() if f["role"] == "action"), []
+        )
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
+        self._streams = {camera.rsplit("/", 1)[-1]: camera for camera in self._cameras}
         self.camera_text = describe_cameras(self._obs_space)
         self._spec = self.embodiment.spec()
         rotation.check(self._spec, self.settings["rotation"])
@@ -214,6 +227,13 @@ class DirectControl:
         )
         await _wait_until_listening(self._serving, port)
         self._capability = Capability.mcp(name=self.name, url=f"http://127.0.0.1:{port}/mcp")
+        self._observing = await asyncio.start_server(self._serve_observations, "127.0.0.1", 0)
+        self.observations = Capability(
+            name=f"{self.name}-observations",
+            protocol="observations",
+            url=f"tcp://127.0.0.1:{self._observing.sockets[0].getsockname()[1]}",
+            params={"observations": {"step": ROBOT_STEP_SCHEMA}},
+        )
         return self._capability
 
     async def stop(self) -> None:
@@ -225,6 +245,9 @@ class DirectControl:
             await self._serving
         self._serving = None
         self._capability = None
+        if self._observing is not None:
+            self._observing.close()
+            self._observing = self.observations = None
 
     def origins(
         self, measured: Mapping[str, NDArray[np.float64]]
@@ -239,16 +262,14 @@ class DirectControl:
         return self._episode.origins
 
     async def reset(self) -> None:
-        """Start a new episode at the endpoint's reset, and its trace telemetry when the trace is
-        known by then."""
+        """Start a new episode at the endpoint's reset, with its recording open on the scene."""
         self.begin_episode()
         await self.open_recording()
 
     def begin_episode(self) -> None:
-        """Start a new episode: no tries graded, its first try, and the trace of the rollout that
-        reset it, when the env runs in the rollout's process."""
+        """Start a new episode: no tries graded, its first try, and an empty outbox."""
         self.tries = Tries(self.settings["tries"])
-        self._trace_id = get_current_trace_id()
+        self._drain()
         self.begin_try()
 
     def begin_try(self) -> None:
@@ -295,7 +316,6 @@ class DirectControl:
         if recorder is not None:
             async with self._recording:
                 await asyncio.to_thread(recorder.close)  # flushes the video tails
-                await asyncio.to_thread(flush)
 
     def _tools(self) -> list[Tool]:
         tools: list[Tool] = [
@@ -303,7 +323,7 @@ class DirectControl:
                 name="move",
                 description=describe(self._spec, self.settings, cameras=self.camera_text),
                 parameters=move_schema(self._spec, self.settings),
-                fn=self._move,
+                fn=self._stamped(self._move),
                 refuse=self._refuse,
             )
         ]
@@ -322,13 +342,14 @@ class DirectControl:
                     name="reset",
                     description=reset_description(self.tries.total),
                     parameters=object_schema({}),
-                    fn=self._reset,
+                    fn=self._stamped(self._reset),
                 )
             )
         return tools
 
     async def _reset(self) -> Content:
         """Grade the try in progress, then reset the sim for the next try unless it was the last."""
+        started_at = datetime.now(UTC)
         await self.open_recording()
         if (reason := self.closed()) is not None:
             refusal = {"status": "refused", "reason": reason}
@@ -358,8 +379,12 @@ class DirectControl:
             finally:
                 await client.close()
             await self._record(obs)
+            self._clip = self.record_request(0, [], "completed", None, started_at, name="reset")
         measured = self.embodiment.measure(obs["data"])
-        frames = [Frame(camera, 0.0, pixels) for camera, pixels in self._cameras_of(obs).items()]
+        when = self._recorder.time(self._tick - 1) if self._recorder else 0
+        frames = [
+            Frame(camera, 0.0, pixels, t=when) for camera, pixels in self._cameras_of(obs).items()
+        ]
         reply = render(
             Outcome("completed", 0, 0.0),
             measured,
@@ -368,10 +393,44 @@ class DirectControl:
             self._spec,
             rotation=self.settings["rotation"],
             origins=self.origins(measured),
+            streams=self._streams,
         )
         scene = json.loads(reply[0].text)  # type: ignore[union-attr]
         body.update({name: scene[name] for name in ("parts", "state") if name in scene})
         return [TextContent(type="text", text=json.dumps(body)), *reply[1:]]
+
+    async def _serve_observations(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """Answer the rollout's ``open``, ``poll`` and ``close``. ``poll`` and ``close`` return the
+        records outboxed since the last call, and ``close`` ends the episode first, so the video's
+        tails are among them."""
+        try:
+            while (msg := await read_frame(reader)) is not None:
+                method = msg.get("method")
+                if method == "close":
+                    await self.end_episode()
+                records = [] if method == "open" else self._drain()
+                await send_frame(writer, reply(msg.get("id", 0), {"records": records}))
+        except (InvalidFrameError, OSError):
+            pass
+        finally:
+            writer.close()
+
+    def _publish(self, name: str, payload: dict[str, Any]) -> None:
+        """Queue one record for the rollout, unless the 32 MB nobody polled are already queued."""
+        size = len(json.dumps(payload))
+        with self._outbox_lock:
+            if self._queued + size > OUTBOX_BYTES:
+                logger.warning("the observations outbox is full; dropping a %s record", name)
+                return
+            self._outbox.append({"name": name, "payload": {"started_at": now_iso(), **payload}})
+            self._queued += size
+
+    def _drain(self) -> list[dict[str, Any]]:
+        with self._outbox_lock:
+            records, self._outbox, self._queued = self._outbox, [], 0
+        return records
 
     async def _done(self, reason: str) -> Content:
         await self.open_recording()
@@ -381,11 +440,10 @@ class DirectControl:
     async def open_recording(self) -> None:
         """Open the episode's trace telemetry at the scene as it is now, if it is not open.
 
-        The endpoint opens it at reset when the episode's trace is known by then. Otherwise every
-        tool opens it on its first call, which carries the trace, so a trace records the scene
-        the agent first acted on even when no move ever plays.
+        The endpoint opens it at reset, and every tool opens it on its first call, so a trace
+        records the scene the agent first acted on even when no move ever plays.
         """
-        if self._recorder is not None or self._trace() is None:
+        if self._recorder is not None:
             return
         async with self._lock:
             client = await RobotClient.connect(self._robot)
@@ -397,6 +455,22 @@ class DirectControl:
     async def _refuse(self, reason: str) -> Content:
         """A call the schema rejects: nothing moves, and the reply is a refusal like any other."""
         return await self._move([], None, invalid=reason)
+
+    def _stamped(
+        self, call: Callable[..., Awaitable[Content]]
+    ) -> Callable[..., Awaitable[ToolResult]]:
+        """``call`` with its result stamped with the video time it played. With ``video_native``
+        the fragment ends there too, so the clip is whole."""
+
+        async def run(**arguments: Any) -> ToolResult:
+            self._clip = None
+            content = await call(**arguments)
+            if self._clip and self.settings["video_native"] and self._recorder is not None:
+                await asyncio.to_thread(self._recorder.flush)
+            stamp = {**self._clip, "cameras": self._cameras} if self._clip else None
+            return ToolResult(content=content, meta={"hud/video": stamp} if stamp else None)
+
+        return run
 
     async def _move(
         self,
@@ -486,8 +560,10 @@ class DirectControl:
             )
             if outcome.status == "completed" and ends_short(outcome, final, self._spec):
                 outcome = replace(outcome, status="stopped_short")
-        frames, snapshots = self._frames(observed, played, history)
-        self.record_request(first_tick, sent, outcome.status, outcome.reason, started_at)
+        frames, snapshots = self._frames(observed, first_tick, played, history)
+        self._clip = self.record_request(
+            first_tick, sent, outcome.status, outcome.reason, started_at
+        )
         reply = render(
             outcome,
             final,
@@ -497,6 +573,7 @@ class DirectControl:
             snapshots,
             rotation=self.settings["rotation"],
             origins=self._episode.origins,
+            streams=self._streams,
         )
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
@@ -504,22 +581,27 @@ class DirectControl:
     def _frames(
         self,
         observed: Mapping[int, Mapping[str, NDArray[np.uint8]]],
+        first_tick: int,
         played: int,
         history: FrameHistory,
     ) -> tuple[list[Frame], list[list[Frame]]]:
-        """The history frames and the observed snapshots, each tick once. A history frame of an
-        observed tick carries the snapshot's call time."""
-        rate = self._rate
-        frames = [
-            replace(frame, call_s=tick / rate)
-            if (tick := played - round(-frame.offset_s * rate)) in observed
-            else frame
-            for frame in history.pick(rate)
-        ]
+        """The history frames and the observed snapshots, each tick once, stamped with the video
+        time they show. A history frame of an observed tick carries the snapshot's call time."""
+        rate, recorder = self._rate, self._recorder
+        assert recorder is not None
+
+        def when(tick: int) -> int:
+            return recorder.time(first_tick + tick)
+
+        frames = []
+        for frame in history.pick(rate):
+            tick = played - round(-frame.offset_s * rate)
+            call_s = tick / rate if tick in observed else frame.call_s
+            frames.append(replace(frame, t=when(tick), call_s=call_s))
         shown = {played - age for age in history.ages()}
         snapshots = [
             [
-                Frame(camera, (tick - played) / rate, pixels, call_s=tick / rate)
+                Frame(camera, (tick - played) / rate, pixels, call_s=tick / rate, t=when(tick))
                 for camera, pixels in cameras.items()
             ]
             for tick, cameras in sorted(observed.items())
@@ -534,18 +616,23 @@ class DirectControl:
         status: RequestStatus,
         reason: str | None,
         started_at: datetime,
-    ) -> None:
-        """Record one request to the trace: the rows it played from ``tick`` and how it ended."""
-        if self._recorder is not None:
-            self._recorder.flush_observation()
-            self._recorder.record_inference(
-                np.asarray(rows),
-                tick=tick,
-                status=status,
-                reason=reason,
-                played=len(rows),
-                started_at=started_at,
-            )
+        name: str = "move",
+        ended: tuple[int, datetime] | None = None,
+    ) -> dict[str, int] | None:
+        """Record one request to the trace. Returns the video it played, if any."""
+        if self._recorder is None:
+            return None
+        self._recorder.flush_observation()
+        clip = self._recorder.record_action(
+            name,
+            rows=rows,
+            names=self._action_names,
+            status=status,
+            reason=reason,
+            started_at=started_at,
+            ended=ended,
+        )
+        return clip if clip["t1"] > clip["t0"] else None
 
     def _tick_recorded(self, obs: dict[str, Any]) -> None:
         data = obs["data"]
@@ -613,12 +700,6 @@ class DirectControl:
         )
         return planned, np.asarray(rows), curve.poses, wanted
 
-    def _trace(self) -> str | None:
-        """The episode's trace: the one reset saw, else the first one a tool call carries."""
-        if self._trace_id is None:
-            self._trace_id = get_mcp_trace_id()
-        return self._trace_id
-
     def task_prompt(self, prompt: str) -> str:
         """The prompt the endpoint's ``reset`` returns. The overview states the agent's turn cap,
         which the env does not know, so the prompt is unchanged."""
@@ -634,13 +715,12 @@ class DirectControl:
                 await asyncio.to_thread(recorder.record_images, images, tick=tick)
 
     async def _open_recording(self, obs: dict[str, Any]) -> None:
-        if self._recorder is None and (trace_id := self._trace()) is not None:
+        if self._recorder is None:
             self._tick = 0
             self._recorder = TraceRecorder(
-                trace_id=trace_id,
+                outbox=self._publish,
                 fps=max(1, round(self._rate)),
                 obs_space=self._recorded_space,
-                sim_clock=True,
                 keep_every_video_frame=True,
                 video_fps=VIDEO_FPS,
             )

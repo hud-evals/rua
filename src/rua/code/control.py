@@ -80,6 +80,7 @@ PREVIEW_HINT = (
     " `robot.preview(keyframes)` checks keyframes the way `robot.move` does and moves nothing: "
     "it returns `ok`, the reason and `min_duration_s` instead of raising."
 )
+VIDEO_HINT = " A video clip of what the cell played follows its reply."
 _REJECTED = ("Refused", "Vetoed")
 _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
 
@@ -401,7 +402,12 @@ class CodeControl(DirectControl):
         async with self._between_cells() as turn, turn:
             return await super()._reset()
 
+    def record_request(self, *args: Any, **kwargs: Any) -> dict[str, int] | None:
+        self.stepper.record_run()
+        return super().record_request(*args, **kwargs)
+
     async def end_episode(self) -> None:
+        self.stepper.record_run()
         session, self._session = self._session, None
         if session is not None:
             session.close()
@@ -424,9 +430,11 @@ class CodeControl(DirectControl):
         return [
             _SchemaTool(
                 name="python",
-                description=PYTHON_DESCRIPTION + (PREVIEW_HINT if self.code["preview"] else ""),
+                description=PYTHON_DESCRIPTION
+                + (PREVIEW_HINT if self.code["preview"] else "")
+                + (VIDEO_HINT if self.settings["video_native"] else ""),
                 parameters=object_schema(properties),
-                fn=self._python,
+                fn=self._stamped(self._python),
             ),
             *([self._hybrid_move()] if self.code["hybrid"] else []),
             *(tool for tool in inherited if tool.name != "move"),
@@ -442,7 +450,7 @@ class CodeControl(DirectControl):
             name=parent.name,
             description=parent.description,
             parameters=parent.parameters,
-            fn=self._move_call,
+            fn=self._stamped(self._move_call),
             refuse=self._refuse_call,
         )
 
@@ -652,10 +660,19 @@ class CodeControl(DirectControl):
         return await super()._done(reason)
 
     async def _python(self, code: str, note: str | None = None) -> Content:
+        """Run one cell, and keep the video it played, however its moves and steps played it,
+        for the reply's stamp."""
         await self.open_recording()
         session = await self._open()
         async with session.cells:
-            return await self._run_cell(code)
+            recorder = self._recorder
+            assert recorder is not None
+            t0 = recorder.video_end()
+            content = await self._run_cell(code)
+            self.stepper.record_run()
+            t1 = recorder.video_end()
+            self._clip = {"t0": t0, "t1": t1, "fps": recorder.video_fps} if t1 > t0 else None
+            return content
 
     async def _run_cell(self, code: str) -> Content:
         """Run ``rua cell`` in the workspace with ``code`` and turn its reply into content."""
