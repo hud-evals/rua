@@ -105,11 +105,11 @@ async def test_a_moves_stamps_survive_the_wire_and_its_video_reaches_the_trace_a
         assert time.monotonic() - started < 1.0
 
     assert result.meta is not None
-    assert result.meta["hud/video"] == {"t0": 0, "t1": 1_066_666, "fps": 15}
+    cameras = ["observation/front", "observation/wrist"]
+    assert result.meta["hud/video"] == {"t0": 0, "t1": 1_066_666, "fps": 15, "cameras": cameras}
     images = [block for block in result.content if isinstance(block, ImageContent)]
     assert [block.meta for block in images] == [
-        {"hud/video": {"camera": "front", "t": 1_000_000}},
-        {"hud/video": {"camera": "wrist", "t": 1_000_000}},
+        {"hud/video": {"camera": camera, "t": 1_000_000}} for camera in cameras
     ]
     wire = json.loads(result.model_dump_json(by_alias=True))
     assert ToolResult.model_validate(wire) == result
@@ -214,7 +214,7 @@ class FakeOpenAI:
         )
 
 
-async def test_astra_uploads_the_clip_and_reads_it_with_video_read_then_deletes_the_file(
+async def test_astra_uploads_each_cameras_clip_and_reads_it_with_video_read_then_deletes_it(
     tmp_path: Path,
 ) -> None:
     client = FakeOpenAI()
@@ -224,10 +224,12 @@ async def test_astra_uploads_the_clip_and_reads_it_with_video_read_then_deletes_
     async with arm_env(cube_sim(tmp_path, reference="joint_abs"), control) as env:
         await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
 
-    [(name, data, mime)] = client.uploads
-    assert (name, mime, data[4:8]) == ("clip.mp4", "video/mp4", b"ftyp")
+    assert [(name, mime, data[4:8]) for name, data, mime in client.uploads] == [
+        ("clip.mp4", "video/mp4", b"ftyp")
+    ] * 2
     first, second = client.requests
     assert {"type": "video_read", "execution": "server"} in first["tools"]
     parts = [p for item in second["input"] for p in item.get("content", []) if isinstance(p, dict)]
-    assert {"type": "input_video_reference", "execution": "server", "file_id": "file-1"} in parts
-    assert client.deleted == ["file-1"]
+    for file_id in ("file-1", "file-2"):
+        assert {"type": "input_video_reference", "execution": "server", "file_id": file_id} in parts
+    assert client.deleted == ["file-1", "file-2"]
