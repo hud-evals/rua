@@ -204,6 +204,8 @@ async def test_every_request_is_recorded_with_how_it_ended_and_the_ticks_it_play
         ("move", 3_066_666, 3_066_666, "refused"),
     ]
     assert [bool(r.get("reason")) for r in requests] == [False, True, False, True]
+    assert [len(r["chunk"]) for r in requests] == [15, 0, 30, 0]
+    assert requests[0]["names"] and len(requests[0]["chunk"][0]) == len(requests[0]["names"])
     # Each request spans its call, so it can be matched to the agent's tool call by time.
     for request in requests:
         assert request["started_at"] <= request["ended_at"]

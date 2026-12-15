@@ -113,6 +113,8 @@ class ActionStep(Step[RobotStepSource]):
     """One robot request, from ``t0`` to ``t1`` microseconds into the episode.
 
     ``status`` says how it ended, and ``reason`` why a refused or vetoed one never played.
+    ``chunk`` holds the action rows it played, one per control tick across ``t0`` to ``t1``,
+    and ``names`` labels each action dimension, for the viewer's action plots.
     """
 
     schema_tag: ClassVar[str] = ROBOT_STEP_SCHEMA
@@ -123,3 +125,5 @@ class ActionStep(Step[RobotStepSource]):
     t1: int = 0
     status: RequestStatus | None = None
     reason: str | None = None
+    chunk: list[list[float]] = Field(default_factory=list[list[float]])
+    names: list[str] = Field(default_factory=list[str])
