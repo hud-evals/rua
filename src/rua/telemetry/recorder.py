@@ -172,13 +172,17 @@ class TraceRecorder:
         self,
         name: str,
         *,
+        rows: Any = (),
+        names: list[str] | None = None,
         status: RequestStatus | None = None,
         reason: str | None = None,
         started_at: datetime | None = None,
     ) -> dict[str, int]:
-        """Record one request: the video it played since the last one, how it ended, and when it
-        ran. Returns that video as ``{"t0", "t1", "fps"}``."""
+        """Record one request: the video it played since the last one, the ``[T, A]`` action
+        ``rows`` it played, how it ended, and when it ran. Returns that video as
+        ``{"t0", "t1", "fps"}``."""
         t0, self._cut = self._cut, self.video_end()
+        played = to_numpy(rows).astype(float)
         self._emit(
             ActionStep(
                 name=name,
@@ -186,6 +190,8 @@ class TraceRecorder:
                 t1=self._cut,
                 status=status,
                 reason=reason,
+                chunk=np.atleast_2d(played).tolist() if played.size else [],
+                names=names or [],
                 started_at=started_at.isoformat() if started_at else None,
                 ended_at=datetime.now(UTC).isoformat() if started_at else None,
             )

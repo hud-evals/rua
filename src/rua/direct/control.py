@@ -202,6 +202,9 @@ class DirectControl:
         }
         self._state_names = [n for n, f in self._obs_space.items() if f.get("type") != "rgb"]
         self._hidden = [n for n, f in features.items() if f["role"] == "privileged"]
+        self._action_names = next(
+            (list(f.get("names") or []) for f in features.values() if f["role"] == "action"), []
+        )
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
         self._streams = {camera.rsplit("/", 1)[-1]: camera for camera in self._cameras}
         self.camera_text = describe_cameras(self._obs_space)
@@ -631,7 +634,12 @@ class DirectControl:
             return None
         self._recorder.flush_observation()
         clip = self._recorder.record_action(
-            name, status=status, reason=reason, started_at=started_at
+            name,
+            rows=rows,
+            names=self._action_names,
+            status=status,
+            reason=reason,
+            started_at=started_at,
         )
         return clip if clip["t1"] > clip["t0"] else None
 
