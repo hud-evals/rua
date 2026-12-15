@@ -64,9 +64,10 @@
         "groups": [
           { "group": "Start here", "pages": ["start/index", "start/quickstart", "start/concepts"] },
           { "group": "Interfaces", "pages": ["interfaces/direct-control", "interfaces/code-as-policy", "interfaces/hierarchical-control"] },
-          { "group": "Guides", "pages": ["guides/serving-a-gym-env", "guides/writing-a-bridge", "guides/direct-control", "guides/recording-traces"] },
+          { "group": "Guides", "pages": ["guides/serving-a-gym-env", "guides/writing-a-bridge", "guides/interfaces", "guides/recording-traces"] },
           { "group": "Reference", "pages": [
             "reference/direct-control",
+            "reference/code-control",
             "reference/iterative-improvement",
             "reference/sim",
             "reference/contract",
@@ -78,6 +79,10 @@
       }
     ]
   },
+  "redirects": [
+    { "source": "/guides/direct-control", "destination": "/guides/interfaces" },
+    { "source": "/guides/code-control", "destination": "/guides/interfaces" }
+  ],
   "contextual": {
     "options": ["copy", "view", "chatgpt", "claude", "perplexity", "mcp", "cursor", "vscode"]
   },

@@ -523,7 +523,8 @@ grade is the last try's) and `try_perturb` (off; passes `perturb=<try>` to the s
 
 - Introduction and quickstart: https://docs.rua.hud.ai/start/index, https://docs.rua.hud.ai/start/quickstart
 - Concepts: https://docs.rua.hud.ai/start/concepts
-- Direct Control: https://docs.rua.hud.ai/interfaces/direct-control, https://docs.rua.hud.ai/guides/direct-control, https://docs.rua.hud.ai/reference/direct-control
+- Direct Control: https://docs.rua.hud.ai/interfaces/direct-control, https://docs.rua.hud.ai/guides/interfaces, https://docs.rua.hud.ai/reference/direct-control
+- Code Control: https://docs.rua.hud.ai/interfaces/code-as-policy, https://docs.rua.hud.ai/guides/interfaces, https://docs.rua.hud.ai/reference/code-control
 - Serving a Gym env: https://docs.rua.hud.ai/guides/serving-a-gym-env
 - Writing a bridge: https://docs.rua.hud.ai/guides/writing-a-bridge
 - Sim and contract reference: https://docs.rua.hud.ai/reference/sim, https://docs.rua.hud.ai/reference/contract
