@@ -136,7 +136,7 @@ async def test_under_the_axes_format_a_preview_and_a_move_use_arrows(
     world: CodeWorld, tmp_path: Path
 ) -> None:
     arrows = {"fingers": {"x": 0, "y": 0, "z": -1}, "jaw": {"x": 0, "y": 1, "z": 0}}
-    frames = [{"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **arrows}}]
+    frames = [{"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **arrows}}, {"t": 2.5}]
     code = (
         f"plan = robot.preview({frames!r})\n"
         f"result = robot.move({frames!r})\n"
