@@ -37,7 +37,7 @@ A part or dimension a keyframe leaves out holds, and so does one set to null. A 
 | Angles | Degrees. An absolute part's orientation is given in the `rotation` setting's format (see [Settings](#settings)), always in the part's own canonical frame, so the same call means the same pose on every robot. The part turns along the shortest arc between keyframe orientations. |
 | `grip` | 0 open to 1 closed |
 
-`t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A `base_vel` part ramps linearly instead and holds its last keyframe's velocity after the call ends, so command 0 to stop.
+`t` is seconds from the start of the call, above 0 and increasing. Position parts move in a straight line at a steady speed from each keyframe to the next and come to rest only at the last. A `base_vel` part ramps linearly instead and holds its last keyframe's velocity after the call ends, so command 0 to stop.
 
 ## Replies and vetoes
 
@@ -71,7 +71,7 @@ The speed check runs on the whole curve, not on the average speed between keyfra
 
 ## Robot specs
 
-A `RobotSpec` lists each part's dimensions with a range and limits. A position dimension needs `max_speed`, and its `max_accel` is optional. A grip dimension may leave `max_speed` unlimited. A spec may carry a `name`, which the overview uses to name the robot. A `base_vel` dimension needs `max_accel`, and its range caps the speed.
+A `RobotSpec` lists each part's dimensions with a range and limits. A position dimension needs `max_speed`, and its `max_accel` is optional: a move changes speed at each keyframe, so only Code Control's `robot.step` checks it. A grip dimension may leave `max_speed` unlimited. A spec may carry a `name`, which the overview uses to name the robot. A `base_vel` dimension needs `max_accel`, and its range caps the speed.
 
 A part's hand position (`x`, `y`, `z`) or base velocity (`vx`, `vy`, `vz`) is one group, and its `roll`, `pitch`, `yaw` are another. A group's members share one `max_speed` and one `max_accel`, and the limit caps the norm. Joints are limited one by one. A grip is never vetoed for speed, since its jaws move at their own rate: its `max_speed` may be left unlimited, and a call that closes it quickly plays.
 

@@ -30,15 +30,26 @@ def curve_of(spec, start, keyframes=SPEC_PATH, settings=SETTINGS, rate=RATE):
     return call, through(call, start, spec, rate, settings["path_density"])
 
 
-def test_curve_passes_every_keyframe_and_rests_at_the_end(spec, start):
+def test_curve_passes_every_keyframe_and_ends_on_the_last(spec, start):
     aligned = [{**point, "t": t} for point, t in zip(SPEC_PATH, (1.4, 3.2, 4.0, 5.0), strict=True)]
     call, curve = curve_of(spec, start, aligned)
     for time, target in zip(call.times, call.targets, strict=True):
         index = round(time * RATE) - 1
         assert curve.poses[index] == pytest.approx(target, abs=1e-12)
     assert curve.poses[-1].tolist() == call.targets[-1].tolist()
-    steps = np.abs(np.diff(curve.poses, axis=0))
-    assert steps[-1].max() < 0.2 * steps.max()
+
+
+def test_the_hand_moves_in_straight_lines_at_a_constant_speed_between_keyframes(spec, start):
+    call, curve = curve_of(spec, start)
+    knots = np.concatenate([[0.0], call.times])
+    corners = np.vstack([start, call.targets])[:, :3]
+    for k in range(len(knots) - 1):
+        inside = (curve.times > knots[k] + 1e-9) & (curve.times < knots[k + 1] - 1e-9)
+        a, b = corners[k], corners[k + 1]
+        fraction = (curve.times[inside] - knots[k]) / (knots[k + 1] - knots[k])
+        assert curve.poses[inside, :3] == pytest.approx(a + np.outer(fraction, b - a), abs=1e-12)
+    speeds = np.linalg.norm(np.diff(corners, axis=0), axis=1) / np.diff(knots)
+    assert curve.peak_speeds[0] == pytest.approx(speeds.max())
 
 
 def test_repeated_pose_holds_still(spec, start):
@@ -57,10 +68,10 @@ def test_curve_never_leaves_the_keyframe_range(spec, start):
     assert curve.poses[:, 6].max() <= 1.0
 
 
-def test_a_single_keyframe_is_a_smooth_move(spec, start):
+def test_a_single_keyframe_is_an_even_move(spec, start):
     _, curve = curve_of(spec, start, [{"t": 2.0, "arm": {"x": 0.5}}])
     assert len(curve.times) == 30
-    assert np.all(np.diff(curve.poses[:, 0]) >= 0)
+    assert np.diff(curve.poses[:, 0]) == pytest.approx(np.full(29, 0.2 / 30))
 
 
 def test_samples_end_on_the_tick_after_a_fractional_duration(spec, start):
@@ -86,7 +97,7 @@ def test_too_fast_reports_a_time_that_passes(spec, start):
 
 
 def test_the_speed_limit_caps_the_hand_speed_not_each_axis(spec, start):
-    step = 0.4 / 1.5  # one axis alone peaks at 0.4 m/s, under the 0.5 m/s limit
+    step = 0.4  # one axis alone moves at 0.4 m/s, under the 0.5 m/s limit
     _, alone = curve_of(spec, start, [{"t": 1.0, "arm": {"x": 0.30 + step}}])
     assert too_fast(alone, spec) is None
 
@@ -101,7 +112,7 @@ def test_the_rotation_limit_caps_the_turn_rate_along_the_shortest_arc(spec, star
     _, curve = curve_of(spec, start, [{"t": 1.0, "arm": {"roll": 60, "pitch": 60}}])
     half = math.cos(math.radians(60))
     turned = math.acos((2 * half + half**2 - 1) / 2)  # roll then pitch, as one rotation
-    assert curve.peak_speeds[3:6] == pytest.approx([1.5 * turned] * 3, rel=1e-3)
+    assert curve.peak_speeds[3:6] == pytest.approx([turned] * 3, rel=1e-3)
 
 
 def test_a_slow_path_is_not_vetoed(spec, start):
@@ -117,10 +128,10 @@ def test_per_tick_poses_equal_the_targets(spec, start):
     assert curve.times == pytest.approx(np.arange(1, 9) / RATE)
 
 
-def test_a_keyframe_between_ticks_is_passed_within_a_millimetre(spec, start):
+def test_a_keyframe_between_ticks_is_passed_within_half_a_tick_of_travel(spec, start):
     _, curve = curve_of(spec, start)
     at_lift = curve.poses[round(1.5 * RATE) - 1]
-    assert abs(at_lift[2] - 0.25) < 1e-3
+    assert abs(at_lift[2] - 0.25) <= 0.5 * (0.25 - 0.12) / 1.5 / RATE + 1e-12
 
 
 def _wrist_limited():
@@ -143,9 +154,9 @@ def test_the_minimum_duration_covers_only_the_fast_segment(start):
     assert veto.reason.startswith(
         "arm, keyframe 1: rotation moves too fast between t=0 s and t=0.5 s"
     )
-    assert "Give that segment at least 2.38 s instead of 0.50 s" in veto.reason
-    assert "the whole call lasts at least 4.5" in veto.reason
-    assert veto.min_duration_s == pytest.approx(2.7 + 2.38 - 0.5, abs=0.02)
+    assert "Give that segment at least 1.59 s instead of 0.50 s" in veto.reason
+    assert "the whole call lasts at least 3.79" in veto.reason
+    assert veto.min_duration_s == pytest.approx(2.7 + 1.59 - 0.5, abs=0.02)
     assert veto.min_duration_s < 0.5 * 2.7 * 4.71
 
     slower = [
@@ -162,7 +173,7 @@ def test_lengthening_the_fast_segment_leaves_a_long_slow_one_alone(start):
     veto = too_fast(curve_of(wrist, start, keyframes)[1], wrist)
 
     assert veto is not None and veto.min_duration_s is not None
-    assert veto.min_duration_s == pytest.approx(5.5 + 2.38 - 0.5, abs=0.02)
+    assert veto.min_duration_s == pytest.approx(5.5 + 1.59 - 0.5, abs=0.02)
 
 
 def test_the_veto_names_the_keyframe_of_the_fast_segment(start):
@@ -174,42 +185,6 @@ def test_the_veto_names_the_keyframe_of_the_fast_segment(start):
     assert veto.reason.startswith(
         "arm, keyframe 2: rotation moves too fast between t=2 s and t=2.5 s"
     )
-
-
-def _jerky():
-    dims = tuple(replace(d, max_accel=1.0) if d.name in ("x", "y", "z") else d for d in pose_dims())
-    return arm_spec(dims=dims)
-
-
-def test_an_acceleration_veto_names_a_time_that_passes(start):
-    jerky = _jerky()
-    _, curve = curve_of(jerky, start, [{"t": 1.0, "arm": {"x": 0.6}}])
-    veto = too_fast(curve, jerky)
-
-    assert veto is not None and veto.min_duration_s is not None
-    assert veto.reason.startswith("arm, keyframe 1: position accelerates too hard")
-    assert "m/s\u00b2" in veto.reason
-    assert veto.min_duration_s == math.ceil(math.sqrt(1.8) * 1.01 * 100) / 100
-
-    _, slower = curve_of(jerky, start, [{"t": veto.min_duration_s, "arm": {"x": 0.6}}])
-    assert too_fast(slower, jerky) is None
-    _, shorter = curve_of(jerky, start, [{"t": veto.min_duration_s * 0.95, "arm": {"x": 0.6}}])
-    assert isinstance(too_fast(shorter, jerky), Veto)
-
-
-def test_the_acceleration_peak_matches_the_second_difference_of_the_curve(start):
-    jerky = _jerky()
-    keyframes = [
-        {"t": 1.0, "arm": {"x": 0.5}},
-        {"t": 2.0, "arm": {"x": 0.45}},
-        {"t": 3.0, "arm": {"x": 0.6}},
-    ]
-    rate = 2000.0
-    _, curve = curve_of(jerky, start, keyframes, rate=rate)
-    measured = np.abs(np.diff(curve.poses[:, 0], 2)).max() * rate**2
-
-    assert curve.segment_accels is not None
-    assert curve.segment_accels[:, 0].max() == pytest.approx(measured, rel=0.02)
 
 
 def test_a_velocity_part_ramps_linearly_between_keyframes():
