@@ -502,6 +502,11 @@ class SpyRecorder:
     def flush(self) -> dict[str, int]:
         return {"t0": 0, "t1": 0, "fps": 15}
 
+    video_fps = 15
+
+    def video_end(self) -> int:
+        return 0
+
     def close(self) -> None:
         pass
 

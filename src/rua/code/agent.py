@@ -18,7 +18,13 @@ from hud.types import AgentType
 from rua.code.control import manual_text
 from rua.code.settings import read_code_settings
 from rua.direct import rotation
-from rua.direct.agent import CLAUDE_MAX_IMAGES, _agent_type, _unsupported, sections
+from rua.direct.agent import (
+    CLAUDE_MAX_IMAGES,
+    _agent_type,
+    _check_video,
+    _unsupported,
+    sections,
+)
 from rua.direct.fused import build_with_overview
 from rua.direct.tools import frames_text, part_lines, path_text, tries_text
 
@@ -113,6 +119,9 @@ def create_code_agent(
        applies to Claude agents only. For any other agent type this raises ``ValueError``
        unless ``images_kept`` is ``None``, so the difference is never silent.
 
+    With ``video_native`` on, the agent gets a clip of what each ``python`` cell and ``move``
+    call played after its reply, and a model that takes no video raises ``ValueError`` here.
+
     ``kwargs`` go to ``hud.agents.create_agent``. The agent needs ``HUD_API_KEY``.
     """
     if images_kept is not None and images_kept < 1:
@@ -123,6 +132,9 @@ def create_code_agent(
     options: dict[str, Any] = {
         "max_steps": max_turns,
     }
+    if settings["video_native"]:
+        _check_video(model)
+        options["video_clips"] = True
     if images_kept is not None:
         if agent_type is not AgentType.CLAUDE:
             raise ValueError(_unsupported(model, agent_type).replace("image_turns", "images_kept"))
