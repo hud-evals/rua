@@ -13,7 +13,7 @@ Every move the code makes is checked and played exactly as a [Direct Control](/i
 
 ## The workspace
 
-The agent works in its own **workspace**, a directory with a shell. The shell comes from the HUD Workspace and works for any model. It is not a rua tool: rua's only tool is `done`, which ends the episode.
+The agent works in its own **workspace**, a directory with a shell. The shell comes from the HUD Workspace and works for any model. It is not a rua tool. rua serves only `done`, which ends the episode, plus `move` with Hybrid and `reset` with Tries.
 
 - **Write code.** The agent writes Python files in the workspace.
 - **Run it.** `rua cell` runs a file in the episode's **kernel**, one Python session that lives for the whole episode, so a variable, an import or a thread from one cell is there in the next. A plain script runs too.
@@ -47,9 +47,8 @@ Core mode is always on. Each add-on stacks on it and is off until you turn it on
     <tr>
       <td className="cc-core">
         <p className="cc-label">Tools</p>
-        <p><code>done</code><br />Ends the episode.</p>
-        <p><code>reset</code><br />Grades the try and starts the next. Only with <a href="/reference/iterative-improvement">tries</a> above 1.</p>
-        <p>The shell and file tools are the agent's own, in the workspace.</p>
+        <p><code>done</code><br />Ends the episode. Served with the <code>notes</code> setting, which is on by default.</p>
+        <p>Shell and file tools come from the HUD Workspace, for any model.</p>
         <p className="cc-label">In the code</p>
         <p><code>robot.move</code><br />Plays keyframes, checked as in Direct Control.</p>
         <p><code>robot.observe</code><br />Reads the state and cameras.</p>
@@ -105,6 +104,8 @@ Core mode is always on. Each add-on stacks on it and is off until you turn it on
     </tr>
   </tbody>
 </table>
+
+**Tries**, also off by default, gives the episode several attempts: with `tries` above 1, rua also serves `reset`, which grades the try and restarts the scene. The kernel and the workspace files carry over between tries. See [Iterative improvement](/reference/iterative-improvement).
 
 Set the variables in the environment's process, where `hud serve` runs, or pass the same names in lowercase without `RUA_CC_` as `settings=` to `CodeControl` in `env.py`:
 
