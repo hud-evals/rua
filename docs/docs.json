@@ -67,6 +67,7 @@
           { "group": "Guides", "pages": ["guides/serving-a-gym-env", "guides/writing-a-bridge", "guides/direct-control", "guides/recording-traces"] },
           { "group": "Reference", "pages": [
             "reference/direct-control",
+            "reference/iterative-improvement",
             "reference/sim",
             "reference/contract",
             { "group": "Embodiment catalogue", "root": "catalog/index", "expanded": false, "pages": ["catalog/bimanual", "catalog/upper-body", "catalog/dexterous-hand", "catalog/drone", "catalog/humanoid", "catalog/legged", "catalog/mobile-base", "catalog/mobile-manipulator", "catalog/single-arm"] }

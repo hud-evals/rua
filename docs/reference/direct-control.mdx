@@ -26,7 +26,7 @@ icon: "hand-pointer"
 | Other tool | Effect |
 |------------|--------|
 | `done` | Ends the agent's moves: a later `move` is refused. It takes `reason` and is served only when notes are on. |
-| `reset` | Served only when the `tries` setting is above 1. Grades the try in progress and, if tries are left, resets the sim to the episode's start for the next one. See [Tries](#tries). |
+| `reset` | Served only when the `tries` setting is above 1. Grades the try in progress and, if tries are left, resets the sim to the episode's start for the next one. See [Iterative improvement](/reference/iterative-improvement). |
 
 A part or dimension a keyframe leaves out holds, and so does one set to null. A position part the whole call leaves out keeps its last command, not the measured value, so a closed hand stays closed and an arm that sags under load does not drift down call by call. A `base_vel` part left out keeps its last commanded velocity. All parts share one clock.
 
@@ -161,17 +161,7 @@ yield grade(LIFT, control.recording)
 
 ## Tries
 
-With the `tries` setting at N above 1, the agent gets N tries at the episode and the tool `reset`. A call grades the try in progress the way the episode is graded: by `DirectControl(task=...)` on the recording when the control has a task, else by the sim's `result`. If tries are left, it then resets the sim to the episode's start, starts a new recording, and replies with the try's grade and the reset scene:
-
-```json
-{"try": 1, "score": 0.0, "success": false, "tries_left": 2, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3, "y": 0.0, "z": 0.12, "roll": -180.0, "pitch": 0.0, "yaw": 0.0}}, "gripper": {"grip": 0.0}}}
-```
-
-The last try's call grades it, resets nothing, and every later move is refused. The episode's grade is the template's usual one, so it is the score of the try in progress when the episode ends: the last try's after the last reset, or the current one's when the agent ends earlier. It is not the best try's. `control.result_extra()` gives `tries` and `try_scores`, the score of each try `reset` graded; merge it into the grade the template yields to put them in the trace: `yield {**grade(task, control.recording), **control.result_extra()}`.
-
-The reset is the bridge's own `reset`, called again with the episode's task args, on the same slot and the same trace. A seeded episode replays its seed, so each try starts from the same scene. With `try_perturb` on, the reset also gets `perturb=<try number>`, which a `GymBridge` passes to the env's `reset` in `options`; what it changes is the env's choice. A lockstep batch shares one reset, so tries need a single-env bridge. An env whose task changes per episode sets `control.task` in its template.
-
-A `max_ticks` cap counts the whole episode, every try together.
+With the `tries` setting above 1, the agent gets several tries at the episode and the `reset` tool, which grades the try in progress and resets the sim to the episode's start. The episode's grade is the score of the try in progress when it ends, not the best try's. The settings, the reply, the scores and the recording across tries are in [Iterative improvement](/reference/iterative-improvement).
 
 ## Settings
 
@@ -187,7 +177,7 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `rotation` | `offsets` by default: roll, pitch and yaw as a rotation about the fixed base axes applied to the orientation the part had when the episode began. `euler`: roll, pitch and yaw about the fixed base axes X, Y, then Z, in the part's canonical frame, or in the embodiment's own frame when the part declares no axes. `axes`: one `{x, y, z}` direction per named axis of the part, absolute in the base frame; the second is projected perpendicular to the first, and a call is refused when it is more than 10 degrees from perpendicular. A part's canonical frame is set by its two named, perpendicular `Axis` declarations: at roll = pitch = yaw = 0 the first axis points along +x and the second along +y. `offsets` and `euler` need no declared axes. `axes` does: a part that takes an absolute orientation but declares none is refused under `rotation=axes`, when the agent is created and when `DirectControl` starts, with the remedy named. Applies to absolute (`ee_abs`) parts only. |
 | `gimbal_note` | On. The frames text of the `move` description and the overview includes a paragraph that explains gimbal lock: near pitch of +90 or -90 degrees roll and yaw turn the hand about the same axis, so the readback may show other roll and yaw numbers than were sent; trust the reply's gap and the images, keep sending the angles meant, and turn the wrist by changing one's own roll or yaw. Applies to the `euler` and `offsets` formats; `axes` has no angles to lock and never carries it. |
 | `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
-| `overview_placement` | `user`: the overview is the start of the first user message, `overview + "\n\n" + task prompt`, and the agent sends no system prompt. `RUA_DC_OVERVIEW_PLACEMENT=system` sends the overview as the system prompt instead, with the task prompt as the first user message, as before. The overview text is the same either way. Read by `create_direct_agent` and `create_code_agent`. |
+| `overview_placement` | `user`: the overview is the start of the first user message, `overview + "\n\n" + task prompt`, and the agent sends no system prompt. `RUA_DC_OVERVIEW_PLACEMENT=system` sends the overview as the system prompt instead, with the task prompt as the first user message, as before. The overview text is the same either way. Read by `create_direct_agent` and `create_code_agent`, and by `CodeControl`, whose `reset` prompt then leaves the overview out. |
 | `frame_history` | `(0,)`: each camera now only. `RUA_DC_FRAME_HISTORY=-14,-7,0` also shows each camera 14 and 7 control steps ago, oldest first. `frame_unit` is `steps`, or `seconds`. |
 | `observe` | Off. When on, a keyframe can take `observe: true`, and the reply shows every camera at that keyframe's `t`. At most 5 keyframes of a call may observe. |
 | `video_native` | Off. When on, the agent is sent a video clip of each move after its reply (`RUA_DC_VIDEO_NATIVE=1`), the `move` description says so, and `create_direct_agent` raises a `ValueError` for a model whose catalog `input_types` lacks `video`. See [Recording traces](/guides/recording-traces). |
@@ -196,8 +186,8 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |
 | `describe_cameras` | On. The `move` description says once where each camera is, from each camera's [`camera`](/reference/contract#camera-placement) contract field. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
-| `tries` | 1. Above 1, the agent gets that many tries and the `reset` tool; see [Tries](#tries). |
-| `try_perturb` | Off. When on, each reset passes `perturb=<try number>` to the sim's reset, for an env that varies its start mildly. |
+| `tries` | 1. Above 1, the agent gets that many tries and the `reset` tool; see [Iterative improvement](/reference/iterative-improvement). |
+| `try_perturb` | Off. When on, each reset passes `perturb=<try number>` to the sim's reset, for an env that varies its start mildly; see [Iterative improvement](/reference/iterative-improvement#turning-it-on). |
 
 An episode has no limit of rua's own. If a benchmark's standard implementation has a time limit, the environment states it in the task prompt.
 

@@ -79,6 +79,8 @@ This guide outlines how to let an LLM control a robot with code. `CodeControl` s
   ```
 
   A Claude agent keeps the images of its last 10 turns, and an older one comes back when a cell shows it again. For another model, pass `images_kept=None`.
+
+  The overview is also at the front of the `prompt` that `sim.reset` returns, so an agent that `hud eval` runs, such as Claude Code or Codex, gets it in its first user message, and `create_code_agent` does not add it twice.
 </Step>
 </Steps>
 
