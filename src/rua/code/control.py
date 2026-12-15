@@ -1,9 +1,9 @@
-"""Code Control: an LLM controls a robot by writing Python cells, served over MCP.
+"""Code Control: an LLM controls a robot by writing and running Python in its workspace.
 
-``CodeControl(embodiment).attach(endpoint)`` serves ``python`` beside direct control's ``done``.
-``python`` runs ``rua cell`` in the agent's workspace, which sends the cell to the episode's
-kernel, a process there whose ``robot`` client sends each call to this control over a unix
-socket. ``robot.move`` is the ``move`` tool of direct control: this class builds that tool from
+``CodeControl(embodiment).attach(endpoint)`` publishes the agent's workspace shell beside direct
+control's ``done``. There ``rua cell`` sends a cell to the episode's kernel, and a script gets the
+same ``robot`` client from ``rua.connect()``. The client sends each call to this control over a
+unix socket. ``robot.move`` is the ``move`` tool of direct control: this class builds that tool from
 its parent and calls it, so a cell's motion gets the same schema check, refusals, vetoes,
 playback and recording.
 
@@ -14,9 +14,7 @@ on ``robot.Robot``, one setting in ``CODE_SETTINGS`` and a section file in ``man
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
-import io
 import json
 import os
 import re
@@ -32,9 +30,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from fastmcp.server.dependencies import get_context
-from mcp.types import ImageContent, TextContent
-from PIL import Image
 
 from rua.capabilities import RobotClient
 from rua.code import services, wire, workspace
@@ -48,10 +43,10 @@ from rua.direct.control import DirectControl, _SchemaTool
 from rua.direct.fused import fuse_prompt
 from rua.direct.reply import Content, Outcome, render
 from rua.direct.settings import SETTINGS
-from rua.direct.tools import NOTE, bounds, describe, object_schema, part_lines
+from rua.direct.tools import bounds, describe, part_lines
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+    from collections.abc import Awaitable, Callable, Mapping
 
     from fastmcp.tools import Tool
     from hud.capabilities import Capability
@@ -63,23 +58,7 @@ if TYPE_CHECKING:
     from rua.sim.endpoint import RobotEndpoint
 
 HERE = Path(__file__).parent
-HEARTBEAT_S = 60.0
-# hud's MCP client drops a stream that sends no byte for 300 s, and one SSE event past 1 MiB. A
-# reply streams, so a long cell can send a heartbeat, and its images are fitted under this size.
-REPLY_IMAGE_BYTES = 700_000
 SHOWN_IMAGE_BYTES = 64 << 20
-
-PYTHON_DESCRIPTION = (
-    "Run Python in this episode's kernel and return what it printed, its error if it raised, "
-    "the value of its last expression, and the robot's state afterwards. Names, imports and "
-    "files in the working directory carry over between calls. `robot` controls the robot, `np` "
-    "is numpy, and `show(image)` puts an image in the reply. `MANUAL.md` in the working "
-    "directory documents every call."
-)
-PREVIEW_HINT = (
-    " `robot.preview(keyframes)` checks keyframes the way `robot.move` does and moves nothing: "
-    "it returns `ok`, the reason and `min_duration_s` instead of raising."
-)
 _REJECTED = ("Refused", "Vetoed")
 _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
 
@@ -184,9 +163,8 @@ def _least_seconds(reason: str | None) -> float | None:
 class _Session:
     """One episode's request socket. ``turn`` lets one request at a time play, from any process
     in the workspace, ``requests`` are the ones in flight, ``connections`` every connection's
-    handler, idle ones too, and ``cells`` is held by a ``python`` call while its cell runs."""
+    handler, idle ones too."""
 
-    cells: asyncio.Lock = field(default_factory=asyncio.Lock)
     turn: asyncio.Lock = field(default_factory=asyncio.Lock)
     server: asyncio.Server | None = None
     requests: set[asyncio.Task[Any]] = field(default_factory=set)
@@ -200,22 +178,18 @@ class _Session:
             self.server.close()
 
 
-class _StreamingServer(FastMCP):
-    """The control's MCP server, answering as an SSE stream, which a heartbeat can keep alive.
-
-    Direct control answers with one JSON body, which cannot carry a byte before the reply and so
-    drops at the client's 300 s read timeout. The server also keeps an idle connection open: the
-    client retires it first, so a call is never sent on a connection the server just closed.
-    """
+class _KeepAliveServer(FastMCP):
+    """The control's MCP server, which keeps an idle connection open while the agent works in its
+    shell: the client retires it first, so a call is never sent on a connection the server just
+    closed."""
 
     async def run_async(self, *args: Any, **kwargs: Any) -> None:
-        kwargs["json_response"] = False
         kwargs["uvicorn_config"] = {"timeout_keep_alive": 3600}
         await super().run_async(*args, **kwargs)
 
 
 class CodeControl(DirectControl):
-    """Serve ``python`` over MCP on a ``robot`` capability."""
+    """Serve the agent's workspace and ``done`` on a ``robot`` capability."""
 
     def __init__(
         self,
@@ -290,7 +264,7 @@ class CodeControl(DirectControl):
         # swapped, without editing it. The swap is undone by ``_tools``, which runs right after
         # the server is built with no await in between, so no other control's start sees it.
         served = direct.FastMCP
-        direct.FastMCP = _StreamingServer  # type: ignore[misc]
+        direct.FastMCP = _KeepAliveServer  # type: ignore[misc]
         try:
             return await super().start(robot)
         finally:
@@ -398,7 +372,7 @@ class CodeControl(DirectControl):
         self.services.reset()
 
     async def _reset(self) -> Content:
-        async with self._between_cells() as turn, turn:
+        async with (await self._open()).turn:
             return await super()._reset()
 
     async def end_episode(self) -> None:
@@ -412,31 +386,19 @@ class CodeControl(DirectControl):
         await super().end_episode()
 
     def _tools(self) -> list[Tool]:
-        if direct.FastMCP is _StreamingServer:
+        if direct.FastMCP is _KeepAliveServer:
             direct.FastMCP = FastMCP  # type: ignore[misc]
         inherited = super()._tools()
         self._move_tool = next(tool for tool in inherited if tool.name == "move")
-        properties: dict[str, Any] = {
-            "code": {"type": "string", "description": "The cell: Python source."}
-        }
-        if self.settings["notes"]:
-            properties["note"] = {"type": ["string", "null"], "description": NOTE}
         return [
-            _SchemaTool(
-                name="python",
-                description=PYTHON_DESCRIPTION + (PREVIEW_HINT if self.code["preview"] else ""),
-                parameters=object_schema(properties),
-                fn=self._python,
-            ),
             *([self._hybrid_move()] if self.code["hybrid"] else []),
             *(tool for tool in inherited if tool.name != "move"),
         ]
 
     def _hybrid_move(self) -> Tool:
-        """Direct control's ``move`` for the agent to call, which takes its turn between cells.
-
-        ``robot.move`` keeps calling the parent's own tool, inside the cell that holds the turn.
-        """
+        """Direct control's ``move`` for the agent to call, which takes its turn among the robot's
+        requests. ``robot.move`` keeps calling the parent's own tool, inside the request that holds
+        the turn."""
         parent = self._move_tool
         return _SchemaTool(
             name=parent.name,
@@ -447,36 +409,14 @@ class CodeControl(DirectControl):
         )
 
     async def _move_call(self, keyframes: list[dict[str, Any]], note: str | None = None) -> Content:
-        async with self._between_cells() as turn, turn:
+        async with (await self._open()).turn:
             self.move_tool_calls += 1
             return await self._move(keyframes, note)
 
     async def _refuse_call(self, reason: str) -> Content:
-        async with self._between_cells() as turn, turn:
+        async with (await self._open()).turn:
             self.move_tool_calls += 1
             return await self._refuse(reason)
-
-    @contextlib.asynccontextmanager
-    async def _between_cells(self) -> AsyncIterator[asyncio.Lock]:
-        """Wait until no cell is running and give the lock that lets one request play at a time:
-        a ``move`` call starts only when no cell is running, and a cell starts only when no
-        ``move`` call is playing. Turns go in the order they asked."""
-        session = await self._open()
-        turn = session.cells
-        acquiring = asyncio.ensure_future(turn.acquire())
-        beats = 0
-        try:
-            while not (await asyncio.wait({acquiring}, timeout=HEARTBEAT_S))[0]:
-                beats += 1
-                await _heartbeat(f"a cell is still running ({beats * HEARTBEAT_S:.0f} s)")
-        except BaseException:
-            if not acquiring.cancel() and not acquiring.cancelled():
-                turn.release()
-            raise
-        try:
-            yield session.turn
-        finally:
-            turn.release()
 
     def spec_payload(self) -> dict[str, Any]:
         """``robot.spec``: the move tool's text for the parts, and the parts as data."""
@@ -651,36 +591,6 @@ class CodeControl(DirectControl):
                 request.cancel()
         return await super()._done(reason)
 
-    async def _python(self, code: str, note: str | None = None) -> Content:
-        await self.open_recording()
-        session = await self._open()
-        async with session.cells:
-            return await self._run_cell(code)
-
-    async def _run_cell(self, code: str) -> Content:
-        """Run ``rua cell`` in the workspace with ``code`` and turn its reply into content."""
-        assert self._workspace is not None
-        process = await self._workspace.launch([f"{workspace.RUN_DIR}/bin/rua", "cell", "--json"])
-        process.stdin.write(code.encode())
-        process.stdin.write_eof()
-        finished = asyncio.ensure_future(process.complete())
-        beats = 0
-        try:
-            while not (await asyncio.wait({finished}, timeout=HEARTBEAT_S))[0]:
-                beats += 1
-                await _heartbeat(f"the cell is still running ({beats * HEARTBEAT_S:.0f} s)")
-        finally:
-            if not finished.done():
-                finished.cancel()
-                await process.terminate()
-        result = finished.result()
-        try:
-            reply = json.loads(result.stdout)
-        except ValueError:
-            failure = result.stderr.decode(errors="replace").strip()[-2000:]
-            raise ToolError(f"the cell did not run: {failure or 'no output'}") from None
-        return await self._content(reply)
-
     async def cell_mark(self, phase: str, images: list[dict[str, Any]]) -> dict[str, Any]:
         """The start or end of a cell, from ``rua cell``: the ticks played so far, and at the end
         the robot's state for the reply's JSON body. The images the cell showed go to the
@@ -694,7 +604,7 @@ class CodeControl(DirectControl):
         if session is not None:
             session.cell = 0
         if images:
-            await self.record_images(await asyncio.to_thread(self._shown, images, strict=False))
+            await self.record_images(await asyncio.to_thread(self._shown, images))
         body: dict[str, Any] = {"step": len(self.recording.ticks)}
         try:
             if not self._lock.locked():
@@ -714,38 +624,14 @@ class CodeControl(DirectControl):
             body["episode"] = "ended"
         return body
 
-    def _shown(self, images: list[dict[str, Any]], *, strict: bool) -> dict[str, bytes]:
-        """The bytes of each image a cell showed, by path. Unless ``strict``, one that cannot be
-        read is left out."""
+    def _shown(self, images: list[dict[str, Any]]) -> dict[str, bytes]:
+        """The bytes of each image a cell showed, by path, leaving out one that cannot be read."""
         assert self._private is not None
         found = {}
         for image in images:
-            try:
+            with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
                 found[image["path"]] = shown_image(self._private / "workspace", image["path"])
-            except (OSError, ValueError, KeyError, TypeError):
-                if strict:
-                    raise
         return found
-
-    async def _content(self, reply: dict[str, Any]) -> Content:
-        """A ``rua cell`` reply as tool content, its images shrunk to fit one reply."""
-        content: Content = []
-        if reply["text"]:
-            content.append(TextContent(type="text", text=reply["text"]))
-        content.append(TextContent(type="text", text=json.dumps(reply["body"])))
-        try:
-            shown = await asyncio.to_thread(self._shown, reply["images"], strict=True)
-            saved = list(shown.values())
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise ToolError(f"the cell's images could not be read: {exc!r}") from exc
-        fitted = await asyncio.to_thread(_fit, saved)
-        for image, (data, size) in zip(reply["images"], fitted, strict=True):
-            caption = f"image {image['path']}" + (
-                f": {image['caption']}" if image["caption"] else ""
-            )
-            content.append(TextContent(type="text", text=caption + _smaller(size)))
-            content.append(_image(data))
-        return content
 
 
 def _empty(root: Path) -> None:
@@ -758,35 +644,6 @@ def _empty(root: Path) -> None:
             shutil.rmtree(entry)
         else:
             entry.unlink()
-
-
-def _fit(originals: list[bytes]) -> list[tuple[bytes, tuple[int, int] | None]]:
-    """Each PNG, all shrunk by one factor until together they fit a reply. The size is ``None``
-    for an image that is sent as saved."""
-    if sum(len(data) for data in originals) * 4 // 3 <= REPLY_IMAGE_BYTES:
-        return [(data, None) for data in originals]
-    factor = 1.0
-    while True:
-        factor *= 0.8
-        shrunk = []
-        for data in originals:
-            with Image.open(io.BytesIO(data)) as image:
-                size = (max(1, round(image.width * factor)), max(1, round(image.height * factor)))
-                shrunk.append(
-                    (_png_bytes(image.convert("RGB").resize(size, Image.Resampling.LANCZOS)), size)
-                )
-        if sum(len(data) for data, _ in shrunk) * 4 // 3 <= REPLY_IMAGE_BYTES or factor < 0.05:
-            return shrunk
-
-
-def _png_bytes(image: Image.Image) -> bytes:
-    buffer = io.BytesIO()
-    image.save(buffer, "PNG")
-    return buffer.getvalue()
-
-
-def _smaller(size: tuple[int, int] | None) -> str:
-    return "" if size is None else f" (shown at {size[0]}x{size[1]}; the saved file is larger)"
 
 
 def shown_image(root: Path, path: object) -> bytes:
@@ -811,15 +668,5 @@ def shown_image(root: Path, path: object) -> bytes:
     return data
 
 
-def _image(data: bytes) -> ImageContent:
-    return ImageContent(type="image", data=base64.b64encode(data).decode(), mime_type="image/png")
-
-
 def _error(kind: str, reason: str, **extra: Any) -> dict[str, Any]:
     return {"error": {"kind": kind, "reason": reason, "extra": extra}}
-
-
-async def _heartbeat(message: str) -> None:
-    """A log line to the client, so a silent cell does not look like a dead connection."""
-    with contextlib.suppress(Exception):
-        await get_context().info(message)

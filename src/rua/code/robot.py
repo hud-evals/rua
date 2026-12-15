@@ -1,7 +1,7 @@
 """The workspace's ``robot`` client: result types, exceptions and one method per request.
 
 A cell sees ``robot`` and nothing else of the robot, and a script gets the same handle from
-``rua.connect()``. Each call is one request over a unix socket to the control, which checks it
+``rua.connect()``, and a cell's ``show``, ``segment`` and ``track`` as ``rua.show`` and so on. Each call is one request over a unix socket to the control, which checks it
 and plays it, one request at a time for the episode. The workspace loads this file as the
 top-level modules ``robot`` and ``rua``, next to ``wire.py``, so it names only the standard
 library and numpy.
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 SETTINGS = Path("/run/rua/kernel.json")
+HELPERS: dict[str, Any] = {}  # the kernel's own, else this process's once a script asks
 
 
 class MoveError(Exception):
@@ -190,6 +191,26 @@ def _plain(value: Any) -> Any:
     if isinstance(value, np.generic):
         return value.item()
     raise TypeError(f"{type(value).__name__} is not a number, string, list or dict")
+
+
+def __getattr__(name: str) -> Any:
+    if name not in ("show", "segment", "track"):
+        raise AttributeError(f"module 'rua' has no attribute {name!r}")
+    if not HELPERS:
+        import helpers  # noqa: PLC0415
+
+        settings = json.loads(SETTINGS.read_text())
+        HELPERS.update(
+            helpers.served(
+                connect()._call,  # noqa: SLF001
+                settings["enabled"],
+                Path(settings["workspace"]),
+                settings["max_images"],
+            )
+        )
+    if name not in HELPERS:
+        raise AttributeError(f"rua.{name} needs its model service, which is not configured")
+    return HELPERS[name]
 
 
 def connect() -> Robot:

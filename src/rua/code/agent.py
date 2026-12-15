@@ -1,9 +1,8 @@
 """The agent side of Code Control: the overview and a language-model agent to match.
 
-The tool descriptions carry the interface, and the shell and file tools come from the agent's
-harness. The prompt here is the overview, with the same sections as Direct Control's, the robot
-spec and the manual of every call that is switched on, the same text as ``MANUAL.md`` in the
-workspace.
+The agent's shell and file tools come from the workspace's ``shell`` capability. The prompt here
+is the overview, with the same sections as Direct Control's, the robot spec and the manual of
+every call that is switched on, the same text as ``MANUAL.md`` in the workspace.
 It names no budget, no turn count and no time limit, because the interface hides them from the
 agent.
 """
@@ -35,11 +34,11 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
     the robot spec and the manual."""
     motion = path_text(spec) if settings["path_density"] == "keyframes" else ""
     paragraphs = [
-        "You control a robot by writing Python. The tool `python` runs a cell in a kernel that "
-        "lives for this episode, so names, imports and files carry from one cell to the next. "
-        "In the kernel, `robot` is the robot, `np` is numpy and `show(image)` puts an image in "
-        "the reply. Your shell and file tools work in the same working directory, where "
-        "`rua cell -c CODE` or `rua cell file.py` runs a cell in the same kernel. The manual of "
+        "You control a robot by writing and running Python in your shell. `rua cell file.py` or "
+        "`rua cell -c CODE` runs a cell in a kernel that lives for this episode, so names, "
+        "imports and files carry from one cell to the next. In the kernel, `robot` is the robot, "
+        "`np` is numpy and `show(image)` puts an image in the reply. A script gets the same "
+        "robot with `import rua; robot = rua.connect()`. The manual of "
         "every call follows at the end of this message, and the same text is in the file "
         "`MANUAL.md` in the working directory.",
         " ".join(
@@ -69,14 +68,14 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         paragraphs.append(
             "The tool `move` is also yours. It takes the keyframes `robot.move` takes and moves "
             "the robot the same way, and its reply has the robot's state and what the cameras "
-            "see. Use it for a motion that needs no code, and `python` for the rest. Each one "
+            "see. Use it for a motion that needs no code, and code for the rest. Each one "
             "starts where the other stopped. A `move` that is refused or vetoed comes back as a "
             "reply with its reason, and the robot does not move."
         )
     if settings["notes"]:
         paragraphs.append(
-            "Give each cell a short note saying what you see and why you chose it. When the "
-            "task is finished, call `done` with a short reason. Moves are refused after that."
+            "When the task is finished, call `done` with a short reason. Moves are refused after "
+            "that."
         )
     if settings["tries"] > 1:
         paragraphs.append(

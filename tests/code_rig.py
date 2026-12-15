@@ -1,7 +1,8 @@
 """The Code Control rig on the cube sim: an env with ``CodeControl`` and scripted cells.
 
 ``code_env`` serves ``CubeSim`` and ``CodeControl`` as one env and yields ``run``, which plays
-one episode of cells and returns what the agent read. Calling ``run`` again is a new episode on
+one episode of cells, each run with ``rua cell`` in the agent's shell, and returns what the agent
+read. Calling ``run`` again is a new episode on
 the same env.
 """
 
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 
     from hud import Environment, Run, Trace
     from hud.capabilities import MCPClient
+    from hud.capabilities.ssh import SSHClient
 
     from rua.code.cameras import CameraSource
     from rua.direct import Task
@@ -43,8 +45,8 @@ if TYPE_CHECKING:
 Call = tuple[str, dict[str, Any]]
 
 
-def cell(code: str, note: str | None = None) -> Call:
-    return "python", {"code": code, "note": note}
+def cell(code: str) -> Call:
+    return "cell", {"code": code}
 
 
 class CodeAgent(ScriptedLLM):
@@ -62,6 +64,10 @@ class CodeAgent(ScriptedLLM):
                     await outcome
                 continue
             name, arguments = call
+            if name == "cell":
+                shell = cast("SSHClient", await run.client.open("shell"))
+                self.results.append(await run_cell(shell, arguments["code"]))
+                continue
             self.results.append(await client.call_tool(name, filled(self.schemas[name], arguments)))
         run.trace.content = "done"
 
@@ -89,6 +95,20 @@ class Reply:
         raise AssertionError(f"no JSON body in {self.texts}")
 
 
+async def run_cell(shell: SSHClient, code: str) -> Reply:
+    """``code`` run as an agent runs it, with ``rua cell`` in its shell, with the images shown."""
+    reply = json.loads((await shell.run("rua cell --json", input=code, check=False)).stdout)
+    texts = [reply["text"]] if reply["text"] else []
+    texts.append(json.dumps(reply["body"]))
+    images = []
+    for image in reply["images"]:
+        caption = f"image {image['path']}" + (f": {image['caption']}" if image["caption"] else "")
+        data = (await shell.run(f"cat {image['path']}", encoding=None, check=True)).stdout
+        texts.append(caption)
+        images.append((caption, np.asarray(Image.open(io.BytesIO(data)))))
+    return Reply(texts, images)
+
+
 def workspace_file(world: CodeWorld, path: str) -> Path:
     """``path`` in the workspace of the episode that is running."""
     assert world.control is not None and world.control.workspace is not None
@@ -98,6 +118,9 @@ def workspace_file(world: CodeWorld, path: str) -> Path:
 def replies(agent: ScriptedLLM) -> list[Reply]:
     found = []
     for result in agent.results:
+        if isinstance(result, Reply):
+            found.append(result)
+            continue
         texts, images, caption = [], [], ""
         for block in result.content:
             if block.type == "text":

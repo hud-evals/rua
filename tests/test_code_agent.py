@@ -1,7 +1,7 @@
 """The Code Control agent: its prompt, its image limit, and what a Claude model is sent.
 
-A fake Anthropic client plays a fixed script of ``python`` cells against the cube sim,
-so the requests the agent builds are the real ones and no model is called.
+A fake Anthropic client plays a fixed script of ``rua cell`` commands in ``bash`` against the
+cube sim, so the requests the agent builds are the real ones and no model is called.
 """
 
 from __future__ import annotations
@@ -40,19 +40,19 @@ CELLS = [
 
 
 class CellAnthropic(FakeAnthropic):
-    """Sends ``CELLS`` as ``python`` calls, then answers in text. Keeps every request."""
+    """Runs ``CELLS`` with ``rua cell`` in ``bash``, then answers in text. Keeps every request."""
 
     def stream(self, **request: Any) -> Stream:
         self.requests.append(copy.deepcopy(request))
         turn = len(self.requests)
         if turn > len(CELLS):
             return Stream(self.message([BetaTextBlock(type="text", text="Done.")], "end_turn"))
-        tool = next(t for t in request["tools"] if t["name"].endswith("python"))
+        tool = next(t for t in request["tools"] if t["name"].endswith("bash"))
         call = BetaToolUseBlock(
             type="tool_use",
             id=f"call_{turn}",
             name=tool["name"],
-            input={"code": CELLS[turn - 1], "note": f"cell {turn}"},
+            input={"command": f"rua cell <<'PY'\n{CELLS[turn - 1]}\nPY"},
         )
         return Stream(self.message([call], "tool_use"))
 
@@ -119,7 +119,7 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
 
     assert trace.reward == 1.0
     names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
-    assert names == {"python", "done", "bash", "str_replace_based_edit_tool"}
+    assert names == {"done", "bash", "str_replace_based_edit_tool"}
     assert isinstance(fake.requests[0].get("system", Omit()), Omit)
     first = fake.requests[0]["messages"][0]["content"][0]["text"]
     assert first == fuse_prompt(agent.overview, LIFT_TASK.instruction)
@@ -129,7 +129,7 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
     assert not re.search(
         r"budget|\bturns?\b(?! along)|calls in this episode", served.replace(GIMBAL_LOCK, ""), re.I
     )
-    assert fake.images_in(fake.requests[len(CELLS)]) == 1
+    assert "image images/001.png: start" in str(fake.requests[1]["messages"])
 
 
 def test_the_overview_has_the_sections_of_direct_controls() -> None:

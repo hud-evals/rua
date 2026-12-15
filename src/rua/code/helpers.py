@@ -1,5 +1,5 @@
-"""Names every cell starts with besides ``robot``: ``show``, and ``segment`` and ``track`` when
-their model service is configured.
+"""Names every cell starts with besides ``robot``, which a script gets from ``import rua``:
+``show``, and ``segment`` and ``track`` when their model service is configured.
 
 The kernel loads this file as a top-level module, so it names only the standard library, numpy
 and Pillow. A service helper opens no connection: it sends a request to the control through the
@@ -43,8 +43,7 @@ class Shower:
         or a ``robot.Camera``. Floats are read as 0 to 1, booleans as a mask.
         """
         pixels = _pixels(image)
-        self.saved += 1
-        name = f"images/{self.saved:03d}.png"
+        name = self._claim()
         Image.fromarray(pixels).save(self.folder.parent / name)
         if len(self.shown) < self.limit:
             self.shown.append({"path": name, "caption": caption or ""})
@@ -52,8 +51,32 @@ class Shower:
             self.unshown.append(name)
         return name
 
+    def _claim(self) -> str:
+        """The next free ``images/NNN.png``, created empty so another process cannot take it."""
+        while True:
+            self.saved += 1
+            name = f"images/{self.saved:03d}.png"
+            try:
+                (self.folder.parent / name).open("xb").close()
+            except FileExistsError:
+                continue
+            return name
+
     def __repr__(self) -> str:
         return "<show(image, caption=None)>"
+
+
+def served(
+    call: Callable[..., Any], enabled: Sequence[str], workspace: Path, max_images: int
+) -> dict[str, Any]:
+    """``show``, and ``segment`` and ``track`` when the control serves them, sending their
+    requests through ``call``."""
+    found: dict[str, Any] = {"show": Shower(workspace, max_images)}
+    if "segment" in enabled:
+        found["segment"] = Segment(call)
+    if "track" in enabled:
+        found["track"] = Track(call)
+    return found
 
 
 def _pixels(image: Any) -> np.ndarray:

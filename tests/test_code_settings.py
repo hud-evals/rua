@@ -100,7 +100,7 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
     text = code_overview(read_code_settings({}, {}), spec)
 
     assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text
-    assert "`python`" in text and "`done`" in text and "`MANUAL.md`" in text
+    assert "`rua cell file.py`" in text and "`done`" in text and "`MANUAL.md`" in text
     assert "`done`" not in code_overview(read_code_settings({"notes": False}, {}), spec)
     assert not re.search(
         r"budget|\bturns?\b(?! along)|calls in this episode|remaining|time limit|simulated|wait",
@@ -110,17 +110,12 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
     assert overview(SETTINGS, spec, max_turns=5) != text
 
 
-async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_path: Path) -> None:
-    async with code_env(world, tmp_path) as run:
+async def test_done_follows_the_notes_setting_and_cells_run_without_it(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path, settings={"notes": False}) as run:
         agent, _ = await run(cell("1"))
-    assert "note" in agent.schemas["python"]["properties"]
-
-    (tmp_path / "b").mkdir()
-    quiet = {"notes": False}
-    async with code_env(CodeWorld(), tmp_path / "b", settings=quiet) as run:
-        agent, _ = await run(("python", {"code": "1"}))
-    assert "note" not in agent.schemas["python"]["properties"]
-    assert agent.tools == {"python"}
+    assert agent.tools == set()
     assert replies(agent)[0].text == "Out: 1"
 
 
@@ -168,7 +163,7 @@ async def test_the_tools_prompt_manual_and_kernel_serve_the_same_features(
 
     prompt = code_overview(settings, cube_embodiment().spec())
     on = {name for name in ("step", "preview") if settings[name]}
-    assert agent.tools == {"python", "done"} | ({"move"} if settings["hybrid"] else set())
+    assert agent.tools == {"done"} | ({"move"} if settings["hybrid"] else set())
     assert manual == manual_text(settings)
     assert replies(agent)[0].text == f"Out: {[n for n in ('step', 'preview') if n in on]}"
     for name in ("step", "preview"):

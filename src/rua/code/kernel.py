@@ -253,16 +253,10 @@ def serve(config: dict[str, Any]) -> None:
     sys.modules["rua"] = robot
     served = config["enabled"]
     handle = robot.connect()
-    namespace: dict[str, Any] = {
-        "__name__": "__main__",
-        "np": np,
-        "robot": handle,
-        "show": helpers.Shower(workspace, config["max_images"]),
-    }
-    if "segment" in served:
-        namespace["segment"] = helpers.Segment(handle._call)  # noqa: SLF001
-    if "track" in served:
-        namespace["track"] = helpers.Track(handle._call)  # noqa: SLF001
+    robot.HELPERS.update(
+        helpers.served(handle._call, served, workspace, config["max_images"])  # noqa: SLF001
+    )
+    namespace: dict[str, Any] = {"__name__": "__main__", "np": np, "robot": handle, **robot.HELPERS}
     streams = _Streams()
     jobs: queue.Queue[_Job] = queue.Queue()
     listener = socket.socket(socket.AF_UNIX)
