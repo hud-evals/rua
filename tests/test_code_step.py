@@ -113,31 +113,34 @@ async def test_one_step_plays_exactly_one_tick_and_records_it(
     assert len(world.control.recording.ticks) == 1
 
 
-async def test_each_step_and_move_of_a_cell_is_recorded_as_a_request_on_the_trace(
+async def test_steps_in_a_row_are_one_request_on_the_trace_and_each_move_is_its_own(
     world: CodeWorld, tmp_path: Path
 ) -> None:
     code = (
         "z = robot.observe().state['arm']['pose']['z']\n"
         "robot.step({'arm': {'z': z + 0.002}})\n"
+        "robot.step({'arm': {'z': z + 0.004}})\n"
         "try:\n"
         "    robot.step({'arm': {'z': z + 0.1}})\n"
         "except robot.Vetoed:\n"
         "    pass\n"
-        "robot.move([{'t': 1.0, 'arm': {'z': z + 0.02}}]).steps"
+        "robot.move([{'t': 1.0, 'arm': {'z': z + 0.02}}])\n"
+        "robot.step({'arm': {'z': z + 0.022}}).step"
     )
     async with code_env(world, tmp_path, settings=STEP) as run:
         agent, trace = await run(cell(code))
 
-    assert replies(agent)[0].text.endswith("Out: 15")
+    assert replies(agent)[0].text.endswith("Out: 18")
     requests = [
-        (p["t0"], p["t1"], p["status"])
+        (p["name"], p["t0"], p["t1"], p["status"], len(p["chunk"]))
         for p in steps(trace.trace_id, schema=ROBOT_STEP_SCHEMA)
         if p.get("source") == "inference"
     ]
     assert requests == [
-        (0, 133333, "completed"),
-        (133333, 133333, "vetoed"),
-        (133333, 1133333, "completed"),
+        ("step", 0, 200000, "completed", 2),
+        ("step", 200000, 200000, "vetoed", 0),
+        ("move", 200000, 1200000, "completed", 15),
+        ("step", 1200000, 1266666, "completed", 1),
     ]
 
 

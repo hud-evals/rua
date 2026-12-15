@@ -402,7 +402,12 @@ class CodeControl(DirectControl):
         async with self._between_cells() as turn, turn:
             return await super()._reset()
 
+    def record_request(self, *args: Any, **kwargs: Any) -> dict[str, int] | None:
+        self.stepper.record_run()
+        return super().record_request(*args, **kwargs)
+
     async def end_episode(self) -> None:
+        self.stepper.record_run()
         session, self._session = self._session, None
         if session is not None:
             session.close()
@@ -664,6 +669,7 @@ class CodeControl(DirectControl):
             assert recorder is not None
             t0 = recorder.video_end()
             content = await self._run_cell(code)
+            self.stepper.record_run()
             t1 = recorder.video_end()
             self._clip = {"t0": t0, "t1": t1, "fps": recorder.video_fps} if t1 > t0 else None
             return content
