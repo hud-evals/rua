@@ -67,6 +67,7 @@
           { "group": "Guides", "pages": ["guides/serving-a-gym-env", "guides/writing-a-bridge", "guides/direct-control", "guides/recording-traces"] },
           { "group": "Reference", "pages": [
             "reference/direct-control",
+            "reference/iterative-improvement",
             "reference/sim",
             "reference/contract",
             "reference/telemetry",
