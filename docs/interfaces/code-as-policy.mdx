@@ -41,16 +41,16 @@ robot.move(frames)
 
 Core mode is always on. Each add-on stacks on it and is off until you turn it on. An add-on that is off is absent from the tools, the kernel and the manual the agent reads.
 
-<img className="block dark:hidden w-full" src="/images/sketch/figures/code-control-stack-light.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Hybrid add-on with the move tool beside python, and the Perception add-on with segment, track and depth sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
-<img className="hidden dark:block w-full" src="/images/sketch/figures/code-control-stack-dark.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Hybrid add-on with the move tool beside python, and the Perception add-on with segment, track and depth sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
+<img className="block dark:hidden w-full" src="/images/sketch/figures/code-control-stack-light.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Perception add-on with segment, track and depth, and the Hybrid add-on with the move tool beside python sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
+<img className="hidden dark:block w-full" src="/images/sketch/figures/code-control-stack-dark.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Perception add-on with segment, track and depth, and the Hybrid add-on with the move tool beside python sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
 
 <table className="cc-table">
   <thead>
     <tr>
       <th className="cc-core">Core mode<span className="cc-status">Always on</span></th>
       <th className="cc-step">Step<span className="cc-status">Off by default</span></th>
-      <th className="cc-hybrid">Hybrid<span className="cc-status">Off by default</span></th>
       <th className="cc-perception">Perception<span className="cc-status">Off by default</span></th>
+      <th className="cc-hybrid">Hybrid<span className="cc-status">Off by default</span></th>
     </tr>
   </thead>
   <tbody>
@@ -68,18 +68,27 @@ Core mode is always on. Each add-on stacks on it and is off until you turn it on
         <p><code>show</code><br />Puts an image in the reply.</p>
       </td>
       <td className="cc-step">
+        <p className="cc-label">Tools</p>
+        <p>No new tools.</p>
+        <p className="cc-label">In the kernel</p>
         <p><code>robot.step(targets)</code><br />Plays one control tick and returns the new state, for a controller that reads the state between ticks.</p>
         <p>Each tick is checked on its own, so a loop of steps has no look-ahead and can hit a limit part-way.</p>
       </td>
-      <td className="cc-hybrid">
-        <p><code>move</code><br />Direct Control's tool, beside <code>python</code>. A plain motion takes one call and no code.</p>
-        <p>Both drive one robot: a part a call leaves out keeps the last value either set.</p>
-      </td>
       <td className="cc-perception">
+        <p className="cc-label">Tools</p>
+        <p>No new tools.</p>
+        <p className="cc-label">In the kernel</p>
         <p><code>segment(image, text=...)</code><br />Masks, boxes and scores for named objects.</p>
         <p><code>track(frames, points)</code><br />Points followed through a series of images.</p>
         <p><strong>Learned depth</strong><br />Fills in <code>depth</code> for a camera that has none.</p>
         <p>Each calls a model you run, at a URL you set. No model ships with rua.</p>
+      </td>
+      <td className="cc-hybrid">
+        <p className="cc-label">Tools</p>
+        <p><code>move</code><br />Direct Control's tool, beside <code>python</code>. A plain motion takes one call and no code.</p>
+        <p>Both drive one robot: a part a call leaves out keeps the last value either set.</p>
+        <p className="cc-label">In the kernel</p>
+        <p>No new names.</p>
       </td>
     </tr>
     <tr>
@@ -91,15 +100,16 @@ Core mode is always on. Each add-on stacks on it and is off until you turn it on
         <p className="cc-label">Turn on</p>
         <p><code>RUA_CC_STEP=1</code></p>
       </td>
-      <td className="cc-hybrid">
-        <p className="cc-label">Turn on</p>
-        <p><code>RUA_CC_HYBRID=1</code></p>
-      </td>
       <td className="cc-perception">
-        <p className="cc-label">Turn on, each by itself</p>
+        <p className="cc-label">Turn on</p>
+        <p>Each by itself:</p>
         <p><code>RUA_CC_SEGMENT_URL</code></p>
         <p><code>RUA_CC_TRACK=1</code><br /><code>RUA_CC_TRACK_URL</code></p>
         <p><code>RUA_CC_LEARNED_DEPTH=1</code><br /><code>RUA_CC_DEPTH_URL</code></p>
+      </td>
+      <td className="cc-hybrid">
+        <p className="cc-label">Turn on</p>
+        <p><code>RUA_CC_HYBRID=1</code></p>
       </td>
     </tr>
   </tbody>

@@ -276,23 +276,23 @@ html:not(.dark) .emb-dark {
 .dark #content a.emb-mobile-manipulator { --accent: #72ba63; }
 .dark #content a.emb-humanoid { --accent: #9499fa; }
 
-/* Code Control add-ons: one coloured column per mode, in the roles of the add-on figure
-   (Core pink, Step amber, Hybrid cyan, Perception purple). */
+/* Code Control add-ons: one coloured column per mode, in the colours of the add-on figure
+   (Core pink, Step purple, Perception blue, Hybrid yellow). */
 #content table.cc-table {
   display: table;
   table-layout: fixed;
   width: 100%;
 }
 #content table.cc-table .cc-core { --accent: #bb086f; --col: 0; }
-#content table.cc-table .cc-step { --accent: #9f5700; --col: 3; }
-#content table.cc-table .cc-hybrid { --accent: #006293; --col: 6; }
-#content table.cc-table .cc-perception { --accent: #8c399e; --col: 9; }
+#content table.cc-table .cc-step { --accent: #8c399e; --col: 3; }
+#content table.cc-table .cc-perception { --accent: #006293; --col: 6; }
+#content table.cc-table .cc-hybrid { --accent: #997e00; --col: 9; }
 #content table.cc-table tbody tr:first-child td { --row: 1; }
 #content table.cc-table tbody tr:last-child td { --row: 2; }
 .dark #content table.cc-table .cc-core { --accent: #ff45c9; }
-.dark #content table.cc-table .cc-step { --accent: #f49f1e; }
-.dark #content table.cc-table .cc-hybrid { --accent: #00ecff; }
-.dark #content table.cc-table .cc-perception { --accent: #ce83de; }
+.dark #content table.cc-table .cc-step { --accent: #ce83de; }
+.dark #content table.cc-table .cc-perception { --accent: #00ecff; }
+.dark #content table.cc-table .cc-hybrid { --accent: #f4d846; }
 #content table.cc-table th,
 #content table.cc-table td {
   vertical-align: top;
