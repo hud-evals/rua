@@ -66,7 +66,7 @@ Two interface settings control tries. They resolve like every [Direct Control se
     RUA_DC_TRIES=3 RUA_DC_TRY_PERTURB=1 hud serve env.py
     ```
 
-    The agent gets the `reset` tool beside `python`.
+    The agent gets the `reset` tool beside `done`.
   </Accordion>
 </AccordionGroup>
 
@@ -125,6 +125,6 @@ A reset starts a new try, not a new episode, so the episode keeps one trace.
 
 The settings, the tool and its reply are the same under both. Under Code Control:
 
-- `reset` is a tool beside `python`, not a call in the kernel. It waits for the running cell to finish.
+- `reset` is a tool beside `done`, not a call in the robot client. It waits for the running cell to finish.
 - The kernel, its namespace and the workspace files stay across tries, and the overview tells the agent so. Learned depth's cache is cleared.
 - After the last try, `robot.move` and `robot.step` raise `robot.Refused`.

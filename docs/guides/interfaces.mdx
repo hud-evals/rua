@@ -7,7 +7,7 @@ icon: "hand-pointer"
 This guide lets an LLM control a robot through an interface. The steps are the same for every interface, and only the class you attach and the agent you build change:
 
 - [Direct Control](/interfaces/direct-control): `DirectControl` serves the robot's parts as one MCP `move` tool.
-- [Code Control](/interfaces/code-as-policy): `CodeControl` serves them to a Python kernel, and the agent writes cells for the `python` tool.
+- [Code Control](/interfaces/code-as-policy): `CodeControl` serves them to code the agent writes and runs in its own workspace.
 
 It starts from the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bridge). A Gym env works too, as in [Serving a Gym env](/guides/serving-a-gym-env).
 
@@ -97,14 +97,14 @@ It starts from the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bri
           yield await sim.result(**control.result_extra())
       ```
 
-      `control` serves the `python` and `done` tools, and `sim.capabilities()` also returns `shell`, the workspace's `ssh` capability, which gives a HUD agent its shell and file tools. `control.result_extra()` adds the cells run and the robot calls to the episode's result.
+      `control` serves the `done` tool, and `sim.capabilities()` also returns `shell`, the workspace's `ssh` capability, which gives a HUD agent its shell and file tools. There is no tool that runs code: the agent writes code in the workspace and runs it there. `control.result_extra()` adds the cells run and the robot calls to the episode's result.
 
       Code Control drives single-env sims. The kernel and the agent's shell run in a [workspace](/reference/code-control#the-workspace) isolated with bubblewrap, so the env's machine needs it installed (`apt-get install bubblewrap`). It works on HUD's Modal runtime. When the env runs as root, the agent runs as uid 1000.
     </Tab>
   </Tabs>
 </Step>
 <Step title="Point an agent at it">
-  Any agent that opens `control` and calls its tools works:
+  Any agent that uses the interface's capabilities works:
 
   <Tabs>
     <Tab title="Direct Control">
@@ -121,17 +121,17 @@ It starts from the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bri
       ```
     </Tab>
     <Tab title="Code Control">
-      ```python
-      client = await run.client.open("control")
-      tools = await client.list_tools()
-      result = await client.call_tool(
-          "python",
-          {
-              "code": "robot.move([{'t': 2.0, 'arm': {'x': 0.5}}])\nrobot.observe().state['arm']",
-              "note": "the gripper is left of the goal",
-          },
-      )
+      The agent works in the `shell` workspace. It writes a file and runs it in the kernel with `rua cell`:
+
+      ```bash
+      cat > reach.py <<'EOF'
+      robot.move([{"t": 2.0, "arm": {"x": 0.5}}])
+      robot.observe().state["arm"]
+      EOF
+      rua cell reach.py
       ```
+
+      It ends the episode with `control`'s `done` tool.
     </Tab>
   </Tabs>
 </Step>
@@ -157,7 +157,7 @@ It starts from the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bri
       )
       ```
 
-      A Claude agent keeps the images of its last 10 turns, and an older one comes back when a cell shows it again. For another model, pass `images_kept=None`.
+      A Claude agent keeps the images of its last 10 turns, and an older one comes back when its code shows it again. For another model, pass `images_kept=None`.
 
       The overview is also at the front of the `prompt` that `sim.reset` returns, so an agent that `hud eval` runs, such as Claude Code or Codex, gets it in its first user message, and `create_code_agent` does not add it twice.
     </Tab>
