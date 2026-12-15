@@ -90,12 +90,14 @@ async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per
     assert frames_in(segments) == {"observation/front": 1 + ticks, "observation/wrist": 1 + ticks}
     assert [obs["t"] for obs in observations] == [k * 1_000_000 // 15 for k in range(1 + ticks)]
     assert observations[-1]["state"]
-    # Each call's body places it on the video, and its stamp says which video time it played:
-    # from the last call's end, so the first call's clip opens on the reset scene.
+    # Each call's body places it on the video, and its stamp says which video time it played,
+    # from the last call's end, so the first call's clip opens on the reset scene, and of which
+    # cameras.
     assert [(body["steps"], body["elapsed_s"]) for body in agent.bodies()] == [(15, 1.0)] * 2
+    cameras = ["observation/front", "observation/wrist"]
     assert [result.meta["hud/video"] for result in agent.results if result.meta] == [
-        {"t0": 0, "t1": 1_066_666, "fps": 15},
-        {"t0": 1_066_666, "t1": 2_066_666, "fps": 15},
+        {"t0": 0, "t1": 1_066_666, "fps": 15, "cameras": cameras},
+        {"t0": 1_066_666, "t1": 2_066_666, "fps": 15, "cameras": cameras},
     ]
     # A flush closes each camera's fragment at every call's end, so a call's video is whole
     # fragments, and the camera's fragments tile the video.
@@ -419,9 +421,10 @@ async def test_without_video_native_a_move_is_stamped_and_fragments_stay_fixed(
         records = await rollout.records("poll")
 
     assert result.meta is not None
-    assert result.meta["hud/video"] == {"t0": 0, "t1": 1_066_666, "fps": 15}
+    cameras = ["observation/front", "observation/wrist"]
+    assert result.meta["hud/video"] == {"t0": 0, "t1": 1_066_666, "fps": 15, "cameras": cameras}
     assert [c.meta for c in result.content if c.type == "image"] == [
-        {"hud/video": {"camera": camera, "t": 1_000_000}} for camera in ("front", "wrist")
+        {"hud/video": {"camera": camera, "t": 1_000_000}} for camera in cameras
     ]
     assert "video_segment" not in [r["name"] for r in records]
 

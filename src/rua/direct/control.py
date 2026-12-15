@@ -194,6 +194,7 @@ class DirectControl:
         self._state_names = [n for n, f in self._obs_space.items() if f.get("type") != "rgb"]
         self._hidden = [n for n, f in features.items() if f["role"] == "privileged"]
         self._cameras = [n for n, f in self._obs_space.items() if f.get("type") == "rgb"]
+        self._streams = {camera.rsplit("/", 1)[-1]: camera for camera in self._cameras}
         self.camera_text = describe_cameras(self._obs_space)
         self._spec = self.embodiment.spec()
         rotation.check(self._spec, self.settings["rotation"])
@@ -389,6 +390,7 @@ class DirectControl:
             self._spec,
             rotation=self.settings["rotation"],
             origins=self.origins(measured),
+            streams=self._streams,
         )
         scene = json.loads(reply[0].text)  # type: ignore[union-attr]
         body.update({name: scene[name] for name in ("parts", "state") if name in scene})
@@ -462,9 +464,8 @@ class DirectControl:
             content = await call(**arguments)
             if self._clip and self.settings["video_native"] and self._recorder is not None:
                 await asyncio.to_thread(self._recorder.flush)
-            return ToolResult(
-                content=content, meta={"hud/video": self._clip} if self._clip else None
-            )
+            stamp = {**self._clip, "cameras": self._cameras} if self._clip else None
+            return ToolResult(content=content, meta={"hud/video": stamp} if stamp else None)
 
         return run
 
@@ -569,6 +570,7 @@ class DirectControl:
             snapshots,
             rotation=self.settings["rotation"],
             origins=self._episode.origins,
+            streams=self._streams,
         )
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
