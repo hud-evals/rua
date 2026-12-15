@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from hud.capabilities.ssh import SSHClient
 
 from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings
 from rua.code.services import add_learned_depth
@@ -422,3 +423,31 @@ async def test_the_kernel_opens_no_network_connection_and_the_control_does(
     assert {item.service for item in fake.seen} >= {"segment", "track", "depth"}
     assert {item.client for item in fake.seen} == {"127.0.0.1"}
     json.dumps(fake.requests("segment"))
+
+
+async def test_a_script_run_from_the_shell_calls_show_and_segment_and_counts_as_one_run(
+    world: CodeWorld, tmp_path: Path, fake: FakeServices
+) -> None:
+    script = (
+        "import rua\n"
+        "robot = rua.connect()\n"
+        "cam = next(iter(robot.observe().cameras.values()))\n"
+        "print(len(rua.segment(cam, 'cube')))\n"
+        "rua.show(cam, 'from a script')\n"
+    )
+    printed: list[str] = []
+
+    async def shell() -> None:
+        assert world.control is not None and world.control._workspace is not None  # noqa: SLF001
+        client = await SSHClient.connect(world.control._workspace.capability("shell"))  # noqa: SLF001
+        await client.run(f"cat > look.py <<'PY'\n{script}PY", check=True)
+        printed.append((await client.run("python look.py", check=False)).stdout)
+
+    async with code_env(world, tmp_path, settings=configured(fake)) as run:
+        agent, _ = await run(cell(CAMERA + "show(cam)"), shell)
+
+    assert printed == ["1\nimage images/002.png: from a script\n"]
+    assert workspace_file(world, "images/002.png").stat().st_size > 0
+    assert [caption for caption, _ in replies(agent)[0].images] == ["image images/001.png"]
+    calls = world.results[0]["robot_calls"]
+    assert (calls["total"], calls["most_in_one_run"]) == (4, 2)

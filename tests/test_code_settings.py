@@ -23,8 +23,8 @@ if TYPE_CHECKING:
 def test_the_defaults_are_the_plans() -> None:
     assert read_code_settings({}, {}) == {
         **SETTINGS,
-        "kernel_memory_mb": 4096,
-        "kernel_file_mb": 1024,
+        "memory_mb": 4096,
+        "file_mb": 1024,
         "cell_timeout_s": 300.0,
         "output_chars": 20000,
         "max_images_per_cell": 8,
@@ -47,7 +47,7 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
         {
             "RUA_CC_CELL_TIMEOUT_S": "90",
             "RUA_CC_OUTPUT_CHARS": "5000",
-            "RUA_CC_KERNEL_FILE_MB": "64",
+            "RUA_CC_FILE_MB": "64",
             "RUA_DC_SETTLE": "1",
             "RUA_CP_CELL_TIMEOUT_S": "1",
         },
@@ -55,7 +55,7 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
 
     assert settings["cell_timeout_s"] == 90.0
     assert settings["output_chars"] == 5000
-    assert settings["kernel_file_mb"] == 64
+    assert settings["file_mb"] == 64
     assert settings["settle"] is True
 
 
@@ -71,7 +71,7 @@ def test_an_override_wins_over_its_variable_and_an_unknown_name_is_refused() -> 
 @pytest.mark.parametrize(
     ("variable", "value", "message"),
     [
-        ("RUA_CC_KERNEL_MEMORY_MB", "lots", r"RUA_CC_KERNEL_MEMORY_MB='lots'"),
+        ("RUA_CC_MEMORY_MB", "lots", r"RUA_CC_MEMORY_MB='lots'"),
         ("RUA_CC_CELL_TIMEOUT_S", "0", r"setting 'cell_timeout_s' must be positive, got 0.0"),
         ("RUA_CC_OUTPUT_CHARS", "many", r"RUA_CC_OUTPUT_CHARS='many'"),
     ],
@@ -100,7 +100,7 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
     text = code_overview(read_code_settings({}, {}), spec)
 
     assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text
-    assert "`python`" in text and "`done`" in text and "`MANUAL.md`" in text
+    assert "`rua cell file.py`" in text and "`done`" in text and "`MANUAL.md`" in text
     assert "`done`" not in code_overview(read_code_settings({"notes": False}, {}), spec)
     assert not re.search(
         r"budget|\bturns?\b(?! along)|calls in this episode|remaining|time limit|simulated|wait",
@@ -110,17 +110,12 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
     assert overview(SETTINGS, spec, max_turns=5) != text
 
 
-async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_path: Path) -> None:
-    async with code_env(world, tmp_path) as run:
+async def test_done_follows_the_notes_setting_and_cells_run_without_it(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path, settings={"notes": False}) as run:
         agent, _ = await run(cell("1"))
-    assert "note" in agent.schemas["python"]["properties"]
-
-    (tmp_path / "b").mkdir()
-    quiet = {"notes": False}
-    async with code_env(CodeWorld(), tmp_path / "b", settings=quiet) as run:
-        agent, _ = await run(("python", {"code": "1"}))
-    assert "note" not in agent.schemas["python"]["properties"]
-    assert agent.tools == {"python"}
+    assert agent.tools == set()
     assert replies(agent)[0].text == "Out: 1"
 
 
@@ -168,7 +163,7 @@ async def test_the_tools_prompt_manual_and_kernel_serve_the_same_features(
 
     prompt = code_overview(settings, cube_embodiment().spec())
     on = {name for name in ("step", "preview") if settings[name]}
-    assert agent.tools == {"python", "done"} | ({"move"} if settings["hybrid"] else set())
+    assert agent.tools == {"done"} | ({"move"} if settings["hybrid"] else set())
     assert manual == manual_text(settings)
     assert replies(agent)[0].text == f"Out: {[n for n in ('step', 'preview') if n in on]}"
     for name in ("step", "preview"):

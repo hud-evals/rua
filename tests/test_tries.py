@@ -17,7 +17,7 @@ from rua.code.settings import read_code_settings
 from rua.direct import read_settings
 from rua.direct.agent import overview as direct_overview
 
-from .code_rig import CodeWorld, cell, code_env
+from .code_rig import CodeWorld, cell, code_env, replies
 from .cube_sim import LIFT_TASK, cube_embodiment
 from .rig import World, drive
 from .sims import StubSim, move
@@ -202,7 +202,7 @@ async def test_code_control_keeps_the_kernel_across_tries_and_stops_after_the_la
             ),
         )
 
-    texts = ["\n".join(b.text for b in r.content if b.type == "text") for r in agent.results]
+    texts = ["\n".join(reply.texts) for reply in replies(agent)]
     first, second = graded(texts[1]), graded(texts[3])
     assert (first["score"], first["tries_left"]) == (1.0, 1)
     assert np.abs(start["reset"] - start["state"]).max() < 1e-6

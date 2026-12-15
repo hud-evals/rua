@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 import pytest
 
-from rua.code import control, manual_text, read_code_settings
+from rua.code import manual_text, read_code_settings
 from rua.code.agent import overview
 
-from .code_rig import CodeAgent, CodeWorld, Reply, cell, code_env, replies
+from .code_rig import CodeAgent, CodeWorld, Reply, cell, code_env, replies, run_cell
 from .cube_sim import LIFT_TASK, cube_embodiment
 from .rig import World, drive
 from .sims import filled, move
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from hud import Run
     from hud.capabilities import MCPClient
+    from hud.capabilities.ssh import SSHClient
 
 HYBRID = read_code_settings({"hybrid": True, "rotation": "euler"}, {})
 DOWN = {"roll": 180, "pitch": 0, "yaw": 0}
@@ -54,8 +55,8 @@ async def test_hybrid_adds_the_move_tool_to_the_tool_list_and_off_leaves_it_out(
     async with code_env(CodeWorld(), folder(tmp_path, "off")) as run:
         off, _ = await run(cell("1"))
 
-    assert on.tools == {"python", "move", "done"}
-    assert off.tools == {"python", "done"}
+    assert on.tools == {"move", "done"}
+    assert off.tools == {"done"}
     assert "keyframes" in on.schemas["move"]["properties"]
     assert on.descriptions["move"].startswith("Move the robot")
 
@@ -132,69 +133,27 @@ async def test_tool_and_code_moves_alternate_omitted_parts_hold_and_a_bad_step_p
     assert out.text.splitlines()[-1] == "Out: (60, 61)"
 
 
-class Racing(CodeAgent):
-    """An agent that sends ``move`` while a long cell is running, as parallel tool calls do."""
-
-    def __init__(self, cell_code: str, *, then: dict[str, Any], after_s: float) -> None:
-        super().__init__()
-        self.cell_code, self.then, self.after_s = cell_code, then, after_s
-        self.finished: list[str] = []
-
-    async def __call__(self, run: Run) -> None:
-        client = cast("MCPClient", await run.client.open("control"))
-        schemas = {tool.name: tool.inputSchema for tool in await client.list_tools()}
-
-        async def call(name: str, arguments: dict[str, Any]) -> None:
-            self.results.append(await client.call_tool(name, filled(schemas[name], arguments)))
-            self.finished.append(name)
-
-        python = asyncio.create_task(call("python", {"code": self.cell_code}))
-        await asyncio.sleep(self.after_s)
-        await call("move", self.then)
-        await python
-        run.trace.content = "done"
-
-
-async def test_a_move_call_during_a_running_cell_waits_for_the_cell(
-    world: CodeWorld, tmp_path: Path
-) -> None:
-    direct = World(embodiment=cube_embodiment())
-    await drive(direct, folder(tmp_path, "direct"), move(ABOVE), move(CLOSE), move(LOWER))
-    cell_code = f"import time\nrobot.move([{ABOVE!r}])\ntime.sleep(2.5)\nrobot.move([{CLOSE!r}])\n"
-    agent = Racing(cell_code, then=move(LOWER)[1], after_s=1.0)
-    async with code_env(world, folder(tmp_path, "code"), settings=HYBRID) as run:
-        await run.play(agent)
-
-    assert agent.finished == ["python", "move"]
-    np.testing.assert_array_equal(np.array(world.actions), np.array(direct.actions))
-    assert world.control is not None
-    assert world.control.move_tool_calls == 1
-
-
 async def test_a_cell_sent_while_a_move_call_plays_starts_after_it(
     world: CodeWorld, tmp_path: Path
 ) -> None:
     direct = World(embodiment=cube_embodiment())
     await drive(direct, folder(tmp_path, "direct"), move(ABOVE), move(LOWER))
 
-    class Other(Racing):
+    class Racing(CodeAgent):
         async def __call__(self, run: Run) -> None:
             client = cast("MCPClient", await run.client.open("control"))
+            shell = cast("SSHClient", await run.client.open("shell"))
             schemas = {tool.name: tool.inputSchema for tool in await client.list_tools()}
             slow = asyncio.create_task(
                 client.call_tool("move", filled(schemas["move"], move(ABOVE)[1]))
             )
             await asyncio.sleep(0.05)
-            self.results.append(
-                await client.call_tool(
-                    "python", filled(schemas["python"], {"code": f"robot.move([{LOWER!r}])"})
-                )
-            )
+            self.results.append(await run_cell(shell, f"robot.move([{LOWER!r}])"))
             await slow
             run.trace.content = "done"
 
     async with code_env(world, folder(tmp_path, "code"), settings=HYBRID) as run:
-        await run.play(Other("", then={}, after_s=0))
+        await run.play(Racing())
 
     np.testing.assert_array_equal(np.array(world.actions), np.array(direct.actions))
 
@@ -292,22 +251,3 @@ def test_the_prompt_and_manual_name_the_move_tool_only_in_hybrid() -> None:
     assert "starts where the other stopped" in overview(HYBRID, spec)
     assert "The `move` tool beside code" not in manual_text(read_code_settings({}, {}))
     assert "The `move` tool beside code" in manual_text(HYBRID)
-
-
-async def test_a_move_call_that_waits_for_a_long_cell_sends_heartbeats(
-    world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    beats: list[str] = []
-
-    async def beat(message: str) -> None:
-        beats.append(message)
-
-    monkeypatch.setattr(control, "HEARTBEAT_S", 0.4)
-    monkeypatch.setattr(control, "_heartbeat", beat)
-    agent = Racing("import time\ntime.sleep(1.6)", then=move(LOWER)[1], after_s=0.1)
-    async with code_env(world, tmp_path, settings=HYBRID) as run:
-        await run.play(agent)
-
-    waiting = [beat for beat in beats if beat.startswith("a cell is still running")]
-    assert len(waiting) >= 2
-    assert agent.finished == ["python", "move"]

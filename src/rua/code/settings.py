@@ -11,8 +11,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 CODE_SETTINGS: Settings = {
-    "kernel_memory_mb": 4096,
-    "kernel_file_mb": 1024,
+    "memory_mb": 4096,
+    "file_mb": 1024,
     "cell_timeout_s": 300.0,
     "output_chars": 20000,
     "max_images_per_cell": 8,
@@ -79,10 +79,8 @@ def _check(settings: Settings) -> None:
         raise ValueError(
             f"setting 'cell_timeout_s' must be positive, got {settings['cell_timeout_s']}"
         )
-    if settings["kernel_memory_mb"] < 64 or settings["kernel_file_mb"] < 1:
-        raise ValueError(
-            "settings 'kernel_memory_mb' must be at least 64 and 'kernel_file_mb' at least 1"
-        )
+    if settings["memory_mb"] < 64 or settings["file_mb"] < 1:
+        raise ValueError("settings 'memory_mb' must be at least 64 and 'file_mb' at least 1")
     if settings["output_chars"] < 1 or settings["max_images_per_cell"] < 0:
         raise ValueError(
             "settings 'output_chars' must be at least 1 and 'max_images_per_cell' at least 0"

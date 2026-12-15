@@ -1,8 +1,9 @@
 """The workspace's ``robot`` client: result types, exceptions and one method per request.
 
-A cell sees ``robot`` and nothing else of the robot, and a script gets the same handle from
-``rua.connect()``. Each call is one request over a unix socket to the control, which checks it
-and plays it, one request at a time for the episode. The workspace loads this file as the
+A cell sees ``robot`` and nothing else of the robot. A script gets the same handle from
+``rua.connect()``, and a cell's ``show``, ``segment`` and ``track`` as ``rua.show`` and so on.
+Each call is one request over a unix socket to the control, which checks it and plays it, one
+request at a time for the episode. The workspace loads this file as the
 top-level modules ``robot`` and ``rua``, next to ``wire.py``, so it names only the standard
 library and numpy.
 
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import json
 import socket
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,6 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 SETTINGS = Path("/run/rua/kernel.json")
+HELPERS: dict[str, Any] = {}  # the kernel's own, else this process's once a script asks
+RUN = f"script {uuid.uuid4().hex[:8]}"  # what the result counts calls by; the kernel's is the cell
 
 
 class MoveError(Exception):
@@ -192,6 +196,27 @@ def _plain(value: Any) -> Any:
     raise TypeError(f"{type(value).__name__} is not a number, string, list or dict")
 
 
+def __getattr__(name: str) -> Any:
+    if name not in ("show", "segment", "track"):
+        raise AttributeError(f"module 'rua' has no attribute {name!r}")
+    if not HELPERS:
+        import helpers  # noqa: PLC0415
+
+        settings = json.loads(SETTINGS.read_text())
+        HELPERS.update(
+            helpers.served(
+                connect()._call,  # noqa: SLF001
+                settings["enabled"],
+                Path(settings["workspace"]),
+                settings["max_images"],
+                script=True,
+            )
+        )
+    if name not in HELPERS:
+        raise AttributeError(f"rua.{name} needs its model service, which is not configured")
+    return HELPERS[name]
+
+
 def connect() -> Robot:
     """The robot, as a cell's ``robot`` is: the calls the control serves, on its socket."""
     settings = json.loads(SETTINGS.read_text())
@@ -234,7 +259,7 @@ class Robot:
     def _call(self, name: str, **args: Any) -> Any:
         with socket.socket(socket.AF_UNIX) as sock:
             sock.connect(self._path)
-            wire.send(sock, {"name": name, "args": args})
+            wire.send(sock, {"name": name, "args": args, "run": RUN})
             reply = wire.recv(sock)
         if reply is None:
             raise MoveError("the control closed the connection without an answer")

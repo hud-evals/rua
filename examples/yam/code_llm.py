@@ -19,8 +19,8 @@ Each episode's result also has ``sim``: what the sim itself did, read from its o
 most each arm joint moved, the cube's heights, how far it slid, the rows it was sent).
 
 With ``--hybrid`` (or ``RUA_CC_HYBRID=1``) the agent also has the direct ``move`` tool. The run
-then passes on one success alone, and it reports how many episodes used each tool: ``python``
-(a cell ran) and ``move`` (the tool was called).
+then passes on one success alone, and it reports how many episodes used each: ``cells`` (a cell
+ran) and ``move`` (the tool was called).
 
 It reports the job link, the success count, and the tokens the agent used. The job page shows the
 billed cost.
@@ -156,7 +156,7 @@ async def run(
         await env.start()
         for index in range(episodes):
             agent = create_code_agent(
-                model, spec=embodiment.spec(), settings=settings, max_turns=turns, images_kept=None
+                model, spec=embodiment.spec(), settings=settings, max_turns=turns
             )
             trace = await rollout(
                 HudTask(env="arm", id="lift"),
@@ -189,8 +189,8 @@ def verdict(results: list[dict[str, Any]], hybrid: bool = False) -> list[str]:
         missed.append("no episode succeeded")
     if hybrid:
         return missed
-    if not any(result["robot_calls"]["most_in_one_cell"] >= 2 for result in results):
-        missed.append("no cell made two robot calls")
+    if not any(result["robot_calls"]["most_in_one_run"] >= 2 for result in results):
+        missed.append("no cell or script made two robot calls")
     left = [r["episode"] for r in results if r["robot_calls"]["uncorrected"]]
     if left:
         missed.append(f"a refused or vetoed move was not corrected in episodes {left}")
@@ -223,11 +223,11 @@ def main() -> None:
     )
     if args.hybrid:
         used = {
-            "python": sum(r["cells"] > 0 for r in results),
+            "cells": sum(r["cells"] > 0 for r in results),
             "move": sum(r["move_tool_calls"] > 0 for r in results),
             "both": sum(r["cells"] > 0 and r["move_tool_calls"] > 0 for r in results),
         }
-        print(f"episodes that used each tool: {json.dumps(used)} of {len(results)}")
+        print(f"episodes that used each: {json.dumps(used)} of {len(results)}")
     missed = verdict(results, args.hybrid)
     print("PASS" if not missed else "FAIL: " + "; ".join(missed))
     sys.exit(1 if missed else 0)

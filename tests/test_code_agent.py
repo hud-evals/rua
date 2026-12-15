@@ -1,7 +1,7 @@
 """The Code Control agent: its prompt, its image limit, and what a Claude model is sent.
 
-A fake Anthropic client plays a fixed script of ``python`` cells against the cube sim,
-so the requests the agent builds are the real ones and no model is called.
+A fake Anthropic client plays a fixed script of ``rua cell`` commands in ``bash`` against the
+cube sim, so the requests the agent builds are the real ones and no model is called.
 """
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import copy
 import re
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from anthropic import Omit
 from anthropic.types.beta import BetaTextBlock, BetaToolUseBlock
 
@@ -18,7 +17,6 @@ from rua.code import CodeControl, read_code_settings
 from rua.code.agent import create_code_agent, overview
 from rua.code.control import manual_text
 from rua.direct import DirectControl, fuse_prompt
-from rua.direct.agent import OPENAI_LIMITATION
 from rua.direct.agent import overview as direct_overview
 from rua.direct.rotation import GIMBAL_LOCK
 
@@ -40,30 +38,21 @@ CELLS = [
 
 
 class CellAnthropic(FakeAnthropic):
-    """Sends ``CELLS`` as ``python`` calls, then answers in text. Keeps every request."""
+    """Runs ``CELLS`` with ``rua cell`` in ``bash``, then answers in text. Keeps every request."""
 
     def stream(self, **request: Any) -> Stream:
         self.requests.append(copy.deepcopy(request))
         turn = len(self.requests)
         if turn > len(CELLS):
             return Stream(self.message([BetaTextBlock(type="text", text="Done.")], "end_turn"))
-        tool = next(t for t in request["tools"] if t["name"].endswith("python"))
+        tool = next(t for t in request["tools"] if t["name"].endswith("bash"))
         call = BetaToolUseBlock(
             type="tool_use",
             id=f"call_{turn}",
             name=tool["name"],
-            input={"code": CELLS[turn - 1], "note": f"cell {turn}"},
+            input={"command": f"rua cell <<'PY'\n{CELLS[turn - 1]}\nPY"},
         )
         return Stream(self.message([call], "tool_use"))
-
-
-def test_a_claude_agent_keeps_the_last_ten_images() -> None:
-    agent = create_code_agent("claude-test", spec=SPEC, settings={}, max_turns=30)
-
-    assert agent.config.max_tool_result_images == 10
-    assert agent.config.max_steps == 30
-    assert agent.overview == overview(read_code_settings({}, {}), SPEC)
-    assert agent.config.thinking == {"type": "adaptive"}
 
 
 def test_the_prompt_carries_the_manual_of_the_calls_that_are_on() -> None:
@@ -86,26 +75,12 @@ def test_a_call_that_is_switched_on_has_its_manual_in_the_prompt() -> None:
     assert "robot.step(targets)" in prompt
 
 
-def test_the_image_limit_never_passes_the_claude_request_limit() -> None:
-    agent = create_code_agent("claude-test", spec=SPEC, settings={}, max_turns=5, images_kept=150)
-
-    assert agent.config.max_tool_result_images == 100
-
-
-def test_no_image_limit_leaves_it_unset() -> None:
-    agent = create_code_agent("claude-test", spec=SPEC, settings={}, max_turns=5, images_kept=None)
-
-    assert agent.config.max_tool_result_images is None
-
-
-def test_an_openai_agent_is_refused_an_image_limit_and_told_why() -> None:
-    with pytest.raises(ValueError, match="server-side") as refused:
-        create_code_agent("gpt-test", spec=SPEC, settings={}, max_turns=5)
-
-    assert OPENAI_LIMITATION in str(refused.value)
-    assert "images_kept=None" in str(refused.value)
-    agent = create_code_agent("gpt-test", spec=SPEC, settings={}, max_turns=5, images_kept=None)
-    assert agent.config.max_steps == 5
+def test_the_agent_has_the_overview_and_turn_cap_and_no_image_limit_of_its_own() -> None:
+    for model in ("claude-test", "gpt-test"):
+        agent = create_code_agent(model, spec=SPEC, settings={}, max_turns=30)
+        assert agent.overview == overview(read_code_settings({}, {}), SPEC)
+        assert agent.config.max_steps == 30
+        assert getattr(agent.config, "max_tool_result_images", None) is None
 
 
 async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
@@ -119,7 +94,7 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
 
     assert trace.reward == 1.0
     names = {tool["name"].rsplit("__", 1)[-1] for tool in fake.requests[0]["tools"]}
-    assert names == {"python", "done", "bash", "str_replace_based_edit_tool"}
+    assert names == {"done", "bash", "str_replace_based_edit_tool"}
     assert isinstance(fake.requests[0].get("system", Omit()), Omit)
     first = fake.requests[0]["messages"][0]["content"][0]["text"]
     assert first == fuse_prompt(agent.overview, LIFT_TASK.instruction)
@@ -129,7 +104,7 @@ async def test_a_model_writes_cells_and_lifts_the_cube(tmp_path: Path) -> None:
     assert not re.search(
         r"budget|\bturns?\b(?! along)|calls in this episode", served.replace(GIMBAL_LOCK, ""), re.I
     )
-    assert fake.images_in(fake.requests[len(CELLS)]) == 1
+    assert "image images/001.png: start" in str(fake.requests[1]["messages"])
 
 
 def test_the_overview_has_the_sections_of_direct_controls() -> None:

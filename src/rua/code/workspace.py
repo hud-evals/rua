@@ -36,6 +36,7 @@ KERNEL_FILES = ("kernel.py", "helpers.py", "robot.py", "wire.py")
 KERNEL_DIR = "/opt/rua"
 RUN_DIR = "/run/rua"
 GUEST = "/workspace"
+PROFILE = "profile"  # in the run directory, mounted read-only as the workspace's ~/.bash_profile
 AGENT_UID = AGENT_GID = 1000
 
 
@@ -48,9 +49,10 @@ def build(root: Path, run: Path, hidden: Iterable[Path] = ()) -> Workspace:
     mounts.append(Mount("ro", src=str(HERE / "robot.py"), dst=f"{KERNEL_DIR}/rua.py"))
     mounts.append(Mount("ro", src=str(run), dst=RUN_DIR))
     mounts += _python([_package("rua"), *hidden])
+    profile = Mount("ro", src=str(run / PROFILE), dst=f"{GUEST}/.bash_profile")
     return _OwnEnvironment(
         root,
-        mounts=[*_parents(mounts), *mounts],
+        mounts=[*_parents(mounts), *mounts, profile],
         network=False,
         require_isolation=True,
         env=environment(),
@@ -87,11 +89,16 @@ def environment() -> dict[str, str]:
     }
 
 
-def login_profile() -> str:
-    """The workspace's ``~/.bash_profile``. HUD runs every shell session as ``bash -l``, which
-    reads ``/etc/profile`` first, and on Debian that resets ``PATH``, dropping ``rua`` and the
-    kernel's Python."""
-    return f"export PATH={shlex.quote(environment()['PATH'])}\n"
+def login_profile(memory_mb: int, file_mb: int) -> str:
+    """The workspace's ``~/.bash_profile``, which the agent cannot change. HUD runs every command
+    and shell session as ``bash -l``, so every process in the workspace starts here: ``PATH``,
+    which Debian's ``/etc/profile`` resets, and hard caps on memory and file size that no child
+    can lift. Memory is the data segment, so an allocation past it raises ``MemoryError`` in
+    Python."""
+    return (
+        f"export PATH={shlex.quote(environment()['PATH'])}\n"
+        f"ulimit -d {memory_mb << 10} -f {file_mb << 10} -c 0\n"
+    )
 
 
 def package_of(module: str) -> Path | None:

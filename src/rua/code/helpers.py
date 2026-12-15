@@ -1,5 +1,5 @@
-"""Names every cell starts with besides ``robot``: ``show``, and ``segment`` and ``track`` when
-their model service is configured.
+"""Names every cell starts with besides ``robot``, which a script gets from ``import rua``:
+``show``, and ``segment`` and ``track`` when their model service is configured.
 
 The kernel loads this file as a top-level module, so it names only the standard library, numpy
 and Pillow. A service helper opens no connection: it sends a request to the control through the
@@ -8,6 +8,7 @@ and Pillow. A service helper opens no connection: it sends a request to the cont
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -20,12 +21,14 @@ if TYPE_CHECKING:
 
 
 class Shower:
-    """``show(img)``: save an image to ``images/NNN.png`` and put it in the cell's reply."""
+    """``show(img)``: save an image to ``images/NNN.png`` and put it in the cell's reply, or in a
+    script print its path as the reply would."""
 
-    def __init__(self, workspace: Path, limit: int) -> None:
+    def __init__(self, workspace: Path, limit: int, *, script: bool = False) -> None:
         self.folder = workspace / "images"
         self.folder.mkdir(exist_ok=True)
         self.limit = limit
+        self.script = script
         self.saved = max(
             (int(p.stem) for p in self.folder.glob("[0-9]*.png") if p.stem.isdigit()), default=0
         )
@@ -43,17 +46,47 @@ class Shower:
         or a ``robot.Camera``. Floats are read as 0 to 1, booleans as a mask.
         """
         pixels = _pixels(image)
-        self.saved += 1
-        name = f"images/{self.saved:03d}.png"
+        name = self._claim()
         Image.fromarray(pixels).save(self.folder.parent / name)
-        if len(self.shown) < self.limit:
+        if self.script:
+            sys.stdout.write(f"image {name}" + (f": {caption}" if caption else "") + "\n")
+        elif len(self.shown) < self.limit:
             self.shown.append({"path": name, "caption": caption or ""})
         else:
             self.unshown.append(name)
         return name
 
+    def _claim(self) -> str:
+        """The next free ``images/NNN.png``, created empty so another process cannot take it."""
+        while True:
+            self.saved += 1
+            name = f"images/{self.saved:03d}.png"
+            try:
+                (self.folder.parent / name).open("xb").close()
+            except FileExistsError:
+                continue
+            return name
+
     def __repr__(self) -> str:
         return "<show(image, caption=None)>"
+
+
+def served(
+    call: Callable[..., Any],
+    enabled: Sequence[str],
+    workspace: Path,
+    max_images: int,
+    *,
+    script: bool = False,
+) -> dict[str, Any]:
+    """``show``, and ``segment`` and ``track`` when the control serves them, sending their
+    requests through ``call``."""
+    found: dict[str, Any] = {"show": Shower(workspace, max_images, script=script)}
+    if "segment" in enabled:
+        found["segment"] = Segment(call)
+    if "track" in enabled:
+        found["track"] = Track(call)
+    return found
 
 
 def _pixels(image: Any) -> np.ndarray:

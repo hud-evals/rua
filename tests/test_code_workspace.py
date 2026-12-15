@@ -210,7 +210,7 @@ async def test_a_cell_writes_the_workspace_and_a_private_tmp_and_nothing_else(
 async def test_a_cell_that_allocates_past_the_memory_cap_fails_and_the_next_cell_runs(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async with code_env(world, tmp_path, settings={"kernel_memory_mb": 512}) as run:
+    async with code_env(world, tmp_path, settings={"memory_mb": 512}) as run:
         agent, _ = await run(
             cell("kept = 3\nblock = bytearray(2 * 1024**3)\nprint('allocated')"),
             cell("import numpy as np\nnp.ones(300 * 2**20)"),
@@ -226,6 +226,31 @@ async def test_a_cell_that_allocates_past_the_memory_cap_fails_and_the_next_cell
     assert world.results[0]["kernels_started"] == 1
 
 
+async def test_a_shell_script_past_the_memory_cap_fails_and_cannot_lift_it_and_the_env_serves_on(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    printed: list[str] = []
+
+    async def shell() -> None:
+        assert world.control is not None and world.control._workspace is not None  # noqa: SLF001
+        client = await SSHClient.connect(world.control._workspace.capability("shell"))  # noqa: SLF001
+        greedy = (
+            "python -c 'bytearray(2 * 1024**3)'; ulimit -d unlimited; "
+            "rm -f ~/.bash_profile; echo 'ulimit -d unlimited' > ~/.bash_profile"
+        )
+        printed.append((await client.run(greedy, check=False)).stderr)
+        printed.append((await client.run("ulimit -H -d", check=False)).stdout)
+
+    async with code_env(world, tmp_path, settings={"memory_mb": 512}) as run:
+        agent, _ = await run(shell, cell("robot.observe().step"))
+
+    greedy, held = printed
+    assert "MemoryError" in greedy and "ulimit: data seg size: cannot modify limit" in greedy
+    assert "rm: cannot remove" in greedy and "Read-only file system" in greedy
+    assert held.strip() == str(512 * 1024)
+    assert replies(agent)[0].text == "Out: 0"
+
+
 async def test_a_cell_cannot_write_a_file_past_the_size_cap_or_lift_it(
     world: CodeWorld, tmp_path: Path
 ) -> None:
@@ -237,7 +262,7 @@ async def test_a_cell_cannot_write_a_file_past_the_size_cap_or_lift_it(
         "except (ValueError, OSError) as exc:\n"
         "    print('held:', type(exc).__name__)"
     )
-    async with code_env(world, tmp_path, settings={"kernel_file_mb": 1}) as run:
+    async with code_env(world, tmp_path, settings={"file_mb": 1}) as run:
         agent, _ = await run(
             cell("open('big.bin', 'wb').write(bytes(3 * 2**20))"),
             cell("open('small.bin', 'wb').write(bytes(2**19))"),
@@ -339,6 +364,7 @@ async def test_the_env_package_is_hidden_when_the_prefix_that_holds_it_is_bound(
     (prefix / "other.py").write_text("OTHER = 1")
     monkeypatch.setattr(workspace, "_prefixes", lambda: [prefix])
     (tmp_path / "run").mkdir()
+    (tmp_path / "run" / workspace.PROFILE).touch()
     ws = workspace.build(tmp_path / "root", tmp_path / "run", [prefix / "pkg"])
     await ws.start()
     try:

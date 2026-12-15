@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import numpy as np
 import pytest
 from fastmcp import FastMCP
-from PIL import Image
 
 from rua.direct import control as direct
 
@@ -32,11 +31,13 @@ def world() -> CodeWorld:
     return CodeWorld()
 
 
-async def test_the_tools_are_python_and_done(world: CodeWorld, tmp_path: Path) -> None:
+async def test_the_only_tool_is_done_and_cells_run_in_the_shell(
+    world: CodeWorld, tmp_path: Path
+) -> None:
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(cell("1 + 1"))
 
-    assert agent.tools == {"python", "done"}
+    assert agent.tools == {"done"}
     out = replies(agent)[0]
     assert out.text == "Out: 2"
     assert out.body["steps"] == 0
@@ -325,9 +326,7 @@ async def test_a_refused_move_says_the_line_the_state_and_the_reason_and_names_s
     assert world.actions == []
 
 
-async def test_rua_cell_in_the_shell_reaches_the_kernel_the_python_tool_uses(
-    world: CodeWorld, tmp_path: Path
-) -> None:
+async def test_every_shell_reaches_the_same_kernel(world: CodeWorld, tmp_path: Path) -> None:
     shell: list[str] = []
 
     async def from_the_shell() -> None:
@@ -399,20 +398,6 @@ async def test_show_saves_an_image_and_the_reply_carries_it_after_a_caption(
     assert again.images[0][1].shape == (256, 256, 3)
 
 
-@pytest.mark.slow
-@pytest.mark.timeout(420)
-async def test_a_silent_310_s_cell_does_not_drop_the_mcp_session(
-    world: CodeWorld, tmp_path: Path
-) -> None:
-    async with code_env(world, tmp_path, settings={"cell_timeout_s": 400.0}) as run:
-        agent, _ = await run(
-            cell("import time\ntime.sleep(310)\n'woke'"),
-            cell("'still here'"),
-        )
-
-    assert [reply.text for reply in replies(agent)] == ["Out: 'woke'", "Out: 'still here'"]
-
-
 async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
     world: CodeWorld, tmp_path: Path
 ) -> None:
@@ -444,7 +429,7 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
             "done_reason": None,
             "cells": 3,
             "kernels_started": 1,
-            "robot_calls": {"total": 5, "most_in_one_cell": 3, "rejected": 0, "uncorrected": 0},
+            "robot_calls": {"total": 5, "most_in_one_run": 3, "rejected": 0, "uncorrected": 0},
         }
     ]
 
@@ -460,23 +445,8 @@ async def test_the_episode_result_counts_rejected_moves_and_those_nothing_correc
         await run(cell(f"try:\n    robot.move({bad})\nexcept robot.Refused:\n    pass"))
 
     corrected, left = (result["robot_calls"] for result in world.results)
-    assert corrected == {"total": 2, "most_in_one_cell": 2, "rejected": 1, "uncorrected": 0}
-    assert left == {"total": 1, "most_in_one_cell": 1, "rejected": 1, "uncorrected": 1}
-
-
-async def test_images_too_big_for_one_reply_are_shown_smaller_and_saved_whole(
-    world: CodeWorld, tmp_path: Path
-) -> None:
-    big = "np.random.default_rng(0).integers(0, 255, (1200, 1200, 3), dtype=np.uint8)"
-    async with code_env(world, tmp_path) as run:
-        agent, _ = await run(cell(f"show({big}, 'noise')"))
-        saved = Image.open(workspace_file(world, "images/001.png"))
-
-    out = replies(agent)[0]
-    sent = out.images[0][1].shape
-    assert sent[0] < 1200
-    assert f"shown at {sent[1]}x{sent[0]}; the saved file is larger" in "\n".join(out.texts)
-    assert saved.size == (1200, 1200)
+    assert corrected == {"total": 2, "most_in_one_run": 2, "rejected": 1, "uncorrected": 0}
+    assert left == {"total": 1, "most_in_one_run": 1, "rejected": 1, "uncorrected": 1}
 
 
 class SpyRecorder:
@@ -582,7 +552,7 @@ async def test_cells_drive_the_sim_and_observe_reports_what_the_sim_shows(
     assert digest == hashlib.md5(frame.tobytes()).hexdigest()
 
 
-async def test_the_streaming_server_is_swapped_in_only_while_a_code_control_builds_its_own(
+async def test_the_keep_alive_server_is_swapped_in_only_while_a_code_control_builds_its_own(
     world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen = []

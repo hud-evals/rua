@@ -248,21 +248,14 @@ def serve(config: dict[str, Any]) -> None:
     sys.path.remove(str(HERE))
     sys.path.insert(0, str(workspace))
     signal.signal(signal.SIGINT, signal.default_int_handler)
-    _limit(config["memory_mb"], config["file_mb"])
 
     sys.modules["rua"] = robot
     served = config["enabled"]
     handle = robot.connect()
-    namespace: dict[str, Any] = {
-        "__name__": "__main__",
-        "np": np,
-        "robot": handle,
-        "show": helpers.Shower(workspace, config["max_images"]),
-    }
-    if "segment" in served:
-        namespace["segment"] = helpers.Segment(handle._call)  # noqa: SLF001
-    if "track" in served:
-        namespace["track"] = helpers.Track(handle._call)  # noqa: SLF001
+    robot.HELPERS.update(
+        helpers.served(handle._call, served, workspace, config["max_images"])  # noqa: SLF001
+    )
+    namespace: dict[str, Any] = {"__name__": "__main__", "np": np, "robot": handle, **robot.HELPERS}
     streams = _Streams()
     jobs: queue.Queue[_Job] = queue.Queue()
     listener = socket.socket(socket.AF_UNIX)
@@ -284,6 +277,7 @@ def serve(config: dict[str, Any]) -> None:
             if job.abandoned:
                 continue
             number = _next(workspace / COUNT)
+            robot.RUN = f"cell {number}"
             with job.lock:
                 job.running = True
             try:
@@ -386,18 +380,6 @@ def _detach(log: Path) -> None:
     os.dup2(fd, 1)
     os.dup2(fd, 2)
     os.close(fd)
-
-
-def _limit(memory_mb: int, file_mb: int) -> None:
-    """Cap this process's memory and file size. Both limits are hard, so a cell cannot lift them.
-    Memory is the data segment, so an allocation past it raises ``MemoryError`` in the cell."""
-    import resource  # noqa: PLC0415
-
-    for which, megabytes in ((resource.RLIMIT_DATA, memory_mb), (resource.RLIMIT_FSIZE, file_mb)):
-        if megabytes > 0:
-            resource.setrlimit(which, (megabytes << 20, megabytes << 20))
-    if memory_mb > 0 or file_mb > 0:
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
 class _Streams:
