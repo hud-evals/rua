@@ -17,7 +17,7 @@ The agent works in its own **workspace**, a directory with a shell. The shell co
 
 - **Write code.** The agent writes Python files in the workspace.
 - **Run it.** `rua cell` runs a file in the episode's **kernel**, one Python session that lives for the whole episode, so a variable, an import or a thread from one cell is there in the next. A plain script runs too.
-- **Drive the robot.** The code holds a robot client: `robot` in the kernel, or `rua.connect()` in a script that does `import rua`, which also gets the cell's helpers as `rua.show`, `rua.segment` and `rua.track`. Each call goes over a socket to the trusted control outside the workspace, which checks it and plays it.
+- **Drive the robot.** The code holds a robot client: `robot` in the kernel, or `rua.connect()` in a script that does `import rua`, which also gets the cell's helpers, such as `rua.show`. Each call goes over a socket to the trusted control outside the workspace, which checks it and plays it.
 
 The code can loop, branch and compute between moves, where Direct Control takes a tool call for each step. `robot.observe()` reads the state and cameras, `robot.preview()` checks a move without playing it, and `robot.spec` lists the parts with their ranges and frames. The agent sees an image only when the code calls `show`, which saves a PNG. `rua cell` prints its path, and the agent opens it with its harness's own viewer.
 
@@ -31,15 +31,15 @@ control = CodeControl(embodiment).attach(sim)
 
 Core mode is always on. Each add-on stacks on it and is off until you turn it on. An add-on that is off is absent from the tools, the robot client and the manual the agent reads.
 
-<img className="block dark:hidden w-full" src="/images/sketch/figures/code-control-stack-light.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Perception add-on with segment, track and depth, and the Hybrid add-on with the move tool sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
-<img className="hidden dark:block w-full" src="/images/sketch/figures/code-control-stack-dark.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Perception add-on with segment, track and depth, and the Hybrid add-on with the move tool sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
+<img className="block dark:hidden w-full" src="/images/sketch/figures/code-control-stack-light.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Perception add-on, in development, with segment, track and depth, and the Hybrid add-on with the move tool sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
+<img className="hidden dark:block w-full" src="/images/sketch/figures/code-control-stack-dark.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Perception add-on, in development, with segment, track and depth, and the Hybrid add-on with the move tool sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
 
 <table className="cc-table">
   <thead>
     <tr>
       <th className="cc-core">Core mode<span className="cc-status">Always on</span></th>
       <th className="cc-step">Step<span className="cc-status">Off by default</span></th>
-      <th className="cc-perception">Perception<span className="cc-status">Off by default</span></th>
+      <th className="cc-perception">Perception<span className="cc-status">In development · off</span></th>
       <th className="cc-hybrid">Hybrid<span className="cc-status">Off by default</span></th>
     </tr>
   </thead>

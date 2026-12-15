@@ -7,7 +7,7 @@ function codeControlStack() {
 
   f.box(40, 250, 780, 130, "Core mode", ROLE.interface, { sub: "robot.move · observe · preview · spec · show\non by default" });
   f.box(40, 110, 246, 124, "Step", C.purple, { sub: "robot.step\noff by default" });
-  f.box(307, 110, 246, 124, "Perception", C.cyan, { sub: "segment · track · depth\noff by default" });
+  f.box(307, 110, 246, 124, "Perception", C.cyan, { sub: "segment · track · depth\nin development · off" });
   f.box(574, 110, 246, 124, "Hybrid", C.yellow, { sub: "move tool, no code\noff by default" });
 
   f.frame(920, 90, 250, 300, "models you run", C.muted);
