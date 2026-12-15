@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from hud.agents import GeminiAgent, OpenAIAgent
+from hud.agents import GeminiAgent
 
 from rua.code import create_code_agent
 from rua.direct import SETTINGS, create_direct_agent, read_settings
@@ -65,7 +65,7 @@ def test_video_native_is_off_unless_asked_for() -> None:
 
 @pytest.mark.parametrize(
     ("model", "agent_class"),
-    [("kimi-test", ChatHorizonAgent), ("gemini-test", GeminiAgent), ("astra-test", OpenAIAgent)],
+    [("kimi-test", ChatHorizonAgent), ("gemini-test", GeminiAgent)],
 )
 def test_a_model_that_takes_video_gets_the_clips(model: str, agent_class: type) -> None:
     agent = build(model, ON)
@@ -74,19 +74,22 @@ def test_a_model_that_takes_video_gets_the_clips(model: str, agent_class: type) 
     assert agent.config.video_clips is True
 
 
-@pytest.mark.parametrize("model", ["text-test", "claude-test", "claude", "openai_compatible"])
+@pytest.mark.parametrize(
+    "model", ["text-test", "claude-test", "claude", "openai_compatible", "astra-test"]
+)
 def test_a_model_without_video_input_is_refused_before_the_first_move(model: str) -> None:
     with pytest.raises(ValueError, match="video"):
         build(model, ON)
 
 
-@pytest.mark.parametrize("model", ["kimi-test", "gemini-test", "astra-test"])
+@pytest.mark.parametrize("model", ["kimi-test", "gemini-test"])
 def test_code_control_sends_clips_to_a_model_that_takes_video(model: str) -> None:
     agent = create_code_agent(model, spec=SPEC, settings=ON, max_turns=5)
 
     assert agent.config.video_clips is True
 
 
-def test_code_control_refuses_video_native_for_a_model_without_video_input() -> None:
+@pytest.mark.parametrize("model", ["text-test", "astra-test"])
+def test_code_control_refuses_video_native_for_a_model_without_video_input(model: str) -> None:
     with pytest.raises(ValueError, match="video"):
-        create_code_agent("text-test", spec=SPEC, settings=ON, max_turns=5)
+        create_code_agent(model, spec=SPEC, settings=ON, max_turns=5)
