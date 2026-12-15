@@ -628,6 +628,7 @@ class DirectControl:
         reason: str | None,
         started_at: datetime,
         name: str = "move",
+        ended: tuple[int, datetime] | None = None,
     ) -> dict[str, int] | None:
         """Record one request to the trace. Returns the video it played, if any."""
         if self._recorder is None:
@@ -640,6 +641,7 @@ class DirectControl:
             status=status,
             reason=reason,
             started_at=started_at,
+            ended=ended,
         )
         return clip if clip["t1"] > clip["t0"] else None
 

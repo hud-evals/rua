@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -66,11 +66,25 @@ async def serve_step(control: CodeControl, args: dict[str, Any]) -> dict[str, An
     return await control.stepper.step(args["targets"])
 
 
+@dataclass
+class _Run:
+    """Steps played one after another, recorded on the trace as one request named ``step``."""
+
+    started_at: datetime
+    rows: list[NDArray[np.float64]] = field(default_factory=list)
+    ticks: int = 0  # the recording's ticks after the run's last step
+    ended: tuple[int, datetime] | None = None
+    status: RequestStatus = "completed"
+
+
 class Stepper:
     """The steps of one control: the check and the play.
 
     ``before`` is the command ahead of the previous one, kept so the next step can read the
     previous step's velocity. It counts only while no other tick has been played since.
+
+    Steps that follow each other with nothing played between them make one request on the trace,
+    recorded when anything else is recorded, the cell ends or the episode ends.
     """
 
     def __init__(self, control: CodeControl) -> None:
@@ -78,6 +92,34 @@ class Stepper:
         self._recording: Recording | None = None
         self._before: NDArray[np.float64] | None = None
         self._ticks = 0
+        self._run: _Run | None = None
+
+    def record_run(self) -> None:
+        """Record the run of steps still open, if there is one."""
+        run, self._run = self._run, None
+        if run is not None and run.ended is not None:
+            self.control.record_request(
+                0, run.rows, run.status, None, run.started_at, "step", run.ended
+            )
+
+    def _extend_run(
+        self, action: NDArray[np.float64], started_at: datetime, status: RequestStatus
+    ) -> None:
+        control = self.control
+        recorder = control._recorder  # noqa: SLF001
+        ticks = len(control.recording.ticks)
+        if self._run is not None and self._run.ticks != ticks - 1:
+            self.record_run()
+        if recorder is None:
+            return
+        if self._run is None:
+            self._run = _Run(started_at)
+        self._run.rows.append(action)
+        self._run.ticks = ticks
+        self._run.ended = (recorder.video_end(), datetime.now(UTC))
+        self._run.status = status
+        if status != "completed":
+            self.record_run()
 
     async def step(self, targets: Any) -> dict[str, Any]:
         """Play one tick toward ``targets``. Raises ``RequestError`` and plays nothing when the
@@ -101,11 +143,11 @@ class Stepper:
                     pose, action = self._plan(targets, previous, measured)
                 except wire.RequestError as exc:
                     status = _STATUS[exc.kind]
-                    control.record_request(tick, [], status, exc.reason, started_at)
+                    control.record_request(tick, [], status, exc.reason, started_at, "step")
                     raise
                 obs = await self._play(client, action)
                 status = "ended" if obs["terminated"] else "completed"
-                control.record_request(tick, [action], status, None, started_at)
+                self._extend_run(action, started_at, status)
                 self._commit(previous, pose)
             finally:
                 await client.close()

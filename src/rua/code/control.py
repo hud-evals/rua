@@ -378,7 +378,12 @@ class CodeControl(DirectControl):
         async with (await self._open()).turn:
             return await super()._reset()
 
+    def record_request(self, *args: Any, **kwargs: Any) -> dict[str, int] | None:
+        self.stepper.record_run()
+        return super().record_request(*args, **kwargs)
+
     async def end_episode(self) -> None:
+        self.stepper.record_run()
         session, self._session = self._session, None
         if session is not None:
             session.close()
@@ -601,6 +606,7 @@ class CodeControl(DirectControl):
         if phase == "begin":
             self.cells_run += 1
             return {"step": len(self.recording.ticks), "rate": self._rate}
+        self.stepper.record_run()
         if images:
             await self.record_images(await asyncio.to_thread(self._shown, images))
         body: dict[str, Any] = {"step": len(self.recording.ticks)}
