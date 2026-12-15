@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from hud.agents import GeminiAgent, OpenAIAgent
 
+from rua.code import create_code_agent
 from rua.direct import SETTINGS, create_direct_agent, read_settings
 from rua.direct.chat_agent import ChatHorizonAgent
 from rua.direct.tools import describe
@@ -77,3 +78,15 @@ def test_a_model_that_takes_video_gets_the_clips(model: str, agent_class: type) 
 def test_a_model_without_video_input_is_refused_before_the_first_move(model: str) -> None:
     with pytest.raises(ValueError, match="video"):
         build(model, ON)
+
+
+@pytest.mark.parametrize("model", ["kimi-test", "gemini-test", "astra-test"])
+def test_code_control_sends_clips_to_a_model_that_takes_video(model: str) -> None:
+    agent = create_code_agent(model, spec=SPEC, settings=ON, max_turns=5)
+
+    assert agent.config.video_clips is True
+
+
+def test_code_control_refuses_video_native_for_a_model_without_video_input() -> None:
+    with pytest.raises(ValueError, match="video"):
+        create_code_agent("text-test", spec=SPEC, settings=ON, max_turns=5)

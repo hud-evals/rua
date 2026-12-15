@@ -407,7 +407,7 @@ class CodeControl(DirectControl):
             name=parent.name,
             description=parent.description,
             parameters=parent.parameters,
-            fn=self._move_call,
+            fn=self._stamped(self._move_call),
             refuse=self._refuse_call,
         )
 

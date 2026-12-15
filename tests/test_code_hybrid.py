@@ -193,6 +193,25 @@ async def test_the_move_tool_replies_with_the_cameras_after_a_cell_moved(
     assert world.results[0]["move_tool_calls"] == 1
 
 
+async def test_a_cell_is_stamped_with_all_the_video_its_moves_played_and_a_move_call_with_its_own(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path, settings={**HYBRID, "video_native": True}) as run:
+        agent, _ = await run(
+            move(ABOVE),
+            cell(f"robot.move([{LOWER!r}]); robot.move([{CLOSE!r}]).status"),
+            cell("robot.observe()['step']"),
+        )
+
+    cameras = ["observation/front", "observation/wrist"]
+    assert [(result.meta or {}).get("hud/video") for result in agent.results] == [
+        {"t0": 0, "t1": 2_066_666, "fps": 15, "cameras": cameras},
+        {"t0": 2_066_666, "t1": 4_066_666, "fps": 15, "cameras": cameras},
+        None,
+    ]
+    assert agent.descriptions["python"].endswith(control.VIDEO_HINT)
+
+
 async def test_the_episode_result_counts_each_tool_and_only_in_hybrid(
     world: CodeWorld, tmp_path: Path
 ) -> None:

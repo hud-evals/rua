@@ -77,6 +77,14 @@ class TraceRecorder:
             return frame * 1_000_000 // self._video_fps
         return tick * 1_000_000 // self._fps
 
+    @property
+    def video_fps(self) -> int:
+        return self._video_fps
+
+    def video_end(self) -> int:
+        """Microseconds from the first video frame to the frame the video records next."""
+        return self._next_frame * 1_000_000 // self._video_fps
+
     def record_observation(
         self,
         data: dict[str, Any],
@@ -170,7 +178,7 @@ class TraceRecorder:
     ) -> dict[str, int]:
         """Record one request: the video it played since the last one, how it ended, and when it
         ran. Returns that video as ``{"t0", "t1", "fps"}``."""
-        t0, self._cut = self._cut, self._next_frame * 1_000_000 // self._video_fps
+        t0, self._cut = self._cut, self.video_end()
         self._emit(
             ActionStep(
                 name=name,

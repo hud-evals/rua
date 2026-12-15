@@ -14,11 +14,13 @@ The video is encoded at 30 fps, or the control rate when it is lower. Each video
 
 **One clock.** Every `t`, `t0` and `t1` is an integer number of microseconds since the episode's first video frame, so a control rate that differs from the video's frame rate cannot skew them. A tick the video shows has its frame's time; any other tick is at `tick / fps`. A move's action steps from `t0`, where the last one ended, to `t1`, the start of the first video frame after its last tick.
 
-Every move's reply carries `_meta["hud/video"]` = `{"t0", "t1", "fps"}`, the action's span, and each image in it `_meta["hud/video"]` = `{"camera", "t"}`, so the viewer places the call on the video.
+Every move's reply carries `_meta["hud/video"]` = `{"t0", "t1", "fps", "cameras"}`, the action's span and every camera the agent sees, and each image in it `_meta["hud/video"]` = `{"camera", "t"}`, so the viewer places the call on the video. A camera is named everywhere by its stream key, the contract feature such as `observation/front`, the name its video has on the trace. Only the captions the agent reads use the short name, `front`.
 
-With `video_native` on, the end of each move also ends the encoder's open fragment, so the move's video is whole and playable as soon as the move returns. The fragments that overlap the span are the move's clip, which agents with `video_clips` attach to the result. A fragment ending costs one more keyframe, about 30 to 60% more video bytes for moves of 0.4 to 1 s, so with it off the fragments stay at 2 s.
+With `video_native` on, the end of each move also ends the encoder's open fragment, so the move's video is whole and playable as soon as the move returns. The fragments of each named camera that overlap the span are that camera's clip, and agents with `video_clips` attach one clip per camera to the result. A fragment ending costs one more keyframe, about 30 to 60% more video bytes for moves of 0.4 to 1 s, so with it off the fragments stay at 2 s.
 
 With `tries` above 1, a try's `reset` does not open a new recording: the run keeps one outbox, one encoder and one clock, so `t` keeps counting up and each camera has one init segment. The reset tool call is an `ActionStep` named `reset`, spanning the scene it returns, and its reply is stamped like a move's.
+
+In `CodeControl`, a hybrid `move` call's reply is stamped like Direct Control's. An image a cell shows has no stream time, so it carries no stamp.
 
 `CodeControl` also records each image a cell shows as an observation step at the latest tick, with the image under `images`, named by its path in the workspace.
 
