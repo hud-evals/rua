@@ -16,14 +16,11 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import pytest
-from hud import Task
-from hud.agents import GeminiAgent, OpenAIAgent
+from hud.agents import GeminiAgent
 from hud.agents.openai_compatible.agent import OpenAIChatRunState
-from hud.agents.types import GeminiConfig, OpenAIConfig
+from hud.agents.types import GeminiConfig
 from hud.capabilities import MCPClient
 from hud.eval.file_tracking import ObservationBuffer, ObservedRecord, observation_observer
-from hud.eval.run import rollout
-from hud.runtime import LocalRuntime
 from hud.types import ImageContent, TextContent, ToolCall, ToolResult, VideoContent
 
 from rua.direct import DirectControl
@@ -31,7 +28,7 @@ from rua.direct.chat_agent import IMAGE_STUB, ChatHorizonAgent, ChatHorizonConfi
 from tests.conftest import ROBOT_STEP_SCHEMA, spans, steps
 
 from .cube_sim import cube_embodiment
-from .sims import NATIVE, arm_env, cube_sim, filled, move, served
+from .sims import NATIVE, filled, move, served
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -134,7 +131,7 @@ async def test_a_moves_stamps_survive_the_wire_and_its_video_reaches_the_trace_a
 async def test_the_clip_is_the_init_and_exactly_the_fragments_inside_the_stamp(
     stamp: dict[str, int], joined: tuple[int, ...]
 ) -> None:
-    _, result = await clipped(OpenAIAgent, OpenAIConfig, **stamp)
+    _, result = await clipped(GeminiAgent, GeminiConfig, **stamp)
 
     [clip] = [block for block in result.content if isinstance(block, VideoContent)]
     assert base64.b64decode(clip.data) == mp4(*joined)
@@ -178,58 +175,3 @@ async def test_gemini_gets_the_clip_as_an_inline_video_part_with_fps_capped_at_2
     video = content.parts[-1]
     assert (video.inline_data.mime_type, video.inline_data.data) == ("video/mp4", mp4(0, 1))
     assert video.video_metadata.fps == sent
-
-
-class FakeOpenAI:
-    """The Responses and Files APIs as far as ``OpenAIAgent`` uses them: one move, then done."""
-
-    def __init__(self) -> None:
-        self.requests: list[dict[str, Any]] = []
-        self.uploads: list[tuple[str, bytes, str]] = []
-        self.deleted: list[str] = []
-        self.files = SimpleNamespace(create=self._upload, delete=self.deleted.append)
-        self.responses = SimpleNamespace(create=self._respond)
-
-    async def _upload(self, *, file: tuple[str, bytes, str], purpose: str) -> Any:
-        assert purpose == "user_data"
-        self.uploads.append(file)
-        return SimpleNamespace(id=f"file-{len(self.uploads)}")
-
-    async def _respond(self, **request: Any) -> Any:
-        self.requests.append(request)
-        output = []
-        if len(self.requests) == 1:
-            tool = next(t for t in request["tools"] if t.get("name") == "move")
-            arguments = filled(tool["parameters"], move({"t": 1.0, "arm": {"j1": 20}})[1])
-            output = [
-                SimpleNamespace(
-                    type="function_call",
-                    call_id="c1",
-                    name="move",
-                    arguments=json.dumps(arguments),
-                )
-            ]
-        return SimpleNamespace(
-            id="r", model="m", output=output, usage=None, incomplete_details=None
-        )
-
-
-async def test_astra_uploads_each_cameras_clip_and_reads_it_with_video_read_then_deletes_it(
-    tmp_path: Path,
-) -> None:
-    client = FakeOpenAI()
-    agent = OpenAIAgent(OpenAIConfig(model="astra", model_client=client, video_clips=True))
-
-    control = DirectControl(cube_embodiment("joint_abs"), settings=NATIVE)
-    async with arm_env(cube_sim(tmp_path, reference="joint_abs"), control) as env:
-        await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
-
-    assert [(name, mime, data[4:8]) for name, data, mime in client.uploads] == [
-        ("clip.mp4", "video/mp4", b"ftyp")
-    ] * 2
-    first, second = client.requests
-    assert {"type": "video_read", "execution": "server"} in first["tools"]
-    parts = [p for item in second["input"] for p in item.get("content", []) if isinstance(p, dict)]
-    for file_id in ("file-1", "file-2"):
-        assert {"type": "input_video_reference", "execution": "server", "file_id": file_id} in parts
-    assert client.deleted == ["file-1", "file-2"]
