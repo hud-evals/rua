@@ -47,8 +47,8 @@ An environment file declares a HUD `Environment`, attaches the sim and the inter
 ## Interfaces
 
 - **Direct Control** (shipped): the agent is the policy. It calls `move` with a few timed keyframes, for example
-  `{"keyframes": [{"t": 2.0, "arm": {"x": 0.5}}, {"t": 3.0, "gripper": 1.0}]}`. rua draws one smooth curve through
-  them, checks it, plays it, and replies with the camera images, each part's state and its gap to the target.
+  `{"keyframes": [{"t": 2.0, "arm": {"x": 0.5}}, {"t": 3.0, "gripper": 1.0}]}`. rua draws straight lines between
+  them, checks them, plays it, and replies with the camera images, each part's state and its gap to the target.
   Positions are metres in the robot's base frame (x forward, y left, z up), angles are degrees, `gripper` runs from
   0 (open) to 1 (closed). A part left out keeps its last command.
 - **Code Control** and **Hierarchical Control**: coming soon. Do not use them yet.

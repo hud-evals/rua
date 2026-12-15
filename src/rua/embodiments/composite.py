@@ -119,9 +119,6 @@ class Composite:
                 poses=curve.poses[:, flat],
                 peak_speeds=curve.peak_speeds[flat],
                 segment_peaks=None if curve.segment_peaks is None else curve.segment_peaks[:, flat],
-                segment_accels=(
-                    None if curve.segment_accels is None else curve.segment_accels[:, flat]
-                ),
             )
             result = member.realize(own, {part: measured[shown] for part, shown in names.items()})
             if isinstance(result, Veto):

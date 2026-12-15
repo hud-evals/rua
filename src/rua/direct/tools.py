@@ -194,9 +194,9 @@ def motion_text(spec: RobotSpec, step: str = "keyframe") -> str:
     lines = []
     if len(velocity) < len(spec.parts):
         lines.append(
-            f"A position part moves on a smooth path through every {step} and comes to rest at "
-            "the last one. A position part or dimension left out or null keeps its last "
-            "command, so a closed hand stays closed."
+            f"A position part moves in a straight line at a steady speed from each {step} to the "
+            "next and comes to rest at the last one. A position part or dimension left out or "
+            "null keeps its last command, so a closed hand stays closed."
         )
     if velocity:
         lines.append(_velocity_text(velocity, step))
