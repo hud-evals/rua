@@ -70,7 +70,7 @@ The kernel is a Python process in the [workspace](#the-workspace) that lives for
 
 The agent may import anything installed in the env's Python. Every process in the workspace, the kernel and the shell alike, starts with the workspace's own variables: `PATH`, which has `rua`, `HOME`, `MPLCONFIGDIR`, `LANG`, `PYTHONUNBUFFERED` and `PYTHONPATH`, which lets a script `import rua`. None of the env's variables reach it, so a token in the env's environment does not.
 
-A script that does `import rua` gets the same helpers as a cell: `show`, and `segment` and `track` when their services are on, with `rua.connect()` for `robot`.
+A script that does `import rua` gets the same names as a cell: `robot = rua.connect()`, `rua.show`, and `rua.segment` and `rua.track` when their services are on. A helper whose service is not configured raises `AttributeError`. In a script, `rua.show` prints its `image <path>: <caption>` line itself.
 
 The workspace holds `MANUAL.md`, which documents every call the settings serve (the overview carries the same text), an `images/` folder, and an `outputs/` folder.
 
@@ -118,7 +118,7 @@ The whole text is saved to that file. A shown image is saved whole to `images/NN
 
 `keyframes` is the `move` tool's: a list of `{"t": seconds, "<part>": ...}`, with every limit and check of the [`move` tool](/reference/direct-control#tools). A numpy number or array in it is converted. Anything else that is not a number, a string, a list or a dict is a `TypeError`.
 
-`robot` is a client: each call goes over the robot's socket to the control, which checks and plays it. A script in the workspace gets the same client with `import rua; robot = rua.connect()`, and the same helpers as a cell. The robot takes one request at a time for the whole episode, from a cell, a thread a cell left running or a script, in the order they ask. A request whose caller exits or is interrupted is cancelled, and a move stops at the tick it reached.
+`robot` is a client: each call goes over the robot's socket to the control, which checks and plays it. A script in the workspace gets the same client with `import rua; robot = rua.connect()`, and the same helpers as a cell, as `rua.show`, `rua.segment` and `rua.track`. The robot takes one request at a time for the whole episode, from a cell, a thread a cell left running or a script, in the order they ask. A request whose caller exits or is interrupted is cancelled, and a move stops at the tick it reached.
 
 #### `Spec`
 
@@ -283,7 +283,7 @@ An answer that does not match raises `robot.ServiceError` and says what was expe
 With `hybrid` on, the `move` tool is served beside `done`, and `overview` tells the agent so and the manual has a section for it. The tool is direct control's own, so a call plays the same checks and returns the same reply, with the camera frames. `robot.move` is the same motion called from code.
 
 - Both set the same commands. A part a call leaves out holds the value the last call set, whichever of the two set it.
-- Calls and cells take turns, in the order they asked. A `move` call starts only when no cell is running, and a cell starts only when no `move` call is playing. While it waits for a long cell, the server sends a progress message every 60 s.
+- A `move` call takes its turn with the robot's other requests, in the order they asked: one made while the robot plays a call from code starts after that call ends.
 - A refused or vetoed `move` call is a reply with the reason, like direct control's. `robot.move` raises.
 - A tick played by either is recorded once, in call order, in one recording.
 - `note` follows the `notes` setting, as in Direct Control.
@@ -308,9 +308,9 @@ Each setting is its value in `overrides`, else its variable in `environ` (the pr
 
 | Setting | Default | Description |
 |------|---------|-------------|
-| Direct control's | `SETTINGS` | Direct control's [settings](/reference/direct-control#settings), used unchanged. `notes` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's output carries no frames of a move, and `observe` on raises a `ValueError` for the same reason. `tries` serves `reset` as it does for Direct Control ([Iterative improvement](/reference/iterative-improvement)): the reset waits for the running cell, and the kernel, its namespace and the workspace files stay across tries. After the last try `robot.move` and `robot.step` raise `Refused`. |
-| `kernel_memory_mb` | 4096 | The most memory each workspace process may use, in MB. At least 64. |
-| `kernel_file_mb` | 1024 | The largest file a workspace process may write, in MB. At least 1. |
+| Direct control's | `SETTINGS` | Direct control's [settings](/reference/direct-control#settings), used unchanged. `notes` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's output carries no frames of a move, and `observe` on raises a `ValueError` for the same reason. `tries` serves `reset` as it does for Direct Control ([Iterative improvement](/reference/iterative-improvement)): the reset takes its turn with the robot's other requests, and the kernel, its namespace and the workspace files stay across tries. After the last try `robot.move` and `robot.step` raise `Refused`. |
+| `memory_mb` | 4096 | The most memory each workspace process may use, in MB. At least 64. |
+| `file_mb` | 1024 | The largest file a workspace process may write, in MB. At least 1. |
 | `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Scripts and shell commands have no time cap. Must be positive. |
 | `output_chars` | 20000 | Characters of text a cell's output keeps before the middle is cut. At least 1. |
 | `max_images_per_cell` | 8 | Images `rua cell` names per cell. 0 names none. |
@@ -330,7 +330,7 @@ The kernel and the agent's shell run in the agent's workspace, a HUD `Workspace`
 - The kernel's four files at `/opt/rua`, and the robot's socket, the kernel's settings and the `rua` command at `/run/rua`, read-only.
 - A private `/tmp`.
 
-It has its own network and process list, so it cannot reach the bridge, the env's ports or the internet, or signal a process of the env. The model services are reached through the control, so the kernel needs no network for them. Every process in the workspace, the kernel, a script and the shell alike, has hard limits: `kernel_memory_mb` of data, so an allocation past it raises `MemoryError`, and `kernel_file_mb` for any one file. Core dumps are off, and no process can lift the limits. Only a cell has a time cap, `cell_timeout_s`. When an episode ends, every process left in the workspace is stopped.
+It has its own network and process list, so it cannot reach the bridge, the env's ports or the internet, or signal a process of the env. The model services are reached through the control, so the kernel needs no network for them. Every process in the workspace, the kernel, a script and the shell alike, has hard limits: `memory_mb` of data, so an allocation past it raises `MemoryError`, and `file_mb` for any one file. Core dumps are off, and no process can lift the limits. Only a cell has a time cap, `cell_timeout_s`. When an episode ends, every process left in the workspace is stopped.
 
 Where bubblewrap cannot isolate the workspace, the env does not start: `CodeControl` raises a `RuntimeError` that says why. Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's default seccomp profile refuses both. When the env runs as root, every process in the workspace runs as uid and gid 1000, so keep the env's own files, such as its bridge and grader, owned by root and unreadable by others. `control.workspace` is the workspace's directory on the env's side. It keeps the last episode's files until the next episode starts.
 
@@ -343,7 +343,7 @@ Where bubblewrap cannot isolate the workspace, the env does not start: `CodeCont
 | `cells` | Cells run. |
 | `kernels_started` | Kernels started. More than 1 means a kernel was killed or exited. |
 | `move_tool_calls` | Calls of the `move` tool. Only there when `hybrid` is on. |
-| `robot_calls` | A dict: `total` calls to the robot of any kind, `most_in_one_run` (the most over one connection: one cell or one script), `rejected` (moves refused or vetoed), and `uncorrected`. |
+| `robot_calls` | A dict: `total` calls to the robot of any kind, `most_in_one_run` (the most in one run: one cell or one script), `rejected` (moves refused or vetoed), and `uncorrected`. |
 
 `uncorrected` counts the rejected moves that come after the last move that played. A cancelled call counts as a call. An episode with `uncorrected` above 0 ended with the agent's last move still rejected.
 
