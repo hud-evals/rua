@@ -6,10 +6,8 @@ icon: "code"
 
 In code control, the agent writes the policy. It sends Python that looks at the cameras, moves the robot, checks the result and tries again, and no trained robot policy sits in between.
 
-<Frame caption="Code control: the model writes code, the code calls primitives that send set points, and observations come back to the code.">
-  <img className="block dark:hidden" src="/images/sketch/figures/interface-code-light.svg" alt="In the harness, the model writes code. The code policy, which runs in a persistent kernel, calls code-based primitives, some of them perception models, which send set points to the controller in the environment. The controller sends torques to the robot. State and images come back to the primitives and the code, and observations go back to the model." />
-  <img className="hidden dark:block" src="/images/sketch/figures/interface-code-dark.svg" alt="In the harness, the model writes code. The code policy, which runs in a persistent kernel, calls code-based primitives, some of them perception models, which send set points to the controller in the environment. The controller sends torques to the robot. State and images come back to the primitives and the code, and observations go back to the model." />
-</Frame>
+<img className="block dark:hidden w-full" src="/images/sketch/figures/interface-code-light.svg" alt="In the harness, the model writes code. The code policy, which runs in a persistent kernel, calls code-based primitives, some of them perception models, which send set points to the controller in the environment. The controller sends torques to the robot. State and images come back to the primitives and the code, and observations go back to the model." />
+<img className="hidden dark:block w-full" src="/images/sketch/figures/interface-code-dark.svg" alt="In the harness, the model writes code. The code policy, which runs in a persistent kernel, calls code-based primitives, some of them perception models, which send set points to the controller in the environment. The controller sends torques to the robot. State and images come back to the primitives and the code, and observations go back to the model." />
 
 Each tool call runs one block of code, a **cell**. A move inside it is checked and played exactly as a [Direct Control](/interfaces/direct-control) call is. The reply carries what the cell printed, its error if it raised, and the state of every part.
 
@@ -43,10 +41,8 @@ robot.move(frames)
 
 Core mode is always on. Each add-on stacks on it and is off until you turn it on. An add-on that is off is absent from the tools, the kernel and the manual the agent reads.
 
-<Frame caption="Core mode, with the three add-ons stacked on it. Perception calls models you run.">
-  <img className="block dark:hidden" src="/images/sketch/figures/code-control-stack-light.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Hybrid add-on with the move tool beside python, and the Perception add-on with segment, track and depth sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
-  <img className="hidden dark:block" src="/images/sketch/figures/code-control-stack-dark.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Hybrid add-on with the move tool beside python, and the Perception add-on with segment, track and depth sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
-</Frame>
+<img className="block dark:hidden w-full" src="/images/sketch/figures/code-control-stack-light.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Hybrid add-on with the move tool beside python, and the Perception add-on with segment, track and depth sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
+<img className="hidden dark:block w-full" src="/images/sketch/figures/code-control-stack-dark.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Hybrid add-on with the move tool beside python, and the Perception add-on with segment, track and depth sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
 
 <table className="cc-table">
   <thead>
