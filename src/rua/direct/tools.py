@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
 NOTE = "What you see in the images and why you chose this. One or two plain sentences."
 OBSERVE = "true to also see every camera at this keyframe's t, or null."
+REAL_TIME = (
+    "Time keeps running while you think, and the robot holds its last command until your next move."
+)
 
 _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
 TAKES: dict[SpaceKind, str] = {
@@ -86,10 +89,11 @@ def move_schema(spec: RobotSpec, settings: Settings) -> dict[str, Any]:
     }
 
 
-def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
+def describe(spec: RobotSpec, settings: Settings, *, cameras: str, real_time: bool = False) -> str:
     """What each space moves, the frames, how the path is computed, the keyframe rules, and an
     example that names every part type. ``cameras``, the words for where each camera is, follow
-    the parts when the setting ``describe_cameras`` is on."""
+    the parts when the setting ``describe_cameras`` is on. ``real_time`` adds that time runs on
+    between moves."""
     motion = (
         path_text(spec) if settings["path_density"] == "keyframes" else motion_text(spec, "row")
     )
@@ -105,6 +109,7 @@ def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
         "",
         "Rules",
         _rules(spec, settings),
+        *([REAL_TIME] if real_time else []),
         *(["Set note to what you see and why you chose this move."] if settings["notes"] else []),
         *_example_lines(spec, settings),
     ]

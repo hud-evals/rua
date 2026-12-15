@@ -26,6 +26,7 @@ from jsonschema import ValidationError, validate
 
 from rua.capabilities import RobotClient
 from rua.code import wire
+from rua.direct.control import sim_tick
 from rua.direct.curve import through, too_fast
 from rua.direct.frames import FrameHistory
 from rua.direct.keyframes import Refusal, parse
@@ -88,7 +89,7 @@ class Stepper:
             try:
                 obs = await client.get_observation(privileged=True)
                 await self._begin(obs)
-                tick = control._tick - 1  # noqa: SLF001
+                tick = control.trace_tick_of(obs)
                 try:
                     self._schema(targets)
                     if (closed := control.closed()) is not None:
@@ -109,10 +110,11 @@ class Stepper:
             finally:
                 await client.close()
         ticks = len(control.recording.ticks)
+        played = sim_tick(obs)
         return {
             "state": control.state_of(obs),
             "step": ticks,
-            "t": ticks / control.rate,
+            "t": (ticks if played is None else played) / control.rate,
             "ended": bool(obs["terminated"]),
         }
 

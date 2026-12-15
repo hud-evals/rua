@@ -60,6 +60,8 @@ def _bridge_init_kwargs(bridge: RobotBridge) -> dict[str, Any]:
         state["metadata"] = bridge.metadata
     if bridge.num_envs != 1:
         state["num_envs"] = bridge.num_envs
+    if bridge.real_time:
+        state["real_time"] = True
     if state:
         out[HUD_STATE] = state
     return out
