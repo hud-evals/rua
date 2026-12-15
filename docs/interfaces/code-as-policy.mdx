@@ -13,13 +13,13 @@ Every move the code makes is checked and played exactly as a [Direct Control](/i
 
 ## The workspace
 
-The agent works in its own **workspace**, a directory with a shell. Its harness's shell and file tools, such as Claude's `bash` and text editor, work there. They belong to the agent, not to rua. rua's only tool is `done`, which ends the episode.
+The agent works in its own **workspace**, a directory with a shell. The shell comes from the HUD Workspace and works for any model. It is not a rua tool: rua's only tool is `done`, which ends the episode.
 
 - **Write code.** The agent writes Python files in the workspace.
 - **Run it.** `rua cell` runs a file in the episode's **kernel**, one Python session that lives for the whole episode, so a variable, an import or a thread from one cell is there in the next. A plain script runs too.
-- **Drive the robot.** The code holds a robot client: `robot` in the kernel, or `rua.connect()` in a script. Each call goes over a socket to the trusted control outside the workspace, which checks it and plays it.
+- **Drive the robot.** The code holds a robot client: `robot` in the kernel, or `rua.connect()` in a script that does `import rua`, which also gets the cell's helpers. Each call goes over a socket to the trusted control outside the workspace, which checks it and plays it.
 
-The code can loop, branch and compute between moves, where Direct Control takes a tool call for each step. `robot.observe()` reads the state and cameras, `robot.preview()` checks a move without playing it, and `robot.spec` lists the parts with their ranges and frames. The agent sees an image only when the code calls `show`.
+The code can loop, branch and compute between moves, where Direct Control takes a tool call for each step. `robot.observe()` reads the state and cameras, `robot.preview()` checks a move without playing it, and `robot.spec` lists the parts with their ranges and frames. The agent sees an image only when the code calls `show`, which saves a PNG. `rua cell` prints its path, and the agent opens it with its harness's own viewer.
 
 In `env.py`, attach Code Control to the robot endpoint:
 
@@ -55,8 +55,8 @@ Core mode is always on. Each add-on stacks on it and is off until you turn it on
         <p><code>robot.observe</code><br />Reads the state and cameras.</p>
         <p><code>robot.preview</code><br />Checks keyframes and plays nothing.</p>
         <p><code>robot.spec</code><br />The parts, ranges and frames.</p>
-        <p><code>show</code><br />Saves an image for the agent to look at.</p>
-        <p>A script gets the same <code>robot</code> from <code>rua.connect()</code>.</p>
+        <p><code>show</code><br />Saves a PNG, and <code>rua cell</code> prints its path.</p>
+        <p>A script that does <code>import rua</code> gets the same <code>robot</code>, from <code>rua.connect()</code>, and the same helpers.</p>
       </td>
       <td className="cc-step">
         <p className="cc-label">Tools</p>

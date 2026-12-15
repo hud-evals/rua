@@ -97,7 +97,7 @@ It starts from the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bri
           yield await sim.result(**control.result_extra())
       ```
 
-      `control` serves the `done` tool, and `sim.capabilities()` also returns `shell`, the workspace's `ssh` capability, which gives a HUD agent its shell and file tools. There is no tool that runs code: the agent writes code in the workspace and runs it there. `control.result_extra()` adds the cells run and the robot calls to the episode's result.
+      `control` serves the `done` tool, and `sim.capabilities()` also returns `shell`, the HUD Workspace's `ssh` capability, which gives an agent for any model its shell and file tools. There is no tool that runs code: the agent writes code in the workspace and runs it there. `control.result_extra()` adds the cells run and the robot calls to the episode's result.
 
       Code Control drives single-env sims. The kernel and the agent's shell run in a [workspace](/reference/code-control#the-workspace) isolated with bubblewrap, so the env's machine needs it installed (`apt-get install bubblewrap`). It works on HUD's Modal runtime. When the env runs as root, the agent runs as uid 1000.
     </Tab>
@@ -157,7 +157,7 @@ It starts from the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bri
       )
       ```
 
-      A Claude agent keeps the images of its last 10 turns, and an older one comes back when its code shows it again. For another model, pass `images_kept=None`.
+      rua sets no image memory for Code Control: the agent's harness decides what the model keeps.
 
       The overview is also at the front of the `prompt` that `sim.reset` returns, so an agent that `hud eval` runs, such as Claude Code or Codex, gets it in its first user message, and `create_code_agent` does not add it twice.
     </Tab>
