@@ -275,3 +275,81 @@ html:not(.dark) .emb-dark {
 .dark #content a.emb-drone { --accent: #00c0a0; }
 .dark #content a.emb-mobile-manipulator { --accent: #72ba63; }
 .dark #content a.emb-humanoid { --accent: #9499fa; }
+
+/* Code Control add-ons: one coloured column per mode, in the roles of the add-on figure
+   (Core pink, Step amber, Hybrid cyan, Perception purple). */
+#content table.cc-table {
+  display: table;
+  table-layout: fixed;
+  width: 100%;
+}
+#content table.cc-table .cc-core { --accent: #bb086f; --col: 0; }
+#content table.cc-table .cc-step { --accent: #9f5700; --col: 3; }
+#content table.cc-table .cc-hybrid { --accent: #006293; --col: 6; }
+#content table.cc-table .cc-perception { --accent: #8c399e; --col: 9; }
+#content table.cc-table tbody tr:first-child td { --row: 1; }
+#content table.cc-table tbody tr:last-child td { --row: 2; }
+.dark #content table.cc-table .cc-core { --accent: #ff45c9; }
+.dark #content table.cc-table .cc-step { --accent: #f49f1e; }
+.dark #content table.cc-table .cc-hybrid { --accent: #00ecff; }
+.dark #content table.cc-table .cc-perception { --accent: #ce83de; }
+#content table.cc-table th,
+#content table.cc-table td {
+  vertical-align: top;
+  background-color: color-mix(in srgb, var(--accent) 6%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+#content table.cc-table th + th,
+#content table.cc-table td + td {
+  border-left: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+}
+#content table.cc-table th {
+  background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  font-size: 1rem;
+}
+#content table.cc-table .cc-status {
+  display: block;
+  margin-top: 0.15rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+#content table.cc-table td p {
+  margin: 0 0 0.7rem;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+#content table.cc-table td p:last-child {
+  margin-bottom: 0;
+}
+#content table.cc-table td code {
+  overflow-wrap: anywhere;
+}
+#content table.cc-table td .cc-label {
+  margin: 0 0 0.6rem;
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+#content table.cc-table tr + tr td {
+  border-top: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
+}
+/* Narrow page: stack the modes one after the other, each as header, contents, "turn on". */
+@container columns-container (max-width: 900px) {
+  #content table.cc-table {
+    display: flex;
+    flex-direction: column;
+  }
+  #content table.cc-table :is(thead, tbody, tr) { display: contents; }
+  #content table.cc-table :is(th, td) {
+    display: block;
+    border-left: 0;
+    order: calc(var(--col) + var(--row, 0));
+  }
+  #content table.cc-table th:not(:first-child) { margin-top: 1.25rem; }
+}
