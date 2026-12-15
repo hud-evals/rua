@@ -2,7 +2,8 @@
 
 hud's ``OpenAIChatAgent`` sends only the last image of a tool result and never drops an old
 one, so a multi-camera reply reaches the model as one camera and a long episode ends in the
-provider's request size limit. This subclass sends every image and replaces the images of
+provider's request size limit. This subclass sends every image, records each one in the run's
+observed refs as the stock agent records the last, and replaces the images of
 turns older than ``image_turns`` with a text stub, the same horizon a Claude agent gets. A clip
 (``video_clips``) is pruned with the images of its turn.
 """
@@ -57,6 +58,17 @@ class ChatHorizonAgent(OpenAIChatAgent):
             }
             for image in images
         ] + clips
+        unrecorded = [
+            {"tool_call_id": call.id, "index": index, "kind": "image", **_seen_at(block)}
+            for index, block in enumerate(result.content)
+            if isinstance(block, ImageContent) and block.meta and block is not images[-1]
+        ]
+        if unrecorded:
+            observed = cast("OpenAIChatRunState", state).observed
+            observed[:] = sorted(
+                [*observed, *unrecorded],
+                key=lambda ref: (ref["tool_call_id"] == call.id, ref["index"]),
+            )
         return [tool_message, user_message]
 
     async def get_response(
@@ -73,6 +85,11 @@ class ChatHorizonAgent(OpenAIChatAgent):
         return await super().get_response(
             state, system_prompt=system_prompt, citations_enabled=citations_enabled
         )
+
+
+def _seen_at(image: ImageContent) -> dict[str, Any]:
+    stamp = (image.meta or {}).get("hud/video", {})
+    return {key: stamp[key] for key in ("camera", "t") if key in stamp}
 
 
 MEDIA = ("image_url", "video_url")
