@@ -100,6 +100,8 @@ def create_code_agent(
     The ``overview_placement`` setting says where the overview goes. ``user``, the default, sends
     no system prompt: the first user message is the overview, ``OVERVIEW_SEPARATOR`` and the task
     prompt (see ``rua.direct.fused``). ``system`` sends the overview as the system prompt.
+    The endpoint's ``reset`` already puts the overview in front of the task prompt it returns
+    (``CodeControl.task_prompt``), and the agent does not add it again.
 
     ``max_turns`` caps the model's turns. The prompt never mentions it. ``images_kept`` keeps
     that many of the most recent images and replaces older ones with a text stub, and every
