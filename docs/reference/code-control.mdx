@@ -1,11 +1,10 @@
 ---
 title: "Code Control"
-description: "Reference for rua.code: CodeControl, its python tool, the rua cell command, the robot and show names in the kernel, its settings, the episode result, and create_code_agent."
+description: "Reference for rua.code: CodeControl, its tools, the workspace, the rua cell command, the robot client, its settings, the episode result, and create_code_agent."
 icon: "code"
-hidden: true
 ---
 
-`CodeControl` serves a robot to an agent that writes Python. The interface is [Code Control](/interfaces/code-as-policy) and the guide is [Code Control](/guides/code-control).
+`CodeControl` serves a robot to an agent that writes Python. The interface is [Code Control](/interfaces/code-as-policy) and the setup is in the [Interfaces guide](/guides/interfaces).
 
 ```python
 from rua.code import CodeControl, create_code_agent, read_code_settings
@@ -26,7 +25,7 @@ CodeControl(
 )
 ```
 
-`CodeControl` is a `DirectControl` that serves `python` instead of `move`. It takes the same [embodiments](/reference/direct-control#embodiments), and a cell's `robot.move` goes through direct control's own `move` tool, so it has the same checks, playback and recording.
+`CodeControl` is a `DirectControl` whose agent moves the robot from code instead of with `move`. The agent writes and runs Python in its [workspace](#the-workspace), and the code's robot client sends each call over a socket to the control, outside the workspace. It takes the same [embodiments](/reference/direct-control#embodiments), and a `robot.move` goes through direct control's own `move`, so it has the same checks, playback and recording.
 
 | Parameter | Description |
 |-----------|-------------|
@@ -51,33 +50,13 @@ The episode's trace starts at `reset` when the env runs in the rollout's process
 
 | Tool | Arguments | What it does |
 |------|-----------|--------------|
-| `python` | `code` (string), `note` (string, when `notes` is on) | Runs one cell in the episode's kernel, as `rua cell` does, and returns the reply described below. |
+| `done` | `reason` | Direct control's own tool, served while the `notes` setting is on, which it is by default. Moves are refused after it, and a move still playing, from a cell, a thread or a script, stops at the tick it reached and raises `robot.EpisodeOver`. |
 | `move` | `keyframes`, `note` | Direct control's own tool, with its schema, checks and reply. Served only when `hybrid` is on. |
-| `done` | `reason` | Direct control's own tool. Moves are refused after it, and a move still playing, from a cell, a thread or a script, stops at the tick it reached and raises `robot.EpisodeOver`. |
+| `reset` | none | Grades the try and resets the scene for the next one; the kernel and the workspace files carry over. Served only when `tries` is above 1 (Tries, off by default). See [Iterative improvement](/reference/iterative-improvement). |
 
-`move` is served only when `hybrid` is on. See [hybrid](#hybrid). Otherwise the agent moves the robot with `robot.move` in a cell.
+No tool runs code. Without Hybrid or Tries, `done` is the only tool, and the agent moves the robot with `robot.move` from its code.
 
-`CodeControl` also publishes `shell`, the [workspace](#the-workspace)'s `ssh` capability. A HUD agent turns it into its harness's shell and file tools, such as Claude's `bash` and text editor, which work in `/workspace` and can run [`rua cell`](#rua-cell). The tools, the overview, `MANUAL.md` and the names in the kernel follow the same settings, so a feature that is off is in none of them.
-
-### The `python` reply
-
-A reply has these blocks, in order. A block that has nothing in it is left out.
-
-1. What the cell printed, to stdout and stderr, including what a subprocess printed.
-2. The error, if the cell raised, with the traceback cut to the cell's own frames. A cell is named `<cell 3>`. A move error the cell did not catch is one line instead, such as `Code ran until line 3. robot.Refused: ...`.
-3. `Out: ` and the value of the cell's last expression, if it is not `None`.
-4. A line naming the images that were saved and not shown, when the cell showed more than `max_images_per_cell`.
-5. Notices: the cell ran past `cell_timeout_s`, or the kernel exited. See [timeouts](#timeouts).
-6. One JSON body: `elapsed_s` and `steps` the cell played, then `parts` (each part's measured value, as in a `move` reply), `state` (the embodiment's readouts, when it has any), and `"episode": "ended"` when the episode has ended. A body that could not read the robot has `state_error` instead of the parts. A reply does not wait for a move the cell left playing in a thread or a script: its state is that move's latest tick.
-7. For each image the cell showed: a caption line `image images/001.png` and the caption the cell gave, then the image.
-
-Text past `output_chars` is cut in the middle:
-
-```text
-[1180 characters cut. The full text is in outputs/007.txt]
-```
-
-The whole text is saved to that file. A shown image is saved whole to `images/NNN.png`. When a reply's images together would not fit in one MCP message, they are shrunk by one factor, and the caption ends `(shown at 410x410; the saved file is larger)`.
+`CodeControl` also publishes `shell`, the [workspace](#the-workspace)'s `ssh` capability. The shell comes from the HUD Workspace, so an agent for any model gets shell and file tools that work in `/workspace`. rua serves no image tool. The agent writes code files there and runs them with [`rua cell`](#rua-cell) or as scripts. The tools, the overview, `MANUAL.md` and the names in the kernel follow the same settings, so a feature that is off is in none of them.
 
 ## In the kernel
 
@@ -87,17 +66,17 @@ The kernel is a Python process in the [workspace](#the-workspace) that lives for
 |------|------------|
 | `robot` | The one handle on the robot. |
 | `np` | numpy. |
-| `show(image, caption=None)` | Saves an image and puts it in the reply. |
+| `show(image, caption=None)` | Saves a PNG and prints its path in the output. |
 
 The agent may import anything installed in the env's Python. Every process in the workspace, the kernel and the shell alike, starts with the workspace's own variables: `PATH`, which has `rua`, `HOME`, `MPLCONFIGDIR`, `LANG`, `PYTHONUNBUFFERED` and `PYTHONPATH`, which lets a script `import rua`. None of the env's variables reach it, so a token in the env's environment does not.
 
-To look at a saved image again, show it: `show(Image.open("images/001.png"))` with `from PIL import Image`.
+A script that does `import rua` gets the same names as a cell: `robot = rua.connect()`, `rua.show`, and `rua.segment` and `rua.track` when their services are on. A helper whose service is not configured raises `AttributeError`. In a script, `rua.show` prints its `image <path>: <caption>` line itself.
 
 The workspace holds `MANUAL.md`, which documents every call the settings serve (the overview carries the same text), an `images/` folder, and an `outputs/` folder.
 
 ### `rua cell`
 
-`rua cell` runs one cell in the kernel from the workspace's shell, and starts the kernel when there is none. The `python` tool runs the same command, so a cell from either sees the same names.
+`rua cell` runs one cell in the kernel from the workspace's shell, and starts the kernel when there is none.
 
 ```bash
 rua cell -c "robot.observe().step"   # code as an argument
@@ -105,7 +84,27 @@ rua cell script.py                    # code from a file
 echo "height" | rua cell              # code from stdin
 ```
 
-It prints the reply's text, the JSON body, then one `image <path>: <caption>` line per shown image, and exits 1 when the cell raised. `--json` prints the reply as one JSON object instead, and `--timeout` overrides `cell_timeout_s`.
+It exits 1 when the cell raised. `--json` prints the output as one JSON object instead, and `--timeout` overrides `cell_timeout_s`.
+
+#### What `rua cell` prints
+
+The output has these blocks, in order. A block with nothing in it is left out.
+
+1. What the cell printed, to stdout and stderr, including what a subprocess printed.
+2. The error, if the cell raised, with the traceback cut to the cell's own frames. A cell is named `<cell 3>`. A move error the cell did not catch is one line instead, such as `Code ran until line 3. robot.Refused: ...`.
+3. `Out: ` and the value of the cell's last expression, if it is not `None`.
+4. A line naming the images that were saved and not shown, when the cell showed more than `max_images_per_cell`.
+5. Notices: the cell ran past `cell_timeout_s`, or the kernel exited. See [timeouts](#timeouts).
+6. One JSON body: `elapsed_s` and `steps` the cell played, then `parts` (each part's measured value, as in a `move` reply), `state` (the embodiment's readouts, when it has any), and `"episode": "ended"` when the episode has ended. A body that could not read the robot has `state_error` instead of the parts. The output does not wait for a move the cell left playing in a thread or a script: its state is that move's latest tick.
+7. For each image the cell showed, one `image <path>: <caption>` line.
+
+Text past `output_chars` is cut in the middle:
+
+```text
+[1180 characters cut. The full text is in outputs/007.txt]
+```
+
+The whole text is saved to that file. A shown image is saved whole to `images/NNN.png`.
 
 ### `robot`
 
@@ -119,7 +118,7 @@ It prints the reply's text, the JSON body, then one `image <path>: <caption>` li
 
 `keyframes` is the `move` tool's: a list of `{"t": seconds, "<part>": ...}`, with every limit and check of the [`move` tool](/reference/direct-control#tools). A numpy number or array in it is converted. Anything else that is not a number, a string, a list or a dict is a `TypeError`.
 
-A script in the workspace gets the same handle with `import rua; robot = rua.connect()`. The robot takes one request at a time for the whole episode, from a cell, a thread a cell left running or a script, in the order they ask. A request whose caller exits or is interrupted is cancelled, and a move stops at the tick it reached.
+`robot` is a client: each call goes over the robot's socket to the control, which checks and plays it. A script in the workspace gets the same client with `import rua; robot = rua.connect()`, and the same helpers as a cell, as `rua.show`, `rua.segment` and `rua.track`. The robot takes one request at a time for the whole episode, from a cell, a thread a cell left running or a script, in the order they ask. A request whose caller exits or is interrupted is cancelled, and a move stops at the tick it reached.
 
 #### `Spec`
 
@@ -216,7 +215,7 @@ A source that names a camera the robot does not have, a field that is not one of
 
 `robot.preview(keyframes)` takes what `robot.move` takes and runs the same checks in the same order, against a fresh observation of the robot: the schema and ranges, the speed and acceleration vetoes, and the embodiment's `realize`. It stops before the first tick. No recording is opened, no frame is pushed, and no held value changes, so the episode is as it was. Nothing is raised for a refusal or a veto. `ok` is `True` exactly when the same `robot.move` would not raise, and `reason` and `min_duration_s` are what it would raise with. Once the episode has ended, a preview says `the episode has ended`.
 
-A preview counts as a call to the robot in `robot_calls.total` and never as `rejected`. The `python` tool's description names `robot.preview` while the setting is on, and the manual, in the overview and in `MANUAL.md`, has a section for it.
+A preview counts as a call to the robot in `robot_calls.total` and never as `rejected`. While the setting is on, the manual, in the overview and in `MANUAL.md`, has a section for it.
 
 ### `step`
 
@@ -235,7 +234,7 @@ A velocity part keeps its last velocity when a cell ends, raises or is interrupt
 
 ### Model services
 
-`segment`, `track` and learned depth call HTTP services that you run and configure with settings. The kernel opens no connection to them. A helper sends its request to the control over the robot's socket, and the control posts to the URL with a deadline and retries and returns the decoded answer. A helper whose service is not configured is not in the kernel's namespace, not in the overview and not in `MANUAL.md`.
+**In development.** `segment`, `track` and learned depth call HTTP services that you run and configure with settings. The kernel opens no connection to them. A helper sends its request to the control over the robot's socket, and the control posts to the URL with a deadline and retries and returns the decoded answer. A helper whose service is not configured is not in the kernel's namespace, not in the overview and not in `MANUAL.md`.
 
 | Setting | Turns on |
 |---------|----------|
@@ -281,23 +280,23 @@ An answer that does not match raises `robot.ServiceError` and says what was expe
 
 ### Hybrid
 
-With `hybrid` on, the `move` tool is served beside `python`, and `overview` tells the agent so and the manual has a section for it. The tool is direct control's own, so a call plays the same checks and returns the same reply, with the camera frames. `robot.move` is the same motion called from a cell.
+With `hybrid` on, the `move` tool is served beside `done`, and `overview` tells the agent so and the manual has a section for it. The tool is direct control's own, so a call plays the same checks and returns the same reply, with the camera frames. `robot.move` is the same motion called from code.
 
 - Both set the same commands. A part a call leaves out holds the value the last call set, whichever of the two set it.
-- Calls and cells take turns, in the order they asked. A `move` call starts only when no cell is running, and a cell starts only when no `move` call is playing. While it waits for a long cell, the server sends a progress message every 60 s.
+- A `move` call takes its turn with the robot's other requests, in the order they asked: one made while the robot plays a call from code starts after that call ends.
 - A refused or vetoed `move` call is a reply with the reason, like direct control's. `robot.move` raises.
 - A tick played by either is recorded once, in call order, in one recording.
-- `note` follows the `notes` setting, as it does for `python`.
+- `note` follows the `notes` setting, as in Direct Control.
 
 ### `show`
 
-`show(image, caption=None)` saves the image as `images/NNN.png`, numbered across the episode, and returns the path. The reply shows it unless the cell has already shown `max_images_per_cell` images. The path of a later image is in the reply's note and the file is saved either way.
+`show(image, caption=None)` saves the image as a PNG, `images/NNN.png`, numbered across the episode, and returns the path. `rua cell` prints the path unless the cell has already shown `max_images_per_cell` images. The path of a later image is in the output's note, and the file is saved either way. The agent opens the file with its harness's own viewer. rua has no image tool.
 
 `image` is a height by width array (grey), a height by width by 3 or 4 array, a PIL image, or a `Camera`. An array is `uint8`, a float array that is read as 0 to 1, or a boolean mask. Anything else is a `ValueError`.
 
 ### Timeouts
 
-A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`, which `rua cell` asks for over the kernel's socket. If the kernel stops within 5 s, the namespace survives and the reply says so. If it does not, the kernel is killed, the reply says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled, and so is a cell whose `rua cell` exits. While a cell runs, the server sends a progress message every 60 s, so a long cell does not look like a dead connection to the client.
+A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInterrupt`, which `rua cell` asks for over the kernel's socket. If the kernel stops within 5 s, the namespace survives and the output says so. If it does not, the kernel is killed, the output says the namespace is gone, and the next cell starts a new kernel with the files of the workspace still there. A request the interrupted cell had in flight is cancelled, and so is a cell whose `rua cell` exits.
 
 ## Settings
 
@@ -309,12 +308,12 @@ Each setting is its value in `overrides`, else its variable in `environ` (the pr
 
 | Setting | Default | Description |
 |------|---------|-------------|
-| Direct control's | `SETTINGS` | Direct control's [settings](/reference/direct-control#settings), used unchanged. `notes` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's reply carries no frames of a move, and `observe` on raises a `ValueError` for the same reason. `tries` serves `reset` as it does for Direct Control ([Iterative improvement](/reference/iterative-improvement)): the reset waits for the running cell, and the kernel, its namespace and the workspace files stay across tries. After the last try `robot.move` and `robot.step` raise `Refused`. |
-| `kernel_memory_mb` | 4096 | The most memory the kernel may use, in MB. At least 64. |
-| `kernel_file_mb` | 1024 | The largest file the kernel may write, in MB. At least 1. |
-| `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Must be positive. |
-| `output_chars` | 20000 | Characters of text a reply keeps before the middle is cut. At least 1. |
-| `max_images_per_cell` | 8 | Images a reply shows per cell. 0 shows none. |
+| Direct control's | `SETTINGS` | Direct control's [settings](/reference/direct-control#settings), used unchanged. `notes` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's output carries no frames of a move, and `observe` on raises a `ValueError` for the same reason. `tries` serves `reset` as it does for Direct Control ([Iterative improvement](/reference/iterative-improvement)): the reset takes its turn with the robot's other requests, and the kernel, its namespace and the workspace files stay across tries. After the last try `robot.move` and `robot.step` raise `Refused`. |
+| `memory_mb` | 4096 | The most memory each workspace process may use, in MB. At least 64. |
+| `file_mb` | 1024 | The largest file a workspace process may write, in MB. At least 1. |
+| `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Scripts and shell commands have no time cap. Must be positive. |
+| `output_chars` | 20000 | Characters of text a cell's output keeps before the middle is cut. At least 1. |
+| `max_images_per_cell` | 8 | Images `rua cell` names per cell. 0 names none. |
 | `preview` | `True` | Serve `robot.preview`. `RUA_CC_PREVIEW` takes the same values as `RUA_CC_STEP`. |
 | `step` | `False` | Serve `robot.step`. `RUA_CC_STEP` takes `0`, `1`, `true`, `false`, `yes`, `no`, `on` or `off`. |
 | `hybrid` | `False` | Also serve direct control's `move` tool. `RUA_CC_HYBRID` takes the same values. |
@@ -331,7 +330,7 @@ The kernel and the agent's shell run in the agent's workspace, a HUD `Workspace`
 - The kernel's four files at `/opt/rua`, and the robot's socket, the kernel's settings and the `rua` command at `/run/rua`, read-only.
 - A private `/tmp`.
 
-It has its own network and process list, so it cannot reach the bridge, the env's ports or the internet, or signal a process of the env. The model services are reached through the control, so the kernel needs no network for them. The kernel caps itself with hard limits: `kernel_memory_mb` of data, so an allocation past it raises `MemoryError` in the cell, and `kernel_file_mb` for any one file. Core dumps are off. A cell cannot lift the limits. When an episode ends, every process left in the workspace is stopped.
+It has its own network and process list, so it cannot reach the bridge, the env's ports or the internet, or signal a process of the env. The model services are reached through the control, so the kernel needs no network for them. Every process in the workspace, the kernel, a script and the shell alike, has hard limits: `memory_mb` of data, so an allocation past it raises `MemoryError`, and `file_mb` for any one file. Core dumps are off, and no process can lift the limits. Only a cell has a time cap, `cell_timeout_s`. When an episode ends, every process left in the workspace is stopped.
 
 Where bubblewrap cannot isolate the workspace, the env does not start: `CodeControl` raises a `RuntimeError` that says why. Bubblewrap needs unprivileged user namespaces and a mountable `/proc`. Docker's default seccomp profile refuses both. When the env runs as root, every process in the workspace runs as uid and gid 1000, so keep the env's own files, such as its bridge and grader, owned by root and unreadable by others. `control.workspace` is the workspace's directory on the env's side. It keeps the last episode's files until the next episode starts.
 
@@ -344,7 +343,7 @@ Where bubblewrap cannot isolate the workspace, the env does not start: `CodeCont
 | `cells` | Cells run. |
 | `kernels_started` | Kernels started. More than 1 means a kernel was killed or exited. |
 | `move_tool_calls` | Calls of the `move` tool. Only there when `hybrid` is on. |
-| `robot_calls` | A dict: `total` calls to the robot of any kind, `most_in_one_cell`, `rejected` (moves refused or vetoed), and `uncorrected`. |
+| `robot_calls` | A dict: `total` calls to the robot of any kind, `most_in_one_run` (the most in one run: one cell or one script), `rejected` (moves refused or vetoed), and `uncorrected`. |
 
 `uncorrected` counts the rejected moves that come after the last move that played. A cancelled call counts as a call. An episode with `uncorrected` above 0 ended with the agent's last move still rejected.
 
@@ -352,13 +351,13 @@ Where bubblewrap cannot isolate the workspace, the env does not start: `CodeCont
 
 ```python
 create_code_agent(
-    model: str, *, spec: RobotSpec, settings: Mapping[str, Any] | None = None, max_turns: int, images_kept: int | None = 10, **kwargs
+    model: str, *, spec: RobotSpec, settings: Mapping[str, Any] | None = None, max_turns: int, **kwargs
 ) -> GatewayAgent
 ```
 
 Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Code Control's overview. By default the agent has no system prompt: its first user message is the overview, a blank line (`rua.direct.OVERVIEW_SEPARATOR`) and the task prompt. The direct-control setting `overview_placement` set to `system` (`RUA_DC_OVERVIEW_PLACEMENT=system`) sends the overview as the system prompt instead. `spec` comes from `embodiment.spec()`.
 
-The overview has the sections of Direct Control's, in the same order and from the same code: how you command the robot, a call's keyframes, posture, holding and pausing, replies, how to move, and this robot's parts and frames. Only the intro (the `python` tool and the shell instead of `move`), the reply text and the manual at the end are Code Control's own. It names no budget, no turn count and no time limit, and `max_turns` caps the model's turns without telling it.
+The overview has the sections of Direct Control's, in the same order and from the same code: how you command the robot, a call's keyframes, posture, holding and pausing, replies, how to move, and this robot's parts and frames. Only the intro (the workspace and `rua cell` instead of `move`), the output text and the manual at the end are Code Control's own. It names no budget, no turn count and no time limit, and `max_turns` caps the model's turns without telling it.
 
 The endpoint's `reset` also returns the task prompt with the overview and the blank line in front (`CodeControl.task_prompt`), so an agent the env does not build, such as a CLI agent run by `hud eval`, gets the overview in its first user message too. An env whose prompt starts with the `prompt` that `reset` returns passes it on. `create_code_agent` does not add the overview again when the first user message already starts with it, which holds when the env and the agent use the same settings. With `overview_placement` set to `system`, `reset` returns the prompt unchanged.
 
@@ -366,10 +365,9 @@ The endpoint's `reset` also returns the task prompt with the overview and the bl
 |-----------|-------------|
 | `settings` | The [settings](#settings), resolved as for `CodeControl`. Pass the same ones. |
 | `max_turns` | The model's turn cap. |
-| `images_kept` | The images of the most recent turns that stay in the model's context. Older images are replaced by a text stub, and the agent gets one back by showing it again. Default 10. The limit is capped at 100 images, the most Anthropic accepts in one request. `None` keeps every image. Must be at least 1. |
 | `kwargs` | Go to `hud.agents.create_agent`. |
 
-`images_kept` works with Claude agents only today. Any other agent type raises a `ValueError` unless `images_kept` is `None`. `rua.code.agent.overview(settings, spec)` takes the resolved settings and returns the prompt alone: the overview's sections, the robot's parts and frames, and the manual of every call the settings serve.
+rua sets no image memory for Code Control: the agent's harness decides what the model keeps. `rua.code.agent.overview(settings, spec)` takes the resolved settings and returns the prompt alone: the overview's sections, the robot's parts and frames, and the manual of every call the settings serve.
 
 [`examples/yam/code_llm.py`](https://github.com/hud-evals/rua/blob/main/examples/yam/code_llm.py) runs language-model episodes on the YAM example sim and checks the result:
 

@@ -1,9 +1,128 @@
 ---
 title: "Code Control"
-description: "Coming soon: the agent controls a robot by writing Python."
+description: "Let an agent control a robot by writing Python: it runs short programs that look, move and check, with every move checked as in Direct Control."
 icon: "code"
 ---
 
-<Note>Coming soon, in the next couple of days.</Note>
+In code control, the agent writes the policy. It writes Python that looks at the cameras, moves the robot, checks the result and tries again, and no trained robot policy sits in between.
 
-In code control, the agent writes Python instead of making one tool call at a time. The code moves the robot with the same checked moves as [Direct Control](/interfaces/direct-control), and can loop, branch and compute between moves.
+<img className="block dark:hidden w-full" src="/images/sketch/figures/interface-code-light.svg" alt="In the harness, the model writes code. The code policy, which runs in a persistent kernel, calls code-based primitives, some of them perception models, which send set points to the controller in the environment. The controller sends torques to the robot. State and images come back to the primitives and the code, and observations go back to the model." />
+<img className="hidden dark:block w-full" src="/images/sketch/figures/interface-code-dark.svg" alt="In the harness, the model writes code. The code policy, which runs in a persistent kernel, calls code-based primitives, some of them perception models, which send set points to the controller in the environment. The controller sends torques to the robot. State and images come back to the primitives and the code, and observations go back to the model." />
+
+Every move the code makes is checked and played exactly as a [Direct Control](/interfaces/direct-control) call is. The robot's parts, units and frames are Direct Control's too: metres in the robot's base frame (x forward, y left, z up), degrees, and `grip` from 0 (open) to 1 (closed).
+
+## The workspace
+
+The agent works in its own **workspace**, a directory with a shell. The shell comes from the HUD Workspace and works for any model. It is not a rua tool. rua serves only `done`, which ends the episode, plus `move` with Hybrid and `reset` with Tries.
+
+- **Write code.** The agent writes Python files in the workspace.
+- **Run it.** `rua cell` runs a file in the episode's **kernel**, one Python session that lives for the whole episode, so a variable, an import or a thread from one cell is there in the next. A plain script runs too.
+- **Drive the robot.** The code holds a robot client: `robot` in the kernel, or `rua.connect()` in a script that does `import rua`, which also gets the cell's helpers, such as `rua.show`. Each call goes over a socket to the trusted control outside the workspace, which checks it and plays it.
+
+The code can loop, branch and compute between moves, where Direct Control takes a tool call for each step. `robot.observe()` reads the state and cameras, `robot.preview()` checks a move without playing it, and `robot.spec` lists the parts with their ranges and frames. The agent sees an image only when the code calls `show`, which saves a PNG. `rua cell` prints its path, and the agent opens it with its harness's own viewer.
+
+In `env.py`, attach Code Control to the robot endpoint:
+
+```python
+control = CodeControl(embodiment).attach(sim)
+```
+
+## Add-ons
+
+Core mode is always on. Each add-on stacks on it and is off until you turn it on. An add-on that is off is absent from the tools, the robot client and the manual the agent reads.
+
+<img className="block dark:hidden w-full" src="/images/sketch/figures/code-control-stack-light.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Perception add-on, in development, with segment, track and depth, and the Hybrid add-on with the move tool sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
+<img className="hidden dark:block w-full" src="/images/sketch/figures/code-control-stack-dark.svg" alt="Core mode is the base block, with robot.move, observe, preview, spec and show. The Step add-on with robot.step, the Perception add-on, in development, with segment, track and depth, and the Hybrid add-on with the move tool sit on it. Perception sends requests to segmentation, tracking and depth models you run, and gets answers back." />
+
+<table className="cc-table">
+  <thead>
+    <tr>
+      <th className="cc-core">Core mode<span className="cc-status">Always on</span></th>
+      <th className="cc-step">Step<span className="cc-status">Off by default</span></th>
+      <th className="cc-perception">Perception<span className="cc-status">In development · off</span></th>
+      <th className="cc-hybrid">Hybrid<span className="cc-status">Off by default</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td className="cc-core">
+        <p className="cc-label">Tools</p>
+        <p><code>done</code><br />Ends the episode. Served with the <code>notes</code> setting, which is on by default.</p>
+        <p>Shell and file tools come from the HUD Workspace, for any model.</p>
+        <p className="cc-label">In the code</p>
+        <p><code>robot.move</code><br />Plays keyframes, checked as in Direct Control.</p>
+        <p><code>robot.observe</code><br />Reads the state and cameras.</p>
+        <p><code>robot.preview</code><br />Checks keyframes and plays nothing.</p>
+        <p><code>robot.spec</code><br />The parts, ranges and frames.</p>
+        <p><code>show</code><br />Saves a PNG, and <code>rua cell</code> prints its path.</p>
+        <p>A script that does <code>import rua</code> gets the same <code>robot</code> from <code>rua.connect()</code>, and <code>show</code> as <code>rua.show</code>.</p>
+      </td>
+      <td className="cc-step">
+        <p className="cc-label">Tools</p>
+        <p>No new tools.</p>
+        <p className="cc-label">In the code</p>
+        <p><code>robot.step(targets)</code><br />Plays one control tick and returns the new state, for a controller that reads the state between ticks.</p>
+        <p>Each tick is checked on its own, so a loop of steps has no look-ahead and can hit a limit part-way.</p>
+      </td>
+      <td className="cc-perception">
+        <p className="cc-label">Tools</p>
+        <p>No new tools.</p>
+        <p className="cc-label">In the code</p>
+        <p><code>segment(image, text=...)</code><br />Masks, boxes and scores for named objects.</p>
+        <p><code>track(frames, points)</code><br />Points followed through a series of images.</p>
+        <p><strong>Learned depth</strong><br />Fills in <code>depth</code> for a camera that has none.</p>
+        <p>Each calls a model you run, at a URL you set. No model ships with rua.</p>
+      </td>
+      <td className="cc-hybrid">
+        <p className="cc-label">Tools</p>
+        <p><code>move</code><br />Direct Control's tool. A plain motion takes one call and no code.</p>
+        <p>The tool and the code drive one robot: a part a call leaves out keeps the last value either set.</p>
+        <p className="cc-label">In the code</p>
+        <p>No new names.</p>
+      </td>
+    </tr>
+    <tr>
+      <td className="cc-core">
+        <p className="cc-label">Turn on</p>
+        <p>Nothing to set.</p>
+      </td>
+      <td className="cc-step">
+        <p className="cc-label">Turn on</p>
+        <p><code>RUA_CC_STEP=1</code></p>
+      </td>
+      <td className="cc-perception">
+        <p className="cc-label">Turn on</p>
+        <p>Each by itself:</p>
+        <p><code>RUA_CC_SEGMENT_URL</code></p>
+        <p><code>RUA_CC_TRACK=1</code><br /><code>RUA_CC_TRACK_URL</code></p>
+        <p><code>RUA_CC_LEARNED_DEPTH=1</code><br /><code>RUA_CC_DEPTH_URL</code></p>
+      </td>
+      <td className="cc-hybrid">
+        <p className="cc-label">Turn on</p>
+        <p><code>RUA_CC_HYBRID=1</code></p>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+**Tries**, also off by default, gives the episode several attempts: with `tries` above 1, rua also serves `reset`, which grades the try and restarts the scene. The kernel and the workspace files carry over between tries. See [Iterative improvement](/reference/iterative-improvement).
+
+Set the variables in the environment's process, where `hud serve` runs, or pass the same names in lowercase without `RUA_CC_` as `settings=` to `CodeControl` in `env.py`:
+
+```python
+control = CodeControl(embodiment, settings={"step": True, "hybrid": True}).attach(sim)
+```
+
+## Every robot, one interface
+
+`CodeControl` takes the same embodiments as `DirectControl`, so any robot Direct Control serves, Code Control serves too. Only `robot.spec` changes. The [embodiment catalogue](/catalog) lists every supported robot.
+
+To set it up, see the [Interfaces guide](/guides/interfaces). Every call and setting is in the [reference](/reference/code-control).
+
+## When a move does not play
+
+A move that does not play raises in the code, a cell or a script, so it can read the reason and try again.
+
+- **Refused.** The call is malformed: an unknown part, a value out of range, or a non-increasing `t`. Nothing moves, and the call raises `robot.Refused`.
+- **Vetoed.** The robot cannot do it safely: a pose out of reach, or a move too fast. Nothing moves, and `robot.Vetoed` carries the minimum feasible time when it is too fast.
+- **Cut short.** A move longer than the call limit, 10 s by default, plays up to the limit and returns with status `cut_short`.
