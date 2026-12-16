@@ -130,7 +130,7 @@ The whole text is saved to that file. A shown image is saved whole to `images/NN
 |-------|-------------|
 | `state` | Each part's name to its dimensions and values, in the units of `move`, with the embodiment's readouts, such as an arm's `joints`. |
 | `cameras` | Each camera's name to a `Camera`. |
-| `t` | Episode seconds. |
+| `t` | Episode seconds. On a [real-time](/guides/running-in-real-time) sim, held ticks count too. |
 | `step` | Control ticks played. |
 | `ended` | `True` when the episode has ended. |
 
@@ -170,7 +170,7 @@ The JSON body of a `move` reply, as attributes: `status` (`completed`, `cut_shor
 |-------|-------------|
 | `state` | As in an `Observation`. |
 | `step` | Control ticks played in the episode. |
-| `t` | Episode seconds. |
+| `t` | Episode seconds. On a [real-time](/guides/running-in-real-time) sim, held ticks count too. |
 | `ended` | `True` when the episode has ended. |
 
 A step returns no images. Use `robot.observe()` for the cameras.

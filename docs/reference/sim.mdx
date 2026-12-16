@@ -44,7 +44,7 @@ Every hook is synchronous and, under `serve()`, runs on the sim thread.
 | `num_envs` | `1` | Slot count. |
 | `metadata` | `{}` | Sent, plus `"claim_required": True`, as the first frame on every robot connection. |
 | `step_timeout` | `30.0` | Class attribute: seconds to wait for a claim frame, and for a silent slot's action before dropping it. In real time a silent slot holds instead. |
-| `real_time` | `False` | Class attribute: step on a wall clock at `control_rate` from each slot's first action, holding its last action between them. See [real time](/guides/writing-a-bridge). |
+| `real_time` | `False` | Class attribute: step on a wall clock at `control_rate` from each slot's first action, holding its last action between them. See [running in real time](/guides/running-in-real-time). |
 | `success`, `total_reward` | `False`, `0.0` | Read by the default `result()`; reset before each batch reset. |
 
 ### Methods
