@@ -41,9 +41,10 @@ Nothing else changes. The bridge adds `"real_time": true` to the [contract](/ref
 
 ## What changes
 
-**Timing.** Each [slot](/start/concepts), the bridge's place for one parallel env, runs its own clock:
+**Timing.** Each [slot](/start/concepts), the bridge's place for one parallel env, plays from its first action on:
 
-- Nothing steps before the slot's first action. That action plays the moment it arrives and starts the clock.
+- Nothing steps before the first action. That action plays the moment it arrives and starts the clock.
+- In a batched sim the clock steps every env while any slot plays, and a slot that has not started or has ended plays `hold_action()`, zeros by default.
 - Actions queue and play one per tick, in order.
 - A tick with no queued action repeats the last one, so the robot holds its last command, even with no client connected.
 - The slot's `max_ticks` counts every tick, held ones included, so it is a time budget of `max_ticks / control_rate` seconds.
