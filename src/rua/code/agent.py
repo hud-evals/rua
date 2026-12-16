@@ -18,7 +18,7 @@ from rua.code.settings import read_code_settings
 from rua.direct import rotation
 from rua.direct.agent import sections
 from rua.direct.fused import build_with_overview
-from rua.direct.tools import frames_text, part_lines, path_text, tries_text
+from rua.direct.tools import REAL_TIME, frames_text, part_lines, path_text, tries_text
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -28,9 +28,9 @@ if TYPE_CHECKING:
     from rua.direct import RobotSpec, Settings
 
 
-def overview(settings: Settings, spec: RobotSpec) -> str:
+def overview(settings: Settings, spec: RobotSpec, *, real_time: bool = False) -> str:
     """The overview: the tools, Direct Control's sections on commanding, replies and how to move,
-    the robot spec and the manual."""
+    the robot spec and the manual. ``real_time`` adds that time runs on between calls."""
     motion = path_text(spec) if settings["path_density"] == "keyframes" else ""
     paragraphs = [
         "You control a robot by writing and running Python in your shell. `rua cell file.py` or "
@@ -64,6 +64,8 @@ def overview(settings: Settings, spec: RobotSpec) -> str:
         + "\n"
         + frames_text(spec, settings),
     ]
+    if real_time:
+        paragraphs.append(REAL_TIME)
     if settings["hybrid"]:
         paragraphs.append(
             "The tool `move` is also yours. It takes the keyframes `robot.move` takes and moves "

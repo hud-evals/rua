@@ -186,6 +186,9 @@ class GymBridge(RobotBridge):
         host = defaults.pop("host", "127.0.0.1")
         port = int(defaults.pop("port", 0))
         super().__init__(host=host, port=port)
+        # A bridge setting, not a task arg: attach_gym(env, ..., real_time=True).
+        if defaults.pop("real_time", False):
+            self.real_time = True
         self._target = target
         self._fps = fps
         self._contract_path = contract

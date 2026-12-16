@@ -64,6 +64,12 @@ if TYPE_CHECKING:
 
 VIDEO_FPS = 30
 
+
+def sim_tick(obs: Mapping[str, Any]) -> int | None:
+    """The bridge's tick of ``obs`` when the bridge keeps time running, else ``None``."""
+    return (obs.get("meta") or {}).get("tick")
+
+
 _DONE_REFUSAL = "you already called done. No more moves are accepted."
 _TRIES_OVER = "that was your last try. No more moves are accepted."
 
@@ -157,6 +163,8 @@ class DirectControl:
         self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
         self._trace_id: str | None = None  # this episode's trace, once known
         self._tick = 0
+        self._first_sim_tick = 0  # real time: the bridge's tick at the trace's opening scene
+        self.real_time = False  # the robot's contract says time runs while the agent thinks
         self._history: FrameHistory | None = None  # this episode's frames, by tick
         self._recording = asyncio.Lock()  # one tick is recorded (or the recorder closed) at a time
 
@@ -178,6 +186,7 @@ class DirectControl:
         self._robot = robot
         features: dict[str, dict[str, Any]] = robot.params["contract"]["features"]
         self._rate = float(robot.params["contract"]["control_rate"])
+        self.real_time = bool(robot.params["contract"].get("real_time"))
         self._obs_space = {n: f for n, f in features.items() if f["role"] == "observation"}
         self._recorded_space = {
             n: f for n, f in features.items() if f["role"] in ("observation", "privileged")
@@ -301,7 +310,9 @@ class DirectControl:
         tools: list[Tool] = [
             _SchemaTool(
                 name="move",
-                description=describe(self._spec, self.settings, cameras=self.camera_text),
+                description=describe(
+                    self._spec, self.settings, cameras=self.camera_text, real_time=self.real_time
+                ),
                 parameters=move_schema(self._spec, self.settings),
                 fn=self._move,
                 refuse=self._refuse,
@@ -420,7 +431,7 @@ class DirectControl:
                 obs = await client.get_observation(privileged=True)
                 wire += time.perf_counter() - mark
                 await self._open_recording(obs)
-                first_tick = self._tick - 1
+                first_tick = self.trace_tick_of(obs)
                 history = self._history
                 if history is None:
                     history = self._history = FrameHistory(self._offsets)
@@ -547,11 +558,18 @@ class DirectControl:
                 started_at=started_at,
             )
 
+    def trace_tick_of(self, obs: dict[str, Any]) -> int:
+        """The trace tick a request observed at its start: the latest one recorded, or the
+        bridge's when time ran on since."""
+        tick = sim_tick(obs)
+        return self._tick - 1 if tick is None else tick - self._first_sim_tick
+
     def _tick_recorded(self, obs: dict[str, Any]) -> None:
         data = obs["data"]
+        tick = sim_tick(obs)
         self.recording.ticks.append(
             Tick(
-                (len(self.recording.ticks) + 1) / self._rate,
+                (len(self.recording.ticks) + 1 if tick is None else tick) / self._rate,
                 {name: np.array(data[name]) for name in self._state_names if name in data},
                 {name: np.array(data[name]) for name in self._hidden if name in data},
             )
@@ -636,6 +654,7 @@ class DirectControl:
     async def _open_recording(self, obs: dict[str, Any]) -> None:
         if self._recorder is None and (trace_id := self._trace()) is not None:
             self._tick = 0
+            self._first_sim_tick = sim_tick(obs) or 0
             self._recorder = TraceRecorder(
                 trace_id=trace_id,
                 fps=max(1, round(self._rate)),
@@ -655,6 +674,9 @@ class DirectControl:
     async def _record_tick(self, recorder: TraceRecorder, obs: dict[str, Any]) -> None:
         async with self._recording:
             if recorder is self._recorder:  # the episode may have ended while waiting
+                if (tick := sim_tick(obs)) is not None:
+                    # Real time: ticks played while no one observed still pass on the trace.
+                    self._tick = tick - self._first_sim_tick
                 measured = self._measured_state(obs)
                 # Off the loop: an encoder that keeps every frame blocks while its queue drains.
                 await asyncio.to_thread(

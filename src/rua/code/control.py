@@ -79,10 +79,11 @@ async def serve_observe(control: CodeControl, args: dict[str, Any]) -> dict[str,
     obs = await control.snapshot()
     cameras = await control.calibrated_cameras(obs)
     await services.add_learned_depth(control, cameras)
+    now = direct.sim_tick(obs)
     return {
         "state": control.state_of(obs),
         "cameras": cameras,
-        "t": len(control.recording.ticks) / control.rate,
+        "t": (len(control.recording.ticks) if now is None else now) / control.rate,
         "step": len(control.recording.ticks),
         "ended": bool(obs["terminated"]),
     }
@@ -247,7 +248,9 @@ class CodeControl(DirectControl):
             return prompt
         from rua.code.agent import overview  # noqa: PLC0415  (rua.code.agent imports this module)
 
-        return fuse_prompt(overview(self.code, self.embodiment.spec()), prompt)
+        return fuse_prompt(
+            overview(self.code, self.embodiment.spec(), real_time=self.real_time), prompt
+        )
 
     async def capabilities(self, robot: Capability) -> list[Capability]:
         """The ``mcp`` capability and the workspace's ``ssh`` one, named ``shell``, which gives
@@ -420,7 +423,9 @@ class CodeControl(DirectControl):
 
     def spec_payload(self) -> dict[str, Any]:
         """``robot.spec``: the move tool's text for the parts, and the parts as data."""
-        move_text = describe(self._spec, self.settings, cameras=self.camera_text).splitlines()[2:]
+        move_text = describe(
+            self._spec, self.settings, cameras=self.camera_text, real_time=self.real_time
+        ).splitlines()[2:]
         text = "\n".join(
             [
                 "Parts, with each dimension's range and unit:",
