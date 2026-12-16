@@ -41,7 +41,7 @@ Nothing else changes. The bridge adds `"real_time": true` to the [contract](/ref
 
 ## What changes
 
-**Timing.** The clock runs per slot, the bridge's handle on one episode:
+**Timing.** Each [slot](/start/concepts), the bridge's place for one parallel env, runs its own clock:
 
 - Nothing steps before the slot's first action. That action plays the moment it arrives and starts the clock.
 - Actions queue and play one per tick, in order.
