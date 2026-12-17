@@ -42,9 +42,9 @@ SHORT_MM = 10.0
 SHORT_DEG = 3.0
 _PLACES = {"m": 4, "rad": 1, "1": 2, "m/s": 4, "rad/s": 1}
 #: Base64 bytes of images a reply may carry once it has observed snapshots. Our own choice: the
-#: reply is one JSON body, which the MCP client reads whole, so mcp's 1 MiB cap on a streamed
-#: event does not apply. It stays under the model APIs' request limits (Claude 128 MB, OpenAI
-#: 512 MB) and under hud's 4 MiB telemetry batch.
+#: reply is one SSE event, which hud's MCP client reads past mcp's default 1 MiB cap. It stays
+#: under the model APIs' request limits (Claude 128 MB, OpenAI 512 MB) and under hud's 4 MiB
+#: telemetry batch.
 REPLY_IMAGE_BUDGET = 3 * 1024 * 1024
 #: Observed snapshots are JPEG at the largest of these scales that fits ``REPLY_IMAGE_BUDGET``.
 SNAPSHOT_SCALES = (1.0, 0.75, 0.5, 0.35, 0.25)
