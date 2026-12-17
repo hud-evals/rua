@@ -64,7 +64,7 @@
         "groups": [
           { "group": "Start here", "pages": ["start/index", "start/quickstart", "start/concepts"] },
           { "group": "Interfaces", "pages": ["interfaces/direct-control", "interfaces/code-as-policy", "interfaces/hierarchical-control"] },
-          { "group": "Guides", "pages": ["guides/serving-a-gym-env", "guides/writing-a-bridge", "guides/interfaces", "guides/recording-traces"] },
+          { "group": "Guides", "pages": ["guides/serving-a-gym-env", "guides/writing-a-bridge", "guides/running-in-real-time", "guides/interfaces", "guides/recording-traces"] },
           { "group": "Reference", "pages": [
             "reference/direct-control",
             "reference/code-control",

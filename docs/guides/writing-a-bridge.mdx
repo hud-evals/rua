@@ -151,21 +151,12 @@ When a simulator isn't gym-shaped, or you want control over grading, subclass `R
   </Accordion>
 
   <Accordion title="Can the sim keep running while the agent thinks?">
-    Set `real_time = True` on the bridge, or pass `real_time=True` to `GymBridge` or `attach_gym`. By default the barrier above freezes sim time between actions. In real time the bridge steps on its own clock at the contract's `control_rate` instead:
-
-    - Nothing steps before a slot's first action. That action plays the moment it arrives and starts the clock.
-    - Actions a slot sends queue up and play one per tick, in order.
-    - A tick with no queued action replays the slot's last action, so the robot holds its last command. It sends no observation; the next played action's observation carries `meta.tick`, the slot's sim tick.
-    - `max_ticks` counts every tick, held ones included, so it is the episode's time budget.
-    - A slot that disconnects keeps holding. A retry, a result or a new claim stops it until its next action.
-    - A sim slower than `control_rate` falls behind and never bursts to catch up; the bridge prints one warning per episode.
+    Yes. Set `real_time = True` on the bridge, and it steps on its own clock at the contract's `control_rate` instead of the barrier above, holding the last action between the agent's. [Running in real time](/guides/running-in-real-time) covers what changes.
 
     ```python
     class LiveArm(PointArm):
         real_time = True
     ```
-
-    The published contract carries `"real_time": true`, so direct control and code control tell the model that time keeps running, and the trace stamps each tick at its sim time.
   </Accordion>
 
   <Accordion title="How do I serve more than the robot wire?">
