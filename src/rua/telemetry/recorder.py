@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from hud.telemetry.context import get_current_trace_id
-from hud.types import PromptMessage, Step, TextContent
+from hud.types import ImageContent, PromptMessage, Step, TextContent
 
 from rua.telemetry.steps import InferenceStep, ObservationStep, RequestStatus, StateFeature
 
@@ -81,6 +82,7 @@ class TraceRecorder:
             raise ValueError(f"video_fps must be at least 1, got {video_fps}")
         self._next_frame = 0
         self._held: ObservationStep | None = None
+        self._last_data: dict[str, Any] | None = None  # the latest observation's data
         self.reward = 0.0
         self._video: VideoStreamer | None = None  # lazy, one per trace
         # A Run records its own prompt step, so only the bare-trace path emits one.
@@ -134,13 +136,16 @@ class TraceRecorder:
             self._clock_start = self._clock_start or datetime.now(UTC)
             at = self._clock_start + timedelta(seconds=tick / self._fps)
             step.started_at = step.ended_at = _iso(at)
+        last, self._last_data = self._last_data, data
         if tick < self._frame_tick(self._next_frame):
             self._held = step
             return
         self._held = None
         self._emit(step)
+        frames = 0
         while self._frame_tick(self._next_frame) <= tick:
             self._next_frame += 1
+            frames += 1
         if self._video is None:
             self._video = VideoStreamer(
                 fps=self._video_fps,
@@ -148,7 +153,28 @@ class TraceRecorder:
                 trace_id=self.trace_id,
                 keep_every_frame=self._keep_every_video_frame,
             )
+        # Frames of ticks no one observed (a real-time sim holding) show the last observed scene.
+        for _ in range(frames - 1 if last is not None else 0):
+            self._video.record({"data": last})
         self._video.record({"data": data})
+
+    def record_images(self, images: Mapping[str, bytes], *, tick: int) -> None:
+        """PNG images the agent was shown at ``tick``, by name, as one observation step."""
+        step = ObservationStep(
+            tick=tick,
+            images={
+                name: ImageContent(
+                    type="image", data=base64.b64encode(png).decode(), mimeType="image/png"
+                )
+                for name, png in images.items()
+            },
+        )
+        if self._sim_clock:
+            self._clock_start = self._clock_start or datetime.now(UTC)
+            at = self._clock_start + timedelta(seconds=tick / self._fps)
+            step.started_at = step.ended_at = _iso(at)
+        self.flush_observation()
+        self._emit(step)
 
     def flush_observation(self) -> None:
         """Emit the newest tick's state when its video frame was skipped."""

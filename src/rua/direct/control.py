@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import math
 import socket
 import time
@@ -26,7 +27,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool
 from hud.capabilities import Capability
 from hud.telemetry import flush
-from hud.telemetry.context import get_mcp_trace_id
+from hud.telemetry.context import get_current_trace_id, get_mcp_trace_id
 from jsonschema import ValidationError, validate
 from mcp.types import TextContent
 
@@ -36,17 +37,17 @@ from rua.direct.cameras import describe_cameras
 from rua.direct.curve import Veto, through, too_fast
 from rua.direct.frames import Frame, FrameHistory
 from rua.direct.keyframes import Refusal, parse
-from rua.direct.recording import Recording, Tick
+from rua.direct.recording import Recording, Task, Tick, grade
 from rua.direct.reply import Content, Outcome, ends_short, render, veto_reason
 from rua.direct.settings import read_settings
 from rua.direct.settle import Settle, Verdict, at_rest
 from rua.direct.tools import (
     DONE_DESCRIPTION,
-    HINDSIGHT_DESCRIPTION,
     describe,
     done_schema,
-    hindsight_schema,
     move_schema,
+    object_schema,
+    reset_description,
 )
 from rua.telemetry.recorder import TraceRecorder
 from rua.telemetry.steps import StateFeature
@@ -63,7 +64,14 @@ if TYPE_CHECKING:
 
 VIDEO_FPS = 30
 
+
+def sim_tick(obs: Mapping[str, Any]) -> int | None:
+    """The bridge's tick of ``obs`` when the bridge keeps time running, else ``None``."""
+    return (obs.get("meta") or {}).get("tick")
+
+
 _DONE_REFUSAL = "you already called done. No more moves are accepted."
+_TRIES_OVER = "that was your last try. No more moves are accepted."
 
 
 class _SchemaTool(Tool):
@@ -109,8 +117,26 @@ class _Episode:
     origins: dict[str, NDArray[np.float64]] = field(default_factory=dict)
 
 
+@dataclass
+class Tries:
+    """An episode's tries: how many it gets and the grade of each one that has ended. The try in
+    progress counts as left."""
+
+    total: int
+    grades: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def left(self) -> int:
+        return self.total - len(self.grades)
+
+
 class DirectControl:
-    """Serve an embodiment's ``move`` tool over MCP on a ``robot`` capability."""
+    """Serve an embodiment's ``move`` tool over MCP on a ``robot`` capability.
+
+    With the setting ``tries`` above 1 it also serves ``reset``. A try is graded the
+    way the episode is: by ``task`` on the control's recording when it is set, else by the
+    endpoint's sim. An env whose task changes per episode sets ``control.task`` in its template.
+    """
 
     def __init__(
         self,
@@ -119,26 +145,39 @@ class DirectControl:
         settings: Mapping[str, Any] | None = None,
         robot: str = "robot",
         name: str = "control",
+        task: Task | None = None,
     ) -> None:
         self.embodiment = embodiment
         self.settings = read_settings(settings)
         self.robot = robot
         self.name = name
+        self.task = task
         self.timing = CallTiming()
+        self._endpoint: RobotEndpoint | None = None
         self._episode = _Episode()
-        self.recording = Recording()  # this episode's ticks, for grading outside the sim
+        self.tries = Tries(self.settings["tries"])
+        self.recording = Recording()  # this try's ticks, for grading outside the sim
         self._lock = asyncio.Lock()  # a slot takes one wire connection at a time
         self._serving: asyncio.Task[None] | None = None
         self._capability: Capability | None = None
         self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
+        self._trace_id: str | None = None  # this episode's trace, once known
         self._tick = 0
+        self._first_sim_tick = 0  # real time: the bridge's tick at the trace's opening scene
+        self.real_time = False  # the robot's contract says time runs while the agent thinks
         self._history: FrameHistory | None = None  # this episode's frames, by tick
         self._recording = asyncio.Lock()  # one tick is recorded (or the recorder closed) at a time
 
     def attach(self, endpoint: RobotEndpoint) -> DirectControl:
         """Register with a robotics endpoint, which owns serving and episode lifecycle."""
+        self._endpoint = endpoint
         endpoint.add_direct_control(self)
         return self
+
+    async def capabilities(self, robot: Capability) -> list[Capability]:
+        """Serve the tools; return what the env publishes beside the robot: their ``mcp``
+        capability."""
+        return [await self.start(robot)]
 
     async def start(self, robot: Capability) -> Capability:
         """Serve the tools; return their ``mcp`` capability."""
@@ -147,6 +186,7 @@ class DirectControl:
         self._robot = robot
         features: dict[str, dict[str, Any]] = robot.params["contract"]["features"]
         self._rate = float(robot.params["contract"]["control_rate"])
+        self.real_time = bool(robot.params["contract"].get("real_time"))
         self._obs_space = {n: f for n, f in features.items() if f["role"] == "observation"}
         self._recorded_space = {
             n: f for n, f in features.items() if f["role"] in ("observation", "privileged")
@@ -209,11 +249,42 @@ class DirectControl:
                 self._episode.origins[part.name] = np.array(measured[part.name])[list(rows)]
         return self._episode.origins
 
+    async def reset(self) -> None:
+        """Start a new episode at the endpoint's reset, and its trace telemetry when the trace is
+        known by then."""
+        self.begin_episode()
+        await self.open_recording()
+
     def begin_episode(self) -> None:
-        """Start a new episode: no commands, no frames, an empty recording."""
+        """Start a new episode: no tries graded, its first try, and the trace of the rollout that
+        reset it, when the env runs in the rollout's process."""
+        self.tries = Tries(self.settings["tries"])
+        self._trace_id = get_current_trace_id()
+        self.begin_try()
+
+    def begin_try(self) -> None:
+        """Start a try: no commands, no frames, an empty recording. The trace stays open."""
         self._episode = _Episode()
         self.recording = Recording()
         self._history = None
+
+    def closed(self) -> str | None:
+        """Why no move is accepted any more, or ``None`` while moves are."""
+        if self.recording.done_reason is not None:
+            return _DONE_REFUSAL
+        if self.tries.left == 0:
+            return _TRIES_OVER
+        return None
+
+    def result_extra(self) -> dict[str, Any]:
+        """What an episode result records about its tries: the score of each one graded by
+        ``reset``. Nothing when the episode has one try."""
+        if self.tries.total == 1:
+            return {}
+        return {
+            "tries": self.tries.total,
+            "try_scores": [graded.get("score") for graded in self.tries.grades],
+        }
 
     def _frame_offsets(self) -> list[int]:
         """The settings' frame offsets as tick counts. Two offsets must not share a tick."""
@@ -241,7 +312,9 @@ class DirectControl:
         tools: list[Tool] = [
             _SchemaTool(
                 name="move",
-                description=describe(self._spec, self.settings, cameras=self.camera_text),
+                description=describe(
+                    self._spec, self.settings, cameras=self.camera_text, real_time=self.real_time
+                ),
                 parameters=move_schema(self._spec, self.settings),
                 fn=self._move,
                 refuse=self._refuse,
@@ -256,34 +329,76 @@ class DirectControl:
                     fn=self._done,
                 )
             )
-        if self.settings["hindsight"]:
+        if self.tries.total > 1:
             tools.append(
                 _SchemaTool(
-                    name="hindsight",
-                    description=HINDSIGHT_DESCRIPTION,
-                    parameters=hindsight_schema(),
-                    fn=self._hindsight,
+                    name="reset",
+                    description=reset_description(self.tries.total),
+                    parameters=object_schema({}),
+                    fn=self._reset,
                 )
             )
         return tools
+
+    async def _reset(self) -> Content:
+        """Grade the try in progress, then reset the sim for the next try unless it was the last."""
+        await self.open_recording()
+        if (reason := self.closed()) is not None:
+            refusal = {"status": "refused", "reason": reason}
+            return [TextContent(type="text", text=json.dumps(refusal))]
+        if self._endpoint is None:
+            raise ToolError("reset needs the control attached to a robot endpoint")
+        async with self._lock:
+            graded = (
+                grade(self.task, self.recording)
+                if self.task is not None
+                else await self._endpoint.grade()
+            )
+            self.tries.grades.append(graded)
+            body: dict[str, Any] = {"try": len(self.tries.grades), "score": graded.get("score")}
+            if "success" in graded:
+                body["success"] = graded["success"]
+            body["tries_left"] = self.tries.left
+            if self.tries.left == 0:
+                body["reason"] = _TRIES_OVER
+                return [TextContent(type="text", text=json.dumps(body))]
+            perturb = {"perturb": self.tries.total - self.tries.left + 1}
+            await self._endpoint.retry(**(perturb if self.settings["try_perturb"] else {}))
+            self.begin_try()
+            client = await RobotClient.connect(self._robot)
+            try:
+                obs = await client.get_observation(privileged=True)
+            finally:
+                await client.close()
+            await self._record(obs)
+        measured = self.embodiment.measure(obs["data"])
+        frames = [Frame(camera, 0.0, pixels) for camera, pixels in self._cameras_of(obs).items()]
+        reply = render(
+            Outcome("completed", 0, 0.0),
+            measured,
+            self.embodiment.report(obs["data"]),
+            frames,
+            self._spec,
+            rotation=self.settings["rotation"],
+            origins=self.origins(measured),
+        )
+        scene = json.loads(reply[0].text)  # type: ignore[union-attr]
+        body.update({name: scene[name] for name in ("parts", "state") if name in scene})
+        return [TextContent(type="text", text=json.dumps(body)), *reply[1:]]
 
     async def _done(self, reason: str) -> Content:
         await self.open_recording()
         self.recording.done_reason = reason
         return [TextContent(type="text", text="Done. No more moves are accepted.")]
 
-    async def _hindsight(self, difficult: str, did_not_work: str) -> Content:
-        await self.open_recording()
-        self.recording.hindsight = f"difficult: {difficult}\ndid not work: {did_not_work}"
-        return [TextContent(type="text", text="Noted.")]
-
     async def open_recording(self) -> None:
         """Open the episode's trace telemetry at the scene as it is now, if it is not open.
 
-        Every tool opens it on its first call, so a trace records the scene the agent first acted
-        on even when no move ever plays.
+        The endpoint opens it at reset when the episode's trace is known by then. Otherwise every
+        tool opens it on its first call, which carries the trace, so a trace records the scene
+        the agent first acted on even when no move ever plays.
         """
-        if self._recorder is not None or get_mcp_trace_id() is None:
+        if self._recorder is not None or self._trace() is None:
             return
         async with self._lock:
             client = await RobotClient.connect(self._robot)
@@ -318,7 +433,7 @@ class DirectControl:
                 obs = await client.get_observation(privileged=True)
                 wire += time.perf_counter() - mark
                 await self._open_recording(obs)
-                first_tick = self._tick - 1
+                first_tick = self.trace_tick_of(obs)
                 history = self._history
                 if history is None:
                     history = self._history = FrameHistory(self._offsets)
@@ -445,11 +560,18 @@ class DirectControl:
                 started_at=started_at,
             )
 
+    def trace_tick_of(self, obs: dict[str, Any]) -> int:
+        """The trace tick a request observed at its start: the latest one recorded, or the
+        bridge's when time ran on since."""
+        tick = sim_tick(obs)
+        return self._tick - 1 if tick is None else tick - self._first_sim_tick
+
     def _tick_recorded(self, obs: dict[str, Any]) -> None:
         data = obs["data"]
+        tick = sim_tick(obs)
         self.recording.ticks.append(
             Tick(
-                (len(self.recording.ticks) + 1) / self._rate,
+                (len(self.recording.ticks) + 1 if tick is None else tick) / self._rate,
                 {name: np.array(data[name]) for name in self._state_names if name in data},
                 {name: np.array(data[name]) for name in self._hidden if name in data},
             )
@@ -470,8 +592,8 @@ class DirectControl:
         ticks (counted from 1) nearest the observed keyframes' times."""
         nothing = np.zeros((0, 0))
         idle = Outcome("completed", 0, 0.0)
-        if self.recording.done_reason is not None:
-            return Outcome("refused", 0, 0.0, _DONE_REFUSAL), nothing, None, frozenset()
+        if (closed := self.closed()) is not None:
+            return Outcome("refused", 0, 0.0, closed), nothing, None, frozenset()
         if invalid is not None:
             return Outcome("refused", 0, 0.0, invalid), nothing, None, frozenset()
         if obs["terminated"]:
@@ -511,9 +633,30 @@ class DirectControl:
         )
         return planned, np.asarray(rows), curve.poses, wanted
 
+    def _trace(self) -> str | None:
+        """The episode's trace: the one reset saw, else the first one a tool call carries."""
+        if self._trace_id is None:
+            self._trace_id = get_mcp_trace_id()
+        return self._trace_id
+
+    def task_prompt(self, prompt: str) -> str:
+        """The prompt the endpoint's ``reset`` returns. The overview states the agent's turn cap,
+        which the env does not know, so the prompt is unchanged."""
+        return prompt
+
+    async def record_images(self, images: Mapping[str, bytes]) -> None:
+        """Put PNG images the agent was shown in the trace, by name, at the latest tick."""
+        if (recorder := self._recorder) is None or not images:
+            return
+        async with self._recording:
+            if recorder is self._recorder:
+                tick = max(0, self._tick - 1)
+                await asyncio.to_thread(recorder.record_images, images, tick=tick)
+
     async def _open_recording(self, obs: dict[str, Any]) -> None:
-        if self._recorder is None and (trace_id := get_mcp_trace_id()) is not None:
+        if self._recorder is None and (trace_id := self._trace()) is not None:
             self._tick = 0
+            self._first_sim_tick = sim_tick(obs) or 0
             self._recorder = TraceRecorder(
                 trace_id=trace_id,
                 fps=max(1, round(self._rate)),
@@ -533,6 +676,9 @@ class DirectControl:
     async def _record_tick(self, recorder: TraceRecorder, obs: dict[str, Any]) -> None:
         async with self._recording:
             if recorder is self._recorder:  # the episode may have ended while waiting
+                if (tick := sim_tick(obs)) is not None:
+                    # Real time: ticks played while no one observed still pass on the trace.
+                    self._tick = tick - self._first_sim_tick
                 measured = self._measured_state(obs)
                 # Off the loop: an encoder that keeps every frame blocks while its queue drains.
                 await asyncio.to_thread(

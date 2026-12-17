@@ -4,7 +4,7 @@ description: "Reference for Direct Control standard v0.2: the move tool, spaces,
 icon: "hand-pointer"
 ---
 
-**Direct Control** is the standard that serves a robot's action space to an agent as one move tool. The idea is in [Direct Control](/interfaces/direct-control), and the setup is in the [guide](/guides/direct-control).
+**Direct Control** is the standard that serves a robot's action space to an agent as one move tool. The idea is in [Direct Control](/interfaces/direct-control), and the setup is in the [Interfaces guide](/guides/interfaces).
 
 ## Tools
 
@@ -26,7 +26,7 @@ icon: "hand-pointer"
 | Other tool | Effect |
 |------------|--------|
 | `done` | Ends the agent's moves: a later `move` is refused. It takes `reason` and is served only when notes are on. |
-| `hindsight` | Served only when `hindsight` is on. It asks what was hard and what did not work. |
+| `reset` | Served only when the `tries` setting is above 1. Grades the try in progress and, if tries are left, resets the sim to the episode's start for the next one. See [Iterative improvement](/reference/iterative-improvement). |
 
 A part or dimension a keyframe leaves out holds, and so does one set to null. A position part the whole call leaves out keeps its last command, not the measured value, so a closed hand stays closed and an arm that sags under load does not drift down call by call. A `base_vel` part left out keeps its last commanded velocity. All parts share one clock.
 
@@ -37,7 +37,7 @@ A part or dimension a keyframe leaves out holds, and so does one set to null. A 
 | Angles | Degrees. An absolute part's orientation is given in the `rotation` setting's format (see [Settings](#settings)), always in the part's own canonical frame, so the same call means the same pose on every robot. The part turns along the shortest arc between keyframe orientations. |
 | `grip` | 0 open to 1 closed |
 
-`t` is seconds from the start of the call, above 0 and increasing. Position parts follow one smooth curve through every keyframe that rests only at the last. A `base_vel` part ramps linearly instead and holds its last keyframe's velocity after the call ends, so command 0 to stop.
+`t` is seconds from the start of the call, above 0 and increasing. Position parts move in a straight line at a steady speed from each keyframe to the next and come to rest only at the last. A `base_vel` part ramps linearly instead and holds its last keyframe's velocity after the call ends, so command 0 to stop.
 
 ## Replies and vetoes
 
@@ -60,7 +60,7 @@ A veto for a hand path that cannot be followed adds a `blocked` object, when the
 | Case | Result |
 |------|--------|
 | Bad call: an unknown part or dimension, a value outside the schema's range, a missing or non-increasing `t`, more than `max_keyframes` keyframes | Refused with a JSON reply and the camera frames, not a tool error. Nothing plays and the robot holds. The reason names the part and keyframe. |
-| A call after `done` | Refused: no more moves are accepted. |
+| A call after `done`, or after the last try was graded | Refused: no more moves are accepted. |
 | Joint limit, self-collision, one arm hitting another, unreachable pose, or speed or acceleration limit broken anywhere on the curve | Vetoed before it plays, with the reason. The embodiment decides which of these it can check. A speed or acceleration veto names the part, keyframe and limit and gives the minimum feasible time. |
 | A contract arm's controller limit | Vetoed when a row would leave the controller's declared limits. There is no minimum time. |
 | A contract arm that reads past a limit | Played, with the rows clipped into the declared limits, so a call can move it back inside. |
@@ -71,7 +71,7 @@ The speed check runs on the whole curve, not on the average speed between keyfra
 
 ## Robot specs
 
-A `RobotSpec` lists each part's dimensions with a range and limits. A position dimension needs `max_speed`, and its `max_accel` is optional. A grip dimension may leave `max_speed` unlimited. A spec may carry a `name`, which the system prompt uses to name the robot. A `base_vel` dimension needs `max_accel`, and its range caps the speed.
+A `RobotSpec` lists each part's dimensions with a range and limits. A position dimension needs `max_speed`, and its `max_accel` is optional: a move changes speed at each keyframe, so only Code Control's `robot.step` checks it. A grip dimension may leave `max_speed` unlimited. A spec may carry a `name`, which the overview uses to name the robot. A `base_vel` dimension needs `max_accel`, and its range caps the speed.
 
 A part's hand position (`x`, `y`, `z`) or base velocity (`vx`, `vy`, `vz`) is one group, and its `roll`, `pitch`, `yaw` are another. A group's members share one `max_speed` and one `max_accel`, and the limit caps the norm. Joints are limited one by one. A grip is never vetoed for speed, since its jaws move at their own rate: its `max_speed` may be left unlimited, and a call that closes it quickly plays.
 
@@ -146,7 +146,7 @@ The follower is a NumPy rewrite of the differential IK formulation in [mink](htt
 
 ## Grading
 
-`DirectControl.recording` holds the episode's played ticks, each with its state and the env's `privileged` state, and the `done_reason` and `hindsight` the agent gave. An env template grades it outside the sim:
+`DirectControl.recording` holds the episode's played ticks, each with its state and the env's `privileged` state, and the `done_reason` the agent gave. An env template grades it outside the sim:
 
 ```python
 from rua.direct import Task, grade
@@ -157,7 +157,11 @@ LIFT = Task("Lift the cube 5 cm.", last_above_first("privileged/cube_pos", index
 yield grade(LIFT, control.recording)
 ```
 
-`grade` returns `score` (1.0 or 0.0), `success`, the `measure`, and the agent's `done_reason` and `hindsight`, kept beside the measure so a review can check one against the other.
+`grade` returns `score` (1.0 or 0.0), `success`, the `measure`, and the agent's `done_reason`, kept beside the measure so a review can check one against the other.
+
+## Tries
+
+With the `tries` setting above 1, the agent gets several tries at the episode and the `reset` tool, which grades the try in progress and resets the sim to the episode's start. The episode's grade is the score of the try in progress when it ends, not the best try's. The settings, the reply, the scores and the recording across tries are in [Iterative improvement](/reference/iterative-improvement).
 
 ## Settings
 
@@ -171,16 +175,18 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | Setting | Default |
 |------|---------|
 | `rotation` | `offsets` by default: roll, pitch and yaw as a rotation about the fixed base axes applied to the orientation the part had when the episode began. `euler`: roll, pitch and yaw about the fixed base axes X, Y, then Z, in the part's canonical frame, or in the embodiment's own frame when the part declares no axes. `axes`: one `{x, y, z}` direction per named axis of the part, absolute in the base frame; the second is projected perpendicular to the first, and a call is refused when it is more than 10 degrees from perpendicular. A part's canonical frame is set by its two named, perpendicular `Axis` declarations: at roll = pitch = yaw = 0 the first axis points along +x and the second along +y. `offsets` and `euler` need no declared axes. `axes` does: a part that takes an absolute orientation but declares none is refused under `rotation=axes`, when the agent is created and when `DirectControl` starts, with the remedy named. Applies to absolute (`ee_abs`) parts only. |
-| `gimbal_note` | On. The frames text of the `move` description and the system prompt includes a paragraph that explains gimbal lock: near pitch of +90 or -90 degrees roll and yaw turn the hand about the same axis, so the readback may show other roll and yaw numbers than were sent; trust the reply's gap and the images, keep sending the angles meant, and turn the wrist by changing one's own roll or yaw. Applies to the `euler` and `offsets` formats; `axes` has no angles to lock and never carries it. |
+| `gimbal_note` | On. The frames text of the `move` description and the overview includes a paragraph that explains gimbal lock: near pitch of +90 or -90 degrees roll and yaw turn the hand about the same axis, so the readback may show other roll and yaw numbers than were sent; trust the reply's gap and the images, keep sending the angles meant, and turn the wrist by changing one's own roll or yaw. Applies to the `euler` and `offsets` formats; `axes` has no angles to lock and never carries it. |
 | `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
+| `overview_placement` | `user`: the overview is the start of the first user message, `overview + "\n\n" + task prompt`, and the agent sends no system prompt. `RUA_DC_OVERVIEW_PLACEMENT=system` sends the overview as the system prompt instead, with the task prompt as the first user message, as before. The overview text is the same either way. Read by `create_direct_agent` and `create_code_agent`, and by `CodeControl`, whose `reset` prompt then leaves the overview out. |
 | `frame_history` | `(0,)`: each camera now only. `RUA_DC_FRAME_HISTORY=-14,-7,0` also shows each camera 14 and 7 control steps ago, oldest first. `frame_unit` is `steps`, or `seconds`. |
 | `observe` | Off. When on, a keyframe can take `observe: true`, and the reply shows every camera at that keyframe's `t`. At most 5 keyframes of a call may observe. |
 | `max_call_s` | 10 s |
 | `max_keyframes` | 10 |
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |
-| `hindsight` | Off. When on, a `hindsight` tool is served. |
 | `describe_cameras` | On. The `move` description says once where each camera is, from each camera's [`camera`](/reference/contract#camera-placement) contract field. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
+| `tries` | 1. Above 1, the agent gets that many tries and the `reset` tool; see [Iterative improvement](/reference/iterative-improvement). |
+| `try_perturb` | Off. When on, each reset passes `perturb=<try number>` to the sim's reset, for an env that varies its start mildly; see [Iterative improvement](/reference/iterative-improvement#turning-it-on). |
 
 An episode has no limit of rua's own. If a benchmark's standard implementation has a time limit, the environment states it in the task prompt.
 
@@ -194,7 +200,7 @@ create_direct_agent(
 ) -> GatewayAgent
 ```
 
-Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Direct Control's system prompt. `spec` comes from `embodiment.spec()`. The prompt gives the number of calls, `max_turns`, and names no time limit. It describes each part by how its numbers are commanded, so it follows the robot's spec.
+Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Direct Control's overview. By default the agent has no system prompt: its first user message is the overview, a blank line (`rua.direct.OVERVIEW_SEPARATOR`, `"\n\n"`) and the task prompt, joined unchanged by `rua.direct.fuse_prompt`. The `overview_placement` setting `system` sends the overview as the system prompt instead and leaves the task prompt alone. `spec` comes from `embodiment.spec()`. The overview gives the number of calls, `max_turns`, and names no time limit. It describes each part by how its numbers are commanded, so it follows the robot's spec.
 
 | Parameter | Description |
 |-----------|-------------|
@@ -204,4 +210,4 @@ Builds a HUD gateway agent, which needs `HUD_API_KEY`, with Direct Control's sys
 | `image_turns` | The images of the most recent turns that stay in the model's context. Older images become a text stub. Default 10, capped at 100 images. `None` keeps every image. |
 | `kwargs` | Go to `hud.agents.create_agent`. |
 
-`image_turns` works with Claude agents only today. Any other agent type raises a `ValueError` unless `image_turns` is `None`.
+`image_turns` works with Claude and `openai_compatible` agents. An `openai_compatible` agent sends every camera of a reply and keeps the images of the `image_turns` most recent replies. Any other agent type raises a `ValueError` unless `image_turns` is `None`.

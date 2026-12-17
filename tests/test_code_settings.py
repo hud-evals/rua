@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings, sandbox
+from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings
 from rua.code.agent import overview as code_overview
 from rua.direct import SETTINGS, overview
 from rua.direct.rotation import GIMBAL_LOCK
 
-from .code_rig import CodeWorld, cell, code_env, replies
+from .code_rig import CodeWorld, cell, code_env, replies, workspace_file
 from .cube_sim import cube_embodiment
 
 if TYPE_CHECKING:
@@ -23,9 +23,8 @@ if TYPE_CHECKING:
 def test_the_defaults_are_the_plans() -> None:
     assert read_code_settings({}, {}) == {
         **SETTINGS,
-        "sandbox": "auto",
-        "sandbox_memory_mb": 4096,
-        "sandbox_file_mb": 1024,
+        "memory_mb": 4096,
+        "file_mb": 1024,
         "cell_timeout_s": 300.0,
         "output_chars": 20000,
         "max_images_per_cell": 8,
@@ -48,30 +47,31 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
         {
             "RUA_CC_CELL_TIMEOUT_S": "90",
             "RUA_CC_OUTPUT_CHARS": "5000",
-            "RUA_CC_SANDBOX": "none",
-            "RUA_DC_HINDSIGHT": "1",
+            "RUA_CC_FILE_MB": "64",
+            "RUA_DC_SETTLE": "1",
             "RUA_CP_CELL_TIMEOUT_S": "1",
         },
     )
 
     assert settings["cell_timeout_s"] == 90.0
     assert settings["output_chars"] == 5000
-    assert settings["sandbox"] == "none"
-    assert settings["hindsight"] is True
+    assert settings["file_mb"] == 64
+    assert settings["settle"] is True
 
 
 def test_an_override_wins_over_its_variable_and_an_unknown_name_is_refused() -> None:
-    assert read_code_settings({"sandbox": "none"}, {"RUA_CC_SANDBOX": "bwrap"})["sandbox"] == "none"
-    with pytest.raises(ValueError, match="unknown setting 'sandboxx'"):
-        read_code_settings({"sandboxx": "none"}, {})
-    with pytest.raises(ValueError, match="RUA_CC_SANDBOXX is not a setting"):
-        read_code_settings({}, {"RUA_CC_SANDBOXX": "none"})
+    chosen = read_code_settings({"output_chars": 10}, {"RUA_CC_OUTPUT_CHARS": "20"})
+    assert chosen["output_chars"] == 10
+    with pytest.raises(ValueError, match="unknown setting 'sandbox'"):
+        read_code_settings({"sandbox": "none"}, {})
+    with pytest.raises(ValueError, match="RUA_CC_SANDBOX is not a setting"):
+        read_code_settings({}, {"RUA_CC_SANDBOX": "none"})
 
 
 @pytest.mark.parametrize(
     ("variable", "value", "message"),
     [
-        ("RUA_CC_SANDBOX", "docker", r"RUA_CC_SANDBOX='docker'"),
+        ("RUA_CC_MEMORY_MB", "lots", r"RUA_CC_MEMORY_MB='lots'"),
         ("RUA_CC_CELL_TIMEOUT_S", "0", r"setting 'cell_timeout_s' must be positive, got 0.0"),
         ("RUA_CC_OUTPUT_CHARS", "many", r"RUA_CC_OUTPUT_CHARS='many'"),
     ],
@@ -88,11 +88,6 @@ def test_code_control_refuses_observed_moments_it_cannot_show() -> None:
         CodeControl(cube_embodiment(), settings={"observe": True})
 
 
-def test_none_always_runs_as_none_and_auto_runs_as_what_resolves() -> None:
-    assert CodeControl(cube_embodiment(), settings={"sandbox": "none"}).sandbox_mode == "none"
-    assert CodeControl(cube_embodiment()).sandbox_mode == sandbox.resolve("auto")
-
-
 def test_core_serves_three_requests_and_the_manual_has_its_basics() -> None:
     assert {"spec", "observe", "move"} <= set(REQUESTS)
     manual = manual_text(read_code_settings({}, {}))
@@ -105,29 +100,22 @@ def test_the_prompt_names_the_tools_and_the_spec_and_no_budget() -> None:
     text = code_overview(read_code_settings({}, {}), spec)
 
     assert "- arm (ee_abs, base frame): x [-0.6, 0.6] m" in text
-    assert "`python`" in text and "`done`" in text and "`MANUAL.md`" in text
-    assert "`hindsight`" not in text
-    assert "`hindsight`" in code_overview(read_code_settings({"hindsight": True}, {}), spec)
+    assert "`rua cell file.py`" in text and "`done`" in text and "`MANUAL.md`" in text
     assert "`done`" not in code_overview(read_code_settings({"notes": False}, {}), spec)
     assert not re.search(
-        r"budget|\bturns?\b|remaining|time limit|simulated|wait",
+        r"budget|\bturns?\b(?! along)|calls in this episode|remaining|time limit|simulated|wait",
         text.replace(GIMBAL_LOCK, ""),
         re.I,
     )
     assert overview(SETTINGS, spec, max_turns=5) != text
 
 
-async def test_notes_follow_the_direct_control_setting(world: CodeWorld, tmp_path: Path) -> None:
-    async with code_env(world, tmp_path) as run:
+async def test_done_follows_the_notes_setting_and_cells_run_without_it(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    async with code_env(world, tmp_path, settings={"notes": False}) as run:
         agent, _ = await run(cell("1"))
-    assert "note" in agent.schemas["python"]["properties"]
-
-    (tmp_path / "b").mkdir()
-    quiet = {"notes": False}
-    async with code_env(CodeWorld(), tmp_path / "b", settings=quiet) as run:
-        agent, _ = await run(("python", {"code": "1"}))
-    assert "note" not in agent.schemas["python"]["properties"]
-    assert agent.tools == {"python", "view_image"}
+    assert agent.tools == set()
     assert replies(agent)[0].text == "Out: 1"
 
 
@@ -157,3 +145,27 @@ async def test_robot_spec_parts_name_the_arrows_under_the_axes_format(
         agent, _ = await run(cell(code))
 
     assert json.loads(replies(agent)[0].text) == ["x", "y", "z", "fingers", "jaw"]
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [{}, {"step": True}, {"hybrid": True}, {"step": True, "hybrid": True}, {"preview": False}],
+    ids=["core", "step", "hybrid", "step and hybrid", "no preview"],
+)
+async def test_the_tools_prompt_manual_and_kernel_serve_the_same_features(
+    world: CodeWorld, tmp_path: Path, switches: dict[str, bool]
+) -> None:
+    settings = read_code_settings({**switches, "rotation": "euler"}, {})
+    names = "[name for name in ('step', 'preview') if hasattr(robot, name)]"
+    async with code_env(world, tmp_path, settings=settings) as run:
+        agent, _ = await run(cell(names))
+        manual = workspace_file(world, "MANUAL.md").read_text()
+
+    prompt = code_overview(settings, cube_embodiment().spec())
+    on = {name for name in ("step", "preview") if settings[name]}
+    assert agent.tools == {"done"} | ({"move"} if settings["hybrid"] else set())
+    assert manual == manual_text(settings)
+    assert replies(agent)[0].text == f"Out: {[n for n in ('step', 'preview') if n in on]}"
+    for name in ("step", "preview"):
+        assert (f"robot.{name}(" in prompt) == (name in on)
+    assert ("tool `move`" in prompt) == settings["hybrid"]

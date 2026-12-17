@@ -46,7 +46,7 @@ async def test_the_default_tools_are_move_and_done(world: World, tmp_path: Path)
     ("settings", "tools", "note"),
     [
         (read_settings(dict(notes=False)), {"move"}, False),
-        (read_settings(dict(hindsight=True)), {"move", "done", "hindsight"}, True),
+        (read_settings(dict(notes=True)), {"move", "done"}, True),
     ],
 )
 async def test_each_setting_adds_or_drops_its_tools_and_the_note(
@@ -378,7 +378,7 @@ async def test_a_part_without_axes_turns_and_reads_back_under_offsets_and_euler(
     agent, _ = await drive(
         world,
         tmp_path,
-        move({"t": 2.0, "arm": {"yaw": 60, "roll": 30}}),
+        move({"t": 2.0, "arm": {"yaw": 60, "roll": 30}}, {"t": 2.5}),
         settings=read_settings({"rotation": rotation}),
         axes=False,
     )
@@ -400,7 +400,7 @@ async def test_the_axes_format_names_the_parts_arrows_in_the_tool_and_plays_them
     agent, _ = await drive(
         world,
         tmp_path,
-        move({"t": 2.0, "arm": {"fingers": down, "jaw": sideways}}),
+        move({"t": 2.0, "arm": {"fingers": down, "jaw": sideways}}, {"t": 2.5}),
         settings={"rotation": "axes"},
     )
 

@@ -60,6 +60,8 @@ def _bridge_init_kwargs(bridge: RobotBridge) -> dict[str, Any]:
         state["metadata"] = bridge.metadata
     if bridge.num_envs != 1:
         state["num_envs"] = bridge.num_envs
+    if bridge.real_time:
+        state["real_time"] = True
     if state:
         out[HUD_STATE] = state
     return out
@@ -225,7 +227,7 @@ class RobotEndpoint:
                     f"direct control needs robot capability {control.robot!r}; "
                     f"available: {[capability.name for capability in capabilities]}"
                 )
-            capabilities.append(await control.start(robot))
+            capabilities += await control.capabilities(robot)
         return capabilities
 
     async def reset(self, **task_args: Any) -> dict[str, Any]:
@@ -250,7 +252,8 @@ class RobotEndpoint:
                 self._claims[session_id] = token
             await self._end_direct_episodes()
             for control in self._direct_controls:
-                control.begin_episode()
+                await control.reset()
+                ep["prompt"] = control.task_prompt(ep["prompt"])
             return ep
 
     async def result(self, *, token: str | None = None, **extra: Any) -> dict[str, Any]:
@@ -269,6 +272,15 @@ class RobotEndpoint:
             flush=True,
         )
         return res
+
+    async def grade(self, *, token: str | None = None) -> dict[str, Any]:
+        """This slot's score dict so far, as ``result`` would give it, without freeing the slot."""
+        return await self._call("grade", {"token": token})
+
+    async def retry(self, *, token: str | None = None, **options: Any) -> dict[str, Any]:
+        """Reset the sim to this episode's start: the bridge's ``reset`` again with the episode's
+        own task args, plus ``options``. The slot stays claimed; returns ``{"prompt"}``."""
+        return await self._call("retry", {"token": token, **options})
 
     async def release_claim(self) -> None:
         """Free this session's slot if ``result`` never ran (cancel / bye / drop)."""

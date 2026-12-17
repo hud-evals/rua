@@ -22,7 +22,7 @@ icon: "circle-question"
   </Accordion>
 
   <Accordion title="Can I use a vision-language-action model (VLA)?">
-    rua does not run robot policies. It serves a robot to a language model as tools, through [direct control](/guides/direct-control). A VLA reached through its provider's SDK is a tool the language model can call. rua does not wrap a provider yet, so such a tool is code you write in the environment.
+    rua does not run robot policies. It serves a robot to a language model as tools, through an [interface](/guides/interfaces) such as Direct Control. A VLA reached through its provider's SDK is a tool the language model can call. rua does not wrap a provider yet, so such a tool is code you write in the environment.
   </Accordion>
 
   <Accordion title="What is the RuntimeWarning from runpy when a sim starts?">
@@ -34,7 +34,7 @@ icon: "circle-question"
   </Accordion>
 
   <Accordion title="Can I run create_direct_agent with the hud eval CLI?">
-    No. `hud eval` builds only its built-in agent types, so it does not use rua's system prompt. Run the agent from Python with `hud.eval.run.rollout` or `Taskset.run`, as in the [quickstart](/start/quickstart).
+    No. `hud eval` builds only its built-in agent types, so it does not use rua's overview. Run the agent from Python with `hud.eval.run.rollout` or `Taskset.run`, as in the [quickstart](/start/quickstart). With Code Control, the `prompt` that `reset` returns starts with the overview, so an env that passes it on gives the overview to an agent that `hud eval` runs.
   </Accordion>
 
   <Accordion title="Why does my vectorized taskset run several sims?">

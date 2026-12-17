@@ -1,0 +1,130 @@
+---
+title: "Iterative improvement"
+description: "Reference for tries: several attempts at one episode, the reset tool that grades each one, and which score counts."
+icon: "rotate-right"
+---
+
+An agent that fails a task usually sees why: the cube slipped, the arm stopped short. **Iterative improvement** lets it use that. The episode gets several **tries**, each an attempt from the episode's start, and the agent ends one with the `reset` tool, reads its score and starts the next. It works the same way under [Direct Control](/reference/direct-control) and [Code Control](/reference/code-control).
+
+<Info>
+Each `reset` grades the try in progress and puts the scene back as it was at the episode's start. The episode's score is the score of the try in progress when the episode ends, never the best try's.
+</Info>
+
+## How a reset works
+
+<Frame caption="One reset: grade the try, then reset the sim and reply, or stop after the last try.">
+  <img className="block dark:hidden" src="/images/sketch/figures/tries-loop-light.svg" alt="The agent calls reset, which grades the try. If tries are left, the sim resets with the episode's task args and the reply carries the score, tries_left and the reset scene back to the agent for its next try. After the last try, later moves are refused." />
+  <img className="hidden dark:block" src="/images/sketch/figures/tries-loop-dark.svg" alt="The agent calls reset, which grades the try. If tries are left, the sim resets with the episode's task args and the reply carries the score, tries_left and the reset scene back to the agent for its next try. After the last try, later moves are refused." />
+</Frame>
+
+`reset` takes no arguments. A call:
+
+1. **Grades the try** the way the episode is graded: by the control's `task` on this try's recording when it has one, else by the sim's `result`.
+2. **Resets the sim**, if tries are left: the bridge's own `reset` again, with the episode's task args, on the same slot. A seeded episode replays its seed, so each try starts from the same scene. The bridge's reward and success restart too.
+3. **Replies** with the try's grade and the reset scene: each part's readback, the state report and one image from each camera.
+
+The last try's call grades it and resets nothing. After it, every move and every `reset` is refused.
+
+## Turning it on
+
+Two interface settings control tries. They resolve like every [Direct Control setting](/reference/direct-control#settings): the value in `settings=`, else the variable, else the default.
+
+| Setting | Variable | Default | |
+|---|---|---|---|
+| `tries` | `RUA_DC_TRIES` | 1 | How many tries the episode gets: an integer, at least 1. Below 1 raises a `ValueError`. At 1 there is no `reset` tool. |
+| `try_perturb` | `RUA_DC_TRY_PERTURB` | Off | Each reset also passes `perturb=<try number>` (2 for the second try, and so on) to the sim's reset. A `GymBridge` hands it to the env's `reset` in `options`; what it changes, such as a small offset of the start, is the env's choice. |
+
+<AccordionGroup>
+  <Accordion title="Direct Control" icon="hand-pointer">
+    Set `tries`, and optionally `try_perturb`, on `DirectControl` and on `create_direct_agent`:
+
+    ```python
+    control = DirectControl(embodiment, settings={"tries": 3}, task=task).attach(sim)
+    agent = create_direct_agent(model, spec=spec, cameras=1, max_turns=40, settings={"tries": 3})
+    ```
+
+    Or set the variables, which reach both:
+
+    ```bash
+    RUA_DC_TRIES=3 RUA_DC_TRY_PERTURB=1 hud serve env.py
+    ```
+
+    The agent gets the `reset` tool beside `move`.
+  </Accordion>
+
+  <Accordion title="Code Control" icon="code">
+    Code Control reads the same two settings, from the same `RUA_DC_` variables, not `RUA_CC_` ones. Set them on `CodeControl` and pass its settings to `create_code_agent`:
+
+    ```python
+    control = CodeControl(embodiment, settings={"tries": 3}, task=task).attach(sim)
+    agent = create_code_agent(model, spec=spec, settings=control.code, max_turns=40)
+    ```
+
+    Or set the variables, which reach both:
+
+    ```bash
+    RUA_DC_TRIES=3 RUA_DC_TRY_PERTURB=1 hud serve env.py
+    ```
+
+    The agent gets the `reset` tool beside `done`.
+  </Accordion>
+</AccordionGroup>
+
+The overview from `create_direct_agent` or `create_code_agent` tells the agent how many tries it has, so give the agent the same value as the control. The variable reaches both.
+
+Tries have three limits:
+
+- **A single-env bridge.** A lockstep batch shares one reset, so on a batch `reset` raises.
+- **One tick budget.** A `max_ticks` cap counts the whole episode, every try together.
+- **No reset after the end.** `reset` is refused after `done` and after the last try.
+
+## The reply
+
+```json
+{"try": 1, "score": 0.0, "success": false, "tries_left": 2, "parts": {"arm": {"frame": "base", "pose": {"x": 0.3, "y": 0.0, "z": 0.12, "roll": -180.0, "pitch": 0.0, "yaw": 0.0}}, "gripper": {"grip": 0.0}}}
+```
+
+| Field | |
+|---|---|
+| `try` | The number of the try just graded, from 1. |
+| `score` | Its score, from 0 to 1. |
+| `success` | Its success, when the grade has one. |
+| `tries_left` | Tries still to play, counting the one that starts now. 0 after the last try. |
+| `reason` | Only after the last try: `that was your last try. No more moves are accepted.` |
+| `parts`, `state` | The reset scene, as a `move` reply gives them. Absent after the last try. |
+
+A refused `reset` replies `{"status": "refused", "reason": ...}`.
+
+## Scores and recording across tries
+
+<Frame caption="Three tries: each is graded on its own ticks, the trace runs through all of them, and the episode keeps the last try's score.">
+  <img className="block dark:hidden" src="/images/sketch/figures/tries-timeline-light.svg" alt="A timeline of three tries split by two resets that score 0.0 and 1.0. The recording holds each try's ticks separately, one trace with one video per camera runs across all three with a cut at each reset, and the episode grade is try 3's score, not the best." />
+  <img className="hidden dark:block" src="/images/sketch/figures/tries-timeline-dark.svg" alt="A timeline of three tries split by two resets that score 0.0 and 1.0. The recording holds each try's ticks separately, one trace with one video per camera runs across all three with a cut at each reset, and the episode grade is try 3's score, not the best." />
+</Frame>
+
+### Which score counts
+
+The episode's grade is the template's usual one, taken when the episode ends. That makes it the score of the try in progress then: the last try's after the last `reset`, or the current try's when the agent ends earlier, with `done` or at its turn cap. It is never the best try's or the average.
+
+`control.result_extra()` gives `tries` and `try_scores`, the score of each try `reset` graded, in order. Merge it into the grade the template yields to put them in the trace:
+
+```python
+yield {**grade(task, control.recording), **control.result_extra()}
+```
+
+With one try, `result_extra()` adds neither.
+
+### Recording and video
+
+A reset starts a new try, not a new episode, so the episode keeps one trace.
+
+- **The trace stays open.** Its tick count keeps counting and the reset scene is recorded as the next tick, so each camera's video plays the tries back to back, with a cut where the scene returns to the start. Images a Code Control cell shows go to the same trace. The trace closes when the episode ends.
+- **The recording is per try.** `control.recording`, the ticks a `task` grades, starts empty at each reset, so each try is graded on its own ticks only.
+
+## Direct Control and Code Control
+
+The settings, the tool and its reply are the same under both. Under Code Control:
+
+- `reset` is a tool beside `done`, not a call in the robot client. It takes its turn with the robot's other requests, after a call already playing.
+- The kernel, its namespace and the workspace files stay across tries, and the overview tells the agent so. Learned depth's cache is cleared.
+- After the last try, `robot.move` and `robot.step` raise `robot.Refused`.

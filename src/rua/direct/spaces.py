@@ -81,7 +81,8 @@ SPACES: dict[SpaceKind, SpaceRule] = {
 class Dim:
     """One commandable dimension. Angles are radians here and degrees only at the tool boundary.
 
-    A position dimension needs ``max_speed``; its ``max_accel`` is optional. A velocity dimension
+    A position dimension needs ``max_speed``; its ``max_accel`` is optional and only
+    ``robot.step`` checks it, since a move changes speed at each keyframe. A velocity dimension
     needs ``max_accel``, the limit on how fast its value changes; its range caps the speed.
     Infinity leaves a limit unchecked. A grip dimension needs no limit: its jaws move at their
     own rate and a call is never vetoed for how fast it closes them.

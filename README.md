@@ -96,7 +96,7 @@ rua serves every robot class the same way, as tools. Each clip is a camera view 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hud-evals/rua/main/docs/images/sketch/figures/direct-control-keyframes-dark.svg">
-    <img src="https://raw.githubusercontent.com/hud-evals/rua/main/docs/images/sketch/figures/direct-control-keyframes-light.svg" alt="A side view of the hand following one smooth curve through three keyframes: lift, carry over the plate, lower and close." width="640">
+    <img src="https://raw.githubusercontent.com/hud-evals/rua/main/docs/images/sketch/figures/direct-control-keyframes-light.svg" alt="A side view of the hand moving in straight lines through three keyframes: lift, carry over the plate, lower and close." width="640">
   </picture>
 </p>
 
@@ -231,7 +231,7 @@ The second reply is `ended` because the task succeeded while that move played.
 
 | Tool | Arguments | Effect |
 |------|-----------|--------|
-| `move` | `keyframes`, `note` | Each keyframe has a time `t` in seconds and a target for each part it moves, such as `arm` and `gripper`. One smooth curve passes through all of them. A part left out keeps its last command. |
+| `move` | `keyframes`, `note` | Each keyframe has a time `t` in seconds and a target for each part it moves, such as `arm` and `gripper`. The hand moves in a straight line from each one to the next. A part left out keeps its last command. |
 | `done` | `reason` | Ends the agent's moves: a later `move` is refused. |
 
 - **A reply** opens with JSON: the call's `status`, and each part's measured state and its gap to the target. A camera frame follows for each camera.
@@ -239,7 +239,7 @@ The second reply is `ended` because the task succeeded while that move played.
 - **Settings** are the tunable factors of the interface, such as `max_call_s`, `notes` and `frame_history`. `rua.direct.SETTINGS` holds the defaults, and each is set by the `settings=` argument of `DirectControl` or by a `RUA_DC_<NAME>` variable. `read_settings` resolves them and raises on a name or value it does not know.
 - **A real LLM** drives the same tools through `create_direct_agent`, which takes a model from the HUD gateway and needs `HUD_API_KEY`.
 
-The [direct control guide](https://docs.rua.hud.ai/guides/direct-control) covers spaces, units and settings, and the [reference](https://docs.rua.hud.ai/reference/direct-control) every reply and veto.
+The [Interfaces guide](https://docs.rua.hud.ai/guides/interfaces) covers spaces, units and settings, and the [reference](https://docs.rua.hud.ai/reference/direct-control) every reply and veto.
 
 ## Also in rua
 
@@ -249,7 +249,7 @@ The [direct control guide](https://docs.rua.hud.ai/guides/direct-control) covers
 
 ## Documentation
 
-Everything is at **[docs.rua.hud.ai](https://docs.rua.hud.ai)**, with the source in [`docs/`](https://github.com/hud-evals/rua/tree/main/docs): [quickstart](https://docs.rua.hud.ai/start/quickstart), [concepts](https://docs.rua.hud.ai/start/concepts), [guides](https://docs.rua.hud.ai/guides/direct-control) and [reference](https://docs.rua.hud.ai/reference/direct-control).
+Everything is at **[docs.rua.hud.ai](https://docs.rua.hud.ai)**, with the source in [`docs/`](https://github.com/hud-evals/rua/tree/main/docs): [quickstart](https://docs.rua.hud.ai/start/quickstart), [concepts](https://docs.rua.hud.ai/start/concepts), [guides](https://docs.rua.hud.ai/guides/interfaces) and [reference](https://docs.rua.hud.ai/reference/direct-control).
 
 rua is in alpha (version 0.3): interfaces may still change between minor versions. It runs robot-use agents that drive a robot through tools, and does not run robot policies itself.
 

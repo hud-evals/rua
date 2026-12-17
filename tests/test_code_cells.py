@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
 import pytest
-from PIL import Image
+from fastmcp import FastMCP
 
-from rua.code import sandbox
+from rua.direct import control as direct
 
-from .code_rig import CodeWorld, cell, code_env, replies
+from .code_rig import CodeWorld, cell, code_env, replies, workspace_file
 from .cube_sim import LIFT_TASK, cube_embodiment
 from .rig import World, drive
 from .sims import move
@@ -32,11 +31,13 @@ def world() -> CodeWorld:
     return CodeWorld()
 
 
-async def test_the_tools_are_python_view_image_and_done(world: CodeWorld, tmp_path: Path) -> None:
+async def test_the_only_tool_is_done_and_cells_run_in_the_shell(
+    world: CodeWorld, tmp_path: Path
+) -> None:
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(cell("1 + 1"))
 
-    assert agent.tools == {"python", "view_image", "done"}
+    assert agent.tools == {"done"}
     out = replies(agent)[0]
     assert out.text == "Out: 2"
     assert out.body["steps"] == 0
@@ -57,6 +58,8 @@ async def test_a_new_episode_has_an_empty_namespace_and_workspace(
 ) -> None:
     async with code_env(world, tmp_path) as run:
         await run(cell("height = 0.2\nopen('notes.txt', 'w').write('kept')"))
+        assert world.control.workspace is not None
+        assert (world.control.workspace / "notes.txt").read_text() == "kept"
         agent, _ = await run(
             cell("print('height' in globals())\nimport os\nsorted(os.listdir('.'))")
         )
@@ -64,15 +67,13 @@ async def test_a_new_episode_has_an_empty_namespace_and_workspace(
     out = replies(agent)[0].text
     assert out.startswith("False\n")
     assert "notes.txt" not in out
-    assert (tmp_path / "workspaces" / "episode-001" / "notes.txt").read_text() == "kept"
-    assert not (tmp_path / "workspaces" / "episode-002" / "notes.txt").exists()
 
 
 async def test_observe_has_no_privileged_key_and_no_env_secret_reaches_the_kernel(
     world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HUD_API_KEY", "secret-key")
-    monkeypatch.setenv("RUA_CC_SANDBOX", "none")
+    monkeypatch.setenv("RUA_CC_CELL_TIMEOUT_S", "300")
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(
             cell(
@@ -90,7 +91,7 @@ async def test_observe_has_no_privileged_key_and_no_env_secret_reaches_the_kerne
     assert seen["cameras"] == ["front", "wrist"]
     assert (seen["step"], seen["t"], seen["shape"], seen["depth"]) == (0, 0.0, [256, 256, 3], True)
     assert seen["fields"] == ["cameras", "ended", "state", "step", "t"]
-    assert not {"HUD_API_KEY", "RUA_CC_SANDBOX"} & set(seen["env"])
+    assert not {"HUD_API_KEY", "RUA_CC_CELL_TIMEOUT_S"} & set(seen["env"])
     assert "privileged" not in replies(agent)[0].text and "cube" not in replies(agent)[0].text
 
 
@@ -155,55 +156,84 @@ async def test_a_refused_and_a_vetoed_move_raise_with_the_tools_reason_and_play_
         assert f"whole call lasts at least {least:g} s" in reason
 
 
-LATE = """
-import threading, time
-late = {}
-
-def call_later(wait_for_file):
-    while not os.path.exists(wait_for_file):
-        time.sleep(0.05)
-    time.sleep(0.3)
-    try:
-        robot.move([{"t": 1.0, "arm": {"z": 0.2}}])
-        late["answer"] = "moved"
-    except robot.MoveError as error:
-        late["answer"] = f"{type(error).__name__}: {error.reason}"
-
-import os
-threading.Thread(target=call_later, args=("go",)).start()
-"""
+SLOW = [{"t": 10.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}}]
 
 
-async def test_a_robot_call_from_a_thread_after_its_cell_ended_is_rejected(
+SCRIPT = (
+    "import subprocess, sys\n"
+    "run = lambda code: subprocess.run([sys.executable, '-c', code], capture_output=True, "
+    "text=True).stdout.strip()\n"
+)
+
+
+async def test_a_script_in_the_workspace_drives_the_robot_with_rua_connect(
     world: CodeWorld, tmp_path: Path
 ) -> None:
-    async def pause() -> None:
-        await asyncio.sleep(1.5)
-
+    script = (
+        "import rua\n"
+        "robot = rua.connect()\n"
+        "print(robot.observe().step, robot.move([{'t': 1.0, 'arm': {'z': 0.2}}]).steps)"
+    )
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(
-            cell(LATE),
-            cell("open('go', 'w').close()"),
-            pause,
-            cell("late"),
+            cell(SCRIPT + f"run({script!r})"),
+            cell("import rua\nrua.connect().observe().step"),
         )
 
-    answer = replies(agent)[2].text
-    assert answer.startswith("Out: {'answer': 'CellEnded: no cell is running")
-    assert world.actions == []
+    assert [reply.text for reply in replies(agent)] == ["Out: '0 15'", "Out: 15"]
+    assert len(world.actions) == 15
 
 
-async def test_a_thread_of_an_earlier_cell_cannot_move_the_robot_during_a_later_one(
+async def test_requests_play_one_at_a_time_and_a_thread_may_call_after_its_cell(
     world: CodeWorld, tmp_path: Path
 ) -> None:
+    moving = (
+        "import threading, time\n"
+        "done = []\n"
+        "mover = threading.Thread(target=lambda: done.append("
+        "robot.move([{'t': 1.0, 'arm': {'z': 0.2}}]).steps))\n"
+        "mover.start()\n"
+        "time.sleep(0.2)\n"
+        "robot.observe().step"
+    )
+    late = (
+        "threading.Thread(target=lambda: (time.sleep(0.3), "
+        "done.append(robot.move([{'t': 0.5, 'arm': {'z': 0.15}}]).steps))).start()"
+    )
     async with code_env(world, tmp_path) as run:
         agent, _ = await run(
-            cell(LATE),
-            cell("open('go', 'w').close()\ntime.sleep(1.5)\nlate"),
+            cell(moving),
+            cell(late),
+            cell("time.sleep(1.5)\ndone"),
         )
 
-    assert "CellEnded" in replies(agent)[1].text
-    assert world.actions == []
+    first, _, third = replies(agent)
+    assert first.text == "Out: 15"  # the observe waited for the thread's move
+    assert third.text == "Out: [15, 8]"
+    assert len(world.actions) == 23
+
+
+async def test_a_script_killed_during_a_move_stops_the_move(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    mover = f"import rua\nrua.connect().move({SLOW!r})"
+    killed = (
+        "import subprocess, sys, time\n"
+        f"mover = subprocess.Popen([sys.executable, '-c', {mover!r}])\n"
+        "time.sleep(1.5)\n"
+        "mover.kill()\n"
+        "mover.wait()\n"
+        "first = robot.observe().step\n"
+        "time.sleep(0.5)\n"
+        "print(first, robot.observe().step)"
+    )
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell(killed))
+
+    first, second = map(int, replies(agent)[0].text.split())
+    assert 0 < first < 150
+    assert second == first
+    assert first <= len(world.actions) <= first + 1  # a tick sent as the move was cancelled
 
 
 async def test_a_cell_over_the_timeout_is_interrupted_and_the_reply_says_so(
@@ -225,7 +255,6 @@ async def test_a_cell_over_the_timeout_is_interrupted_and_the_reply_says_so(
 async def test_a_cell_that_ignores_the_interrupt_is_stopped_and_says_the_names_are_gone(
     world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("rua.code.control.INTERRUPT_GRACE_S", 0.5)
     stubborn = (
         "import time\nheight = 3\nopen('kept.txt', 'w').write('x')\n"
         "while True:\n    try:\n        time.sleep(0.1)\n    except BaseException:\n        pass"
@@ -242,9 +271,6 @@ async def test_a_cell_that_ignores_the_interrupt_is_stopped_and_says_the_names_a
     assert second.text == "False\nOut: 'x'"
     assert world.control is not None
     assert world.results[0]["kernels_started"] == 2
-
-
-SLOW = [{"t": 10.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **DOWN}}]
 
 
 async def test_a_cell_in_the_middle_of_a_move_that_times_out_stops_the_move(
@@ -266,12 +292,59 @@ async def test_long_output_is_cut_and_the_file_holds_the_full_text(
 ) -> None:
     async with code_env(world, tmp_path, settings={"output_chars": 200}) as run:
         agent, _ = await run(cell("print('a' * 500 + 'END')"))
+        full = workspace_file(world, "outputs/001.txt").read_text()
 
     text = replies(agent)[0].text
     assert len(text) < 300
     assert text.startswith("a" * 100) and text.endswith("END")
     assert "characters cut. The full text is in outputs/001.txt" in text
-    assert (tmp_path / "workspaces/episode-001/outputs/001.txt").read_text() == "a" * 500 + "END"
+    assert full == "a" * 500 + "END"
+
+
+async def test_a_refused_move_says_the_line_the_state_and_the_reason_and_names_survive(
+    world: CodeWorld, tmp_path: Path
+) -> None:
+    first = (
+        "kept = 7\n"
+        "open('kept.txt', 'w').write('x')\n"
+        "robot.move([{'t': 1.0, 'gripper': 2.0}])\n"
+        "print('after')"
+    )
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell(first), cell("(kept, open('kept.txt').read())"))
+        later, _ = await run(cell("import os\n('kept' in globals(), os.path.exists('kept.txt'))"))
+
+    refused, survived = replies(agent)
+    assert refused.text == (
+        "Code ran until line 3. robot.Refused: keyframes/0/gripper: 2.0 is greater than the "
+        "maximum of 1"
+    )
+    assert refused.body["steps"] == 0
+    assert set(refused.body["parts"]) == {"arm", "gripper"}
+    assert survived.text == "Out: (7, 'x')"
+    assert replies(later)[0].text == "Out: (False, False)"
+    assert world.actions == []
+
+
+async def test_every_shell_reaches_the_same_kernel(world: CodeWorld, tmp_path: Path) -> None:
+    shell: list[str] = []
+
+    async def from_the_shell() -> None:
+        assert world.control is not None and world.control._workspace is not None  # noqa: SLF001
+        ran = await world.control._workspace.run(  # noqa: SLF001
+            ["rua", "cell", "-c", "height += 1\nshow(np.zeros((4, 4)))\nheight"]
+        )
+        shell.append(ran.stdout.decode())
+
+    async with code_env(world, tmp_path) as run:
+        agent, _ = await run(cell("height = 1"), from_the_shell, cell("height"))
+
+    printed = shell[0].splitlines()
+    assert printed[0] == "Out: 2"
+    assert json.loads(printed[1])["steps"] == 0
+    assert printed[2] == "image images/001.png"
+    assert replies(agent)[1].text == "Out: 2"
+    assert world.results[0]["cells"] == 3
 
 
 async def test_an_error_shows_only_the_cells_own_frames(world: CodeWorld, tmp_path: Path) -> None:
@@ -290,7 +363,9 @@ async def test_an_error_shows_only_the_cells_own_frames(world: CodeWorld, tmp_pa
         '  File "<cell 1>", line 2, in f\n    return 1 / 0\n'
         "ZeroDivisionError: division by zero"
     )
-    assert refused.splitlines()[-1].startswith("robot.Refused: keyframes/0/gripper: 2.0 is greater")
+    assert refused.startswith(
+        "Code ran until line 1. robot.Refused: keyframes/0/gripper: 2.0 is greater"
+    )
     assert "robot.py" not in refused
     assert "SyntaxError" in syntax
 
@@ -305,9 +380,9 @@ async def test_show_saves_an_image_and_the_reply_carries_it_after_a_caption(
                 "paths = [show(front, 'the front camera'), show(front.rgb[:, :, 0]), show(front)]\n"
                 "paths"
             ),
-            ("view_image", {"path": "images/002.png"}),
-            ("view_image", {"path": "../escape.png"}),
+            cell("from PIL import Image\nshow(Image.open('images/002.png'), 'again')"),
         )
+        saved_third = workspace_file(world, "images/003.png").exists()
 
     out = replies(agent)[0]
     assert "Out: ['images/001.png', 'images/002.png', 'images/003.png']" in out.text
@@ -317,24 +392,10 @@ async def test_show_saves_an_image_and_the_reply_carries_it_after_a_caption(
         "image images/002.png",
     ]
     assert out.images[0][1].shape == (256, 256, 3)
-    assert (tmp_path / "workspaces/episode-001/images/003.png").exists()
+    assert saved_third
     again = replies(agent)[1]
+    assert [caption for caption, _ in again.images] == ["image images/004.png: again"]
     assert again.images[0][1].shape == (256, 256, 3)
-    assert agent.results[2].isError
-
-
-@pytest.mark.slow
-@pytest.mark.timeout(420)
-async def test_a_silent_310_s_cell_does_not_drop_the_mcp_session(
-    world: CodeWorld, tmp_path: Path
-) -> None:
-    async with code_env(world, tmp_path, settings={"cell_timeout_s": 400.0}) as run:
-        agent, _ = await run(
-            cell("import time\ntime.sleep(310)\n'woke'"),
-            cell("'still here'"),
-        )
-
-    assert [reply.text for reply in replies(agent)] == ["Out: 'woke'", "Out: 'still here'"]
 
 
 async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
@@ -358,12 +419,6 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
     assert [caption for caption, _ in first.images] == ["image images/001.png: before"]
     assert (second.body["steps"], third.body["steps"]) == (45, 75)
     assert trace.reward == 1.0
-    failure = sandbox.unavailable()
-    ran_under = (
-        {"sandbox": "bwrap"}
-        if failure is None
-        else {"sandbox": "none", "sandbox_fallback": failure}
-    )
     [result] = world.results
     assert result["measure"]["value"] >= result["measure"]["bar"]
     assert world.results == [
@@ -372,11 +427,9 @@ async def test_three_cells_lift_the_cube_and_the_sim_grades_success(
             "success": True,
             "measure": result["measure"],
             "done_reason": None,
-            "hindsight": None,
-            **ran_under,
             "cells": 3,
             "kernels_started": 1,
-            "robot_calls": {"total": 5, "most_in_one_cell": 3, "rejected": 0, "uncorrected": 0},
+            "robot_calls": {"total": 5, "most_in_one_run": 3, "rejected": 0, "uncorrected": 0},
         }
     ]
 
@@ -392,23 +445,8 @@ async def test_the_episode_result_counts_rejected_moves_and_those_nothing_correc
         await run(cell(f"try:\n    robot.move({bad})\nexcept robot.Refused:\n    pass"))
 
     corrected, left = (result["robot_calls"] for result in world.results)
-    assert corrected == {"total": 2, "most_in_one_cell": 2, "rejected": 1, "uncorrected": 0}
-    assert left == {"total": 1, "most_in_one_cell": 1, "rejected": 1, "uncorrected": 1}
-
-
-async def test_images_too_big_for_one_reply_are_shown_smaller_and_saved_whole(
-    world: CodeWorld, tmp_path: Path
-) -> None:
-    big = "np.random.default_rng(0).integers(0, 255, (1200, 1200, 3), dtype=np.uint8)"
-    async with code_env(world, tmp_path) as run:
-        agent, _ = await run(cell(f"show({big}, 'noise')"))
-
-    out = replies(agent)[0]
-    sent = out.images[0][1].shape
-    assert sent[0] < 1200
-    assert f"shown at {sent[1]}x{sent[0]}; the saved file is larger" in "\n".join(out.texts)
-    saved = Image.open(tmp_path / "workspaces/episode-001/images/001.png")
-    assert saved.size == (1200, 1200)
+    assert corrected == {"total": 2, "most_in_one_run": 2, "rejected": 1, "uncorrected": 0}
+    assert left == {"total": 1, "most_in_one_run": 1, "rejected": 1, "uncorrected": 1}
 
 
 class SpyRecorder:
@@ -512,3 +550,20 @@ async def test_cells_drive_the_sim_and_observe_reports_what_the_sim_shows(
     z, digest = replies(agent)[2].text.split()
     assert float(z) == pytest.approx(state[2], abs=1e-3)
     assert digest == hashlib.md5(frame.tobytes()).hexdigest()
+
+
+async def test_the_keep_alive_server_is_swapped_in_only_while_a_code_control_builds_its_own(
+    world: CodeWorld, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = []
+    wait = direct._wait_until_listening  # noqa: SLF001
+
+    async def spy(*args: Any) -> None:
+        seen.append(direct.FastMCP)
+        await wait(*args)
+
+    monkeypatch.setattr(direct, "_wait_until_listening", spy)
+    async with code_env(world, tmp_path) as run:
+        await run(cell("1"))
+    assert seen == [FastMCP]
+    assert direct.FastMCP is FastMCP

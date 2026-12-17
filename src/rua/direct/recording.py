@@ -27,7 +27,6 @@ class Recording:
 
     ticks: list[Tick] = field(default_factory=list)
     done_reason: str | None = None
-    hindsight: str | None = None
 
 
 @dataclass(frozen=True)
@@ -58,8 +57,8 @@ class Task:
 def grade(task: Task, recording: Recording) -> dict[str, Any]:
     """The score dict an env template yields: 1.0 when the measure reaches its bar, else 0.0.
 
-    Beside the score it keeps the measure and what the agent said: ``done_reason`` and
-    ``hindsight`` are the agent's claims, not evidence.
+    Beside the score it keeps the measure and what the agent said: ``done_reason`` is the
+    agent's claim, not evidence.
     """
     measure = task.measure(recording)
     success = measure is not None and measure.success
@@ -68,7 +67,6 @@ def grade(task: Task, recording: Recording) -> dict[str, Any]:
         "success": success,
         "measure": asdict(measure) if measure is not None else None,
         "done_reason": recording.done_reason,
-        "hindsight": recording.hindsight,
     }
 
 

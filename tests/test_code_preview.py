@@ -136,7 +136,7 @@ async def test_under_the_axes_format_a_preview_and_a_move_use_arrows(
     world: CodeWorld, tmp_path: Path
 ) -> None:
     arrows = {"fingers": {"x": 0, "y": 0, "z": -1}, "jaw": {"x": 0, "y": 1, "z": 0}}
-    frames = [{"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **arrows}}]
+    frames = [{"t": 2.0, "arm": {"x": 0.35, "y": 0.0, "z": 0.15, **arrows}}, {"t": 2.5}]
     code = (
         f"plan = robot.preview({frames!r})\n"
         f"result = robot.move({frames!r})\n"
@@ -255,16 +255,3 @@ async def test_the_setting_defaults_on_and_comes_from_rua_cc_preview() -> None:
         read_code_settings({}, {"RUA_CC_PREVIEW": "maybe"})
     assert "preview" in REQUESTS
     assert not REQUESTS["preview"].enabled(read_code_settings({"preview": False}, {}))
-
-
-async def test_the_python_tool_names_preview_only_when_it_is_served(
-    world: CodeWorld, tmp_path: Path
-) -> None:
-    async with code_env(world, tmp_path) as run:
-        agent, _ = await run(cell("1"))
-    assert "`robot.preview(keyframes)`" in agent.descriptions["python"]
-
-    (tmp_path / "b").mkdir()
-    async with code_env(CodeWorld(), tmp_path / "b", settings={"preview": False}) as run:
-        agent, _ = await run(cell("1"))
-    assert "preview" not in agent.descriptions["python"]

@@ -1,4 +1,4 @@
-"""The agent side of direct control: the system prompt and a language-model agent to match.
+"""The agent side of direct control: the overview and a language-model agent to match.
 
 The tool description carries the keyframe rules and an example. The prompt here is the overview,
 how to move, the robot spec and the number of calls the agent has.
@@ -9,10 +9,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from hud.agents import create_agent
+from hud.settings import settings as hud_settings
 from hud.types import AgentType
+from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.gateway import resolve_gateway_model
 
 from rua.direct import rotation
+from rua.direct.chat_agent import ChatHorizonAgent, ChatHorizonConfig
+from rua.direct.fused import build_with_overview
 from rua.direct.settings import MAX_OBSERVED, read_settings
 from rua.direct.spaces import SPACES
 from rua.direct.tools import (
@@ -23,6 +27,7 @@ from rua.direct.tools import (
     part_lines,
     reply_images,
     space_groups,
+    tries_text,
 )
 
 if TYPE_CHECKING:
@@ -58,10 +63,8 @@ _VALUES: dict[str, str] = {
 
 
 def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
-    """The system prompt: the tool, how each part is commanded, what a reply says, how to move,
-    the robot spec and the number of calls the agent has."""
-    keyframes = settings["path_density"] == "keyframes"
-    step = "keyframe" if keyframes else "row"
+    """The overview, by default the start of the first user message: the tool, how each part is
+    commanded, what a reply says, how to move, the robot spec and the number of calls."""
     robot = f" named {spec.name}" if spec.name else ""
     observe = (
         " A keyframe with observe set to true adds a snapshot of every camera at its t, "
@@ -69,29 +72,21 @@ def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
         if settings["observe"]
         else ""
     )
-    commanded = [
-        "How you command the robot",
-        "The robot is a set of parts. Each part is always commanded the same way, so a call "
-        "gives only numbers, never a choice of how to command:",
-        *(
-            f"- {_names(names)} (marked {space}) take {TAKES[space]}"
-            for space, names in space_groups(spec).items()
-        ),
-    ]
     paragraphs = [
         f"You are controlling a robot{robot} through tool calls. You move it with `move`. Each "
         f"reply tells you where every part is and shows {reply_images(settings)}, taken when the "
         "move ended. Look at the part positions and the images, then choose the next call from "
         "where the robot really is." + observe,
-        "\n".join(commanded),
-        _path(settings, spec, step),
-        *([_POSTURE] if {"ee_abs", "ee_delta"} & space_groups(spec).keys() else []),
-        "Holding and pausing\n" + _holding(settings, spec),
-        "Replies\n" + _replies(settings, spec, step),
-        "How to move\n" + _how_to_move(step),
+        *sections(
+            settings,
+            spec,
+            "Each reply gives a status, then each part's measured state, then the camera images.",
+        ),
     ]
     if settings["notes"]:
         paragraphs.append("Give each call a short note: what you see and why you chose this move.")
+    if settings["tries"] > 1:
+        paragraphs.append(tries_text(settings["tries"]))
     paragraphs.append(
         "This robot\nIts parts, with each dimension's range and unit:\n"
         + "\n".join(part_lines(spec, settings["rotation"]))
@@ -105,11 +100,6 @@ def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
             "reason. It ends the episode, and no move is accepted after it."
         )
     paragraphs.append(ending)
-    if settings["hindsight"]:
-        paragraphs.append(
-            "After the task, call `hindsight` once to report what was difficult and what did "
-            "not work."
-        )
     return "\n\n".join(paragraphs)
 
 
@@ -122,8 +112,12 @@ def create_direct_agent(
     image_turns: int | None = 10,
     settings: Mapping[str, Any] | None = None,
     **kwargs: Any,
-) -> GatewayAgent:
-    """A HUD gateway agent with the direct-control prompt, a turn cap and an image horizon.
+) -> GatewayAgent | ChatHorizonAgent:
+    """A HUD gateway agent with the direct-control overview, a turn cap and an image horizon.
+
+    The ``overview_placement`` setting says where the overview goes. ``user``, the default, sends
+    no system prompt: the first user message is the overview, ``OVERVIEW_SEPARATOR`` and the task
+    prompt (see ``rua.direct.fused``). ``system`` sends the overview as the system prompt.
 
     ``max_turns`` caps the model's turns, and the prompt states it. ``image_turns`` keeps
     the images of that many recent turns and replaces older ones with a text stub. Every text
@@ -137,12 +131,11 @@ def create_direct_agent(
     ``settings`` are the interface settings, resolved by ``read_settings``: pass the ones the env's
     ``DirectControl`` gets, so the prompt matches the tool.
 
-    .. warning::
-
-       **OpenAI agents keep context server-side, so today they do NOT get the image memory
-       limit and behave differently; fixing that needs a hud-python change.** The image horizon
-       applies to Claude agents only. For any other agent type this raises ``ValueError`` unless
-       ``image_turns`` is ``None``, so the difference is never silent.
+    The horizon applies to Claude and ``openai_compatible`` agents. A Claude agent counts
+    images; an ``openai_compatible`` agent counts the replies that carry images, so it keeps
+    the images of the ``image_turns`` most recent replies and sends every camera of each. For
+    any other agent type this raises ``ValueError`` unless ``image_turns`` is ``None``, so the
+    difference is never silent.
 
     ``kwargs`` go to ``hud.agents.create_agent``. The agent needs ``HUD_API_KEY``.
     """
@@ -152,23 +145,41 @@ def create_direct_agent(
     settings = read_settings(settings)
     rotation.check(spec, settings["rotation"])
     options: dict[str, Any] = {
-        "system_prompt": overview(settings, spec, max_turns=max_turns),
         "max_steps": max_turns,
     }
+    text = overview(settings, spec, max_turns=max_turns)
+    if agent_type is AgentType.OPENAI_COMPATIBLE:
+        return build_with_overview(
+            settings,
+            text,
+            lambda placed: _chat_agent(
+                model, {**placed, **options, "image_turns": image_turns, **kwargs}
+            ),
+        )
     if image_turns is not None:
         if agent_type is not AgentType.CLAUDE:
-            raise ValueError(_unsupported(model, agent_type))
+            raise ValueError(_unsupported(model, agent_type, "Claude and openai_compatible agents"))
         per_reply = cameras * (
             len(settings["frame_history"]) + (MAX_OBSERVED if settings["observe"] else 0)
         )
         options["max_tool_result_images"] = min(image_turns * per_reply, CLAUDE_MAX_IMAGES)
         options["thinking"] = {"type": "adaptive"}
-    return create_agent(model, **{**options, **kwargs})
+    return build_with_overview(
+        settings, text, lambda placed: create_agent(model, **{**placed, **options, **kwargs})
+    )
 
 
 def supports_image_turns(model: str) -> bool:
     """Whether ``create_direct_agent`` takes an ``image_turns`` limit for ``model``."""
-    return _agent_type(model) is AgentType.CLAUDE
+    return _agent_type(model) in {AgentType.CLAUDE, AgentType.OPENAI_COMPATIBLE}
+
+
+def _chat_agent(model: str, options: dict[str, Any]) -> ChatHorizonAgent:
+    if not hud_settings.api_key:
+        raise HudAuthenticationError("HUD_API_KEY is required to create a gateway agent")
+    if model not in {member.value for member in AgentType}:
+        options.setdefault("model", resolve_gateway_model(model).model_name)
+    return ChatHorizonAgent(ChatHorizonConfig.model_validate({**options, "gateway": True}))
 
 
 def _agent_type(model: str) -> AgentType:
@@ -177,16 +188,40 @@ def _agent_type(model: str) -> AgentType:
     return AgentType(resolve_gateway_model(model).sdk_agent_type)
 
 
-def _unsupported(model: str, agent_type: AgentType) -> str:
+def _unsupported(model: str, agent_type: AgentType, supported: str = "Claude agents") -> str:
     detail = (
         OPENAI_LIMITATION
         if agent_type is AgentType.OPENAI
         else f"hud has no image memory limit for {agent_type.value} agents."
     )
     return (
-        f"image_turns applies to Claude agents only, and {model!r} is not one (agent type "
+        f"image_turns applies to {supported} only, and {model!r} is not one (agent type "
         f"{agent_type.value}). {detail} Pass image_turns=None to build it without an image limit."
     )
+
+
+def sections(settings: Settings, spec: RobotSpec, reply: str, *, cameras: bool = True) -> list[str]:
+    """The overview's sections Direct and Code Control share, in order: how each part is
+    commanded, a call's path, posture, holding and pausing, replies, which ``reply`` opens, and
+    how to move. ``cameras`` says whether a move's reply shows the cameras."""
+    step = "keyframe" if settings["path_density"] == "keyframes" else "row"
+    commanded = [
+        "How you command the robot",
+        "The robot is a set of parts. Each part is always commanded the same way, so a call "
+        "gives only numbers, never a choice of how to command:",
+        *(
+            f"- {_names(names)} (marked {space}) take {TAKES[space]}"
+            for space, names in space_groups(spec).items()
+        ),
+    ]
+    return [
+        "\n".join(commanded),
+        _path(settings, spec, step),
+        *([_POSTURE] if {"ee_abs", "ee_delta"} & space_groups(spec).keys() else []),
+        "Holding and pausing\n" + _holding(settings, spec, cameras=cameras),
+        "Replies\n" + _replies(settings, spec, step, reply),
+        "How to move\n" + _how_to_move(step),
+    ]
 
 
 def _names(names: list[str]) -> str:
@@ -217,7 +252,7 @@ def _path(settings: Settings, spec: RobotSpec, step: str) -> str:
     )
 
 
-def _holding(settings: Settings, spec: RobotSpec) -> str:
+def _holding(settings: Settings, spec: RobotSpec, *, cameras: bool) -> str:
     spaces = space_groups(spec)
     examples = []
     if "grip" in spaces:
@@ -232,8 +267,9 @@ def _holding(settings: Settings, spec: RobotSpec) -> str:
     if settings["path_density"] == "keyframes":
         text += (
             ' To pause, send a keyframe that names nothing: [{"t": 2}] holds every position part '
-            "still for 2 s, then shows you the cameras. Inside a call, a part that a keyframe "
-            "leaves out stays at its previous value through that keyframe's time."
+            f"still for 2 s{', then shows you the cameras' if cameras else ''}. Inside a call, a "
+            "part that a keyframe leaves out stays at its previous value through that keyframe's "
+            "time."
         )
     else:
         text += (
@@ -245,7 +281,7 @@ def _holding(settings: Settings, spec: RobotSpec) -> str:
     return text
 
 
-def _replies(settings: Settings, spec: RobotSpec, step: str) -> str:
+def _replies(settings: Settings, spec: RobotSpec, step: str, reply: str) -> str:
     spaces = space_groups(spec)
     detail = []
     if "ee_abs" in spaces or "ee_delta" in spaces:
@@ -258,8 +294,7 @@ def _replies(settings: Settings, spec: RobotSpec, step: str) -> str:
     gap += f": {', '.join(detail)}" if detail else ""
     limit = f"{settings['max_call_s']:g}"
     lines = [
-        "Each reply gives a status, then each part's measured state, then the camera images. "
-        f"For each part the call named, gap is {gap}. It is a size, not a direction.",
+        f"{reply} For each part the call named, gap is {gap}. It is a size, not a direction.",
         "- completed: the call played.",
     ]
     posed = "ee_abs" in spaces or "ee_delta" in spaces

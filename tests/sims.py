@@ -11,6 +11,7 @@ verdict is about. ``ScriptedLLM`` stands in for a tool-calling model.
 
 from __future__ import annotations
 
+import inspect
 import json
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
@@ -193,10 +194,11 @@ class ScriptedLLM(Agent):
     """Stands in for a tool-calling LLM: plays fixed MCP calls, keeps their results.
 
     A call lists only the parts and dimensions it sets. The schema's other properties go in as
-    null, as a strict-mode model sends them. A bare function runs between calls.
+    null, as a strict-mode model sends them. A bare function runs between calls, and a coroutine
+    function is awaited, so a model can think while a real-time sim runs on.
     """
 
-    def __init__(self, *calls: tuple[str, dict[str, Any]] | Callable[[], None]) -> None:
+    def __init__(self, *calls: tuple[str, dict[str, Any]] | Callable[[], Any]) -> None:
         super().__init__()
         self.calls = calls
         self.tools: set[str] = set()
@@ -212,7 +214,8 @@ class ScriptedLLM(Agent):
         self.descriptions = {tool.name: tool.description or "" for tool in listed}
         for call in self.calls:
             if callable(call):
-                call()
+                if inspect.isawaitable(done := call()):
+                    await done
                 continue
             name, arguments = call
             self.results.append(await client.call_tool(name, filled(self.schemas[name], arguments)))

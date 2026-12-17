@@ -8,12 +8,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from hud.capabilities.ssh import SSHClient
 
 from rua.code import REQUESTS, CodeControl, manual_text, read_code_settings
 from rua.code.services import add_learned_depth
 from rua.code.settings import served_services
 
-from .code_rig import CodeWorld, cell, code_env, replies
+from .code_rig import CodeWorld, cell, code_env, replies, workspace_file
 from .cube_sim import cube_embodiment
 from .fake_services import Behaviour, FakeServices, expected_depth
 from .test_code_cells import REACH
@@ -217,6 +218,7 @@ async def test_learned_depth_fills_a_camera_with_none_and_marks_it_learned(
             ),
             cell("robot.observe()\nlen(robot.observe().cameras)"),
         )
+        got = np.load(workspace_file(world, "depth.npy"))
 
     first, second = replies(agent)
     cameras = int(first.text.splitlines()[-1].removeprefix("Out: "))
@@ -224,7 +226,6 @@ async def test_learned_depth_fills_a_camera_with_none_and_marks_it_learned(
     assert len(lines) == cameras >= 1
     for line in lines:
         assert " float32 True learned 0.5 " in line
-    got = np.load(tmp_path / "workspaces" / "episode-001" / "depth.npy")
     assert np.array_equal(got, expected_depth(*got.shape))
     assert fake.count("depth") == cameras
     assert second.text == f"Out: {cameras}"
@@ -422,3 +423,31 @@ async def test_the_kernel_opens_no_network_connection_and_the_control_does(
     assert {item.service for item in fake.seen} >= {"segment", "track", "depth"}
     assert {item.client for item in fake.seen} == {"127.0.0.1"}
     json.dumps(fake.requests("segment"))
+
+
+async def test_a_script_run_from_the_shell_calls_show_and_segment_and_counts_as_one_run(
+    world: CodeWorld, tmp_path: Path, fake: FakeServices
+) -> None:
+    script = (
+        "import rua\n"
+        "robot = rua.connect()\n"
+        "cam = next(iter(robot.observe().cameras.values()))\n"
+        "print(len(rua.segment(cam, 'cube')))\n"
+        "rua.show(cam, 'from a script')\n"
+    )
+    printed: list[str] = []
+
+    async def shell() -> None:
+        assert world.control is not None and world.control._workspace is not None  # noqa: SLF001
+        client = await SSHClient.connect(world.control._workspace.capability("shell"))  # noqa: SLF001
+        await client.run(f"cat > look.py <<'PY'\n{script}PY", check=True)
+        printed.append((await client.run("python look.py", check=False)).stdout)
+
+    async with code_env(world, tmp_path, settings=configured(fake)) as run:
+        agent, _ = await run(cell(CAMERA + "show(cam)"), shell)
+
+    assert printed == ["1\nimage images/002.png: from a script\n"]
+    assert workspace_file(world, "images/002.png").stat().st_size > 0
+    assert [caption for caption, _ in replies(agent)[0].images] == ["image images/001.png"]
+    calls = world.results[0]["robot_calls"]
+    assert (calls["total"], calls["most_in_one_run"]) == (4, 2)

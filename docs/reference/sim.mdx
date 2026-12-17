@@ -43,7 +43,8 @@ Every hook is synchronous and, under `serve()`, runs on the sim thread.
 | `contract` | `{}` | The [contract](/reference/contract). Set it before serving. |
 | `num_envs` | `1` | Slot count. |
 | `metadata` | `{}` | Sent, plus `"claim_required": True`, as the first frame on every robot connection. |
-| `step_timeout` | `30.0` | Class attribute: seconds to wait for a claim frame, and for a silent slot's action before dropping it. |
+| `step_timeout` | `30.0` | Class attribute: seconds to wait for a claim frame, and for a silent slot's action before dropping it. In real time a silent slot holds instead. |
+| `real_time` | `False` | Class attribute: step on a wall clock at `control_rate` from each slot's first action, holding its last action between them. See [real time](/guides/writing-a-bridge). |
 | `success`, `total_reward` | `False`, `0.0` | Read by the default `result()`; reset before each batch reset. |
 
 ### Methods
@@ -66,7 +67,7 @@ A `RobotBridge` that serves any gym-style env. `attach_gym` runs it in a sim pro
 | `target` | A factory, a gymnasium registry id, or an `EnvSpec` as JSON (a string starting with `{`). |
 | `fps` | Control-rate override. |
 | `contract` | Path of the contract file to load or write. `None` derives it in memory. |
-| `**defaults` | Task-arg defaults. `host` and `port` are popped and passed to `RobotBridge.__init__`. |
+| `**defaults` | Task-arg defaults. `host` and `port` are popped and passed to `RobotBridge.__init__`; `real_time=True` is popped and sets the bridge's `real_time`. |
 
 Build args (the factory's named parameters, plus `defaults`' keys when it takes `**kwargs`; only `num_envs` for
 a registry target) rebuild the env when they change. Other task args are episodic: `seed` goes to
@@ -99,6 +100,7 @@ starts it and publishes every capability it reports, and an `@env.shutdown` hook
 | `fps` | Control-rate override. |
 | `contract` | Contract file path, default `"contract.json"`; `None` for none. |
 | `bridge` | A `GymBridge` subclass, passed to the sim process by source path. |
+| `real_time` | `True` to run the bridge in real time. |
 | anything else | A task-arg default (for example `num_envs=8`), JSON-encoded on the command line. |
 
 `target` may be a module-level callable (passed as `path.py:name`), a registry id, or a constructed registry env

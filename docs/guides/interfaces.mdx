@@ -1,0 +1,225 @@
+---
+title: "Interfaces"
+description: "Let an LLM control a robot: build an embodiment, attach an interface to the endpoint, then point a tool-calling agent at it. Direct Control and Code Control follow the same steps."
+icon: "hand-pointer"
+---
+
+This guide lets an LLM control a robot through an interface. The steps are the same for every interface, and only the class you attach and the agent you build change:
+
+- [Direct Control](/interfaces/direct-control): `DirectControl` serves the robot's parts as one MCP `move` tool.
+- [Code Control](/interfaces/code-as-policy): `CodeControl` serves them to code the agent writes and runs in its own workspace.
+
+It starts from the `PointArm` bridge in [Writing a bridge](/guides/writing-a-bridge). A Gym env works too, as in [Serving a Gym env](/guides/serving-a-gym-env).
+
+<Steps>
+<Step title="Build an embodiment">
+  An **embodiment** is the one object that knows a robot, and every interface takes the same one. `ContractEmbodiment` builds an arm and gripper from the contract alone. It checks the contract's limits and the speeds you give it. Set each speed to the fastest the controller can follow:
+
+  ```python
+  import math
+
+  from rua.embodiments.contract import ContractEmbodiment
+  from sim import CONTRACT
+
+  speeds = {"position": 0.5, "rotation": math.pi, "joint": math.pi, "grip": 2.0}
+  embodiment = ContractEmbodiment(CONTRACT, gripper=(0.0, 1.0), max_speed=speeds)
+  ```
+
+  It has no model of the arm's reach or collisions, so it cannot veto an unreachable pose. A robot with its own embodiment can veto more.
+</Step>
+<Step title="Attach the interface to the endpoint">
+  In `env.py`, attach the interface to the `RobotEndpoint`. `sim.capabilities()` then also returns `control`, an `mcp` capability with the interface's tools:
+
+  <Tabs>
+    <Tab title="Direct Control">
+      ```python env.py
+      from hud import Environment
+
+      from rua.direct import DirectControl
+      from rua.sim import RobotEndpoint
+      from sim import PointArm
+
+      env = Environment(name="arm")
+      sim = RobotEndpoint(PointArm).attach(env)
+      control = DirectControl(embodiment).attach(sim)
+
+
+      @env.initialize
+      async def up() -> None:
+          await sim.start()
+          for capability in await sim.capabilities():
+              env.add_capability(capability)
+
+
+      @env.shutdown
+      async def down() -> None:
+          await sim.stop()
+
+
+      @env.template()
+      async def reach(max_ticks: int | None = 200):
+          ep = await sim.reset(max_ticks=max_ticks)
+          yield {"prompt": ep["prompt"]}
+          yield await sim.result()
+      ```
+
+      `control` serves the `move` and `done` tools.
+    </Tab>
+    <Tab title="Code Control">
+      ```python env.py
+      from hud import Environment
+
+      from rua.code import CodeControl
+      from rua.sim import RobotEndpoint
+      from sim import PointArm
+
+      env = Environment(name="arm")
+      sim = RobotEndpoint(PointArm).attach(env)
+      control = CodeControl(embodiment).attach(sim)
+
+
+      @env.initialize
+      async def up() -> None:
+          await sim.start()
+          for capability in await sim.capabilities():
+              env.add_capability(capability)
+
+
+      @env.shutdown
+      async def down() -> None:
+          await sim.stop()
+
+
+      @env.template()
+      async def reach(max_ticks: int | None = 200):
+          ep = await sim.reset(max_ticks=max_ticks)
+          yield {"prompt": ep["prompt"]}
+          yield await sim.result(**control.result_extra())
+      ```
+
+      `control` serves the `done` tool, and `sim.capabilities()` also returns `shell`, the HUD Workspace's `ssh` capability, which gives an agent for any model its shell and file tools. There is no tool that runs code: the agent writes code in the workspace and runs it there. `control.result_extra()` adds the cells run and the robot calls to the episode's result.
+
+      Code Control drives single-env sims. The kernel and the agent's shell run in a [workspace](/reference/code-control#the-workspace) isolated with bubblewrap, so the env's machine needs it installed (`apt-get install bubblewrap`). It works on HUD's Modal runtime. When the env runs as root, the agent runs as uid 1000.
+    </Tab>
+  </Tabs>
+</Step>
+<Step title="Point an agent at it">
+  Any agent that uses the interface's capabilities works:
+
+  <Tabs>
+    <Tab title="Direct Control">
+      ```python
+      client = await run.client.open("control")
+      tools = await client.list_tools()
+      result = await client.call_tool(
+          "move",
+          {
+              "keyframes": [{"t": 2.0, "arm": {"x": 0.5}}],
+              "note": "the gripper is left of the goal",
+          },
+      )
+      ```
+    </Tab>
+    <Tab title="Code Control">
+      The agent works in the `shell` workspace. It writes a file and runs it in the kernel with `rua cell`:
+
+      ```bash
+      cat > reach.py <<'EOF'
+      robot.move([{"t": 2.0, "arm": {"x": 0.5}}])
+      robot.observe().state["arm"]
+      EOF
+      rua cell reach.py
+      ```
+
+      It ends the episode with `control`'s `done` tool.
+    </Tab>
+  </Tabs>
+</Step>
+<Step title="Or use a language-model agent">
+  Each interface builds a HUD gateway agent with its own overview prompt. It needs `HUD_API_KEY`:
+
+  <Tabs>
+    <Tab title="Direct Control">
+      ```python
+      from rua.direct import create_direct_agent
+
+      agent = create_direct_agent(
+          "claude-sonnet-4-6", spec=embodiment.spec(), cameras=1, max_turns=30
+      )
+      ```
+    </Tab>
+    <Tab title="Code Control">
+      ```python
+      from rua.code import create_code_agent
+
+      agent = create_code_agent(
+          "claude-sonnet-4-6", spec=embodiment.spec(), settings=control.code, max_turns=30
+      )
+      ```
+
+      rua sets no image memory for Code Control: the agent's harness decides what the model keeps.
+
+      The overview is also at the front of the `prompt` that `sim.reset` returns, so an agent that `hud eval` runs, such as Claude Code or Codex, gets it in its first user message, and `create_code_agent` does not add it twice.
+    </Tab>
+  </Tabs>
+</Step>
+</Steps>
+
+The agent now has the interface's tools and replies as described in its reference: [Direct Control](/reference/direct-control) or [Code Control](/reference/code-control). The played ticks' camera video (30 fps, or the control rate when it is lower), with one state sample per frame and the state at the end of each request, also stream to the rollout's trace when `HUD_API_KEY` is set in the environment's process.
+
+<AccordionGroup>
+  <Accordion title="How do I serve two arms?">
+    `contract_arms` builds one `ContractEmbodiment` per arm from a contract whose action columns are named `<arm>.<column>`, such as `left.x` and `right.grip`. `Composite` joins them into one robot with the parts `left_arm`, `left_hand`, `right_arm` and `right_hand`. Only the embodiment changes in `env.py`, whichever interface takes it:
+
+    ```python
+    from rua.embodiments.composite import contract_arms
+
+    robot = contract_arms(CONTRACT, gripper=(0.0, 1.0), max_speed={"position": 0.5, "grip": 2.0})
+    control = DirectControl(robot).attach(sim)
+    ```
+
+    One keyframe can then move both arms, and every part shares its clock:
+
+    ```python
+    result = await client.call_tool(
+        "move",
+        {
+            "keyframes": [
+                {"t": 2.0, "left_arm": {"x": 0.5}, "right_arm": {"x": 0.5}},
+                {"t": 3.0, "left_hand": 1.0, "right_hand": 1.0},
+            ],
+            "note": "both grippers reach x = 0.5, then close",
+        },
+    )
+    ```
+
+    Each arm is checked on its own, so nothing vetoes one arm hitting the other. Say in the task prompt that the arms can collide, or opt in to `hand_clearance=` to keep the hands apart. See the [reference](/reference/direct-control#composite).
+  </Accordion>
+
+  <Accordion title="How do I change what the agent sees and can do?">
+    The interface settings come from the `settings` argument, which wins, or from environment variables. Pass the same settings to the control and to its agent so the tools and the prompt agree:
+
+    <Tabs>
+      <Tab title="Direct Control">
+        Settings such as `frame_history`, `observe` and `max_call_s` read `RUA_DC_<NAME>`:
+
+        ```python
+        DirectControl(embodiment, settings={"settle": True})
+        create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle": True})
+        ```
+
+        Every setting and its default is in the [reference](/reference/direct-control#settings).
+      </Tab>
+      <Tab title="Code Control">
+        Direct Control's settings still read `RUA_DC_<NAME>`, and Code Control's own, such as `step`, `hybrid` and `cell_timeout_s`, read `RUA_CC_<NAME>`:
+
+        ```python
+        control = CodeControl(embodiment, settings={"step": True})
+        create_code_agent(model, spec=spec, settings=control.code, max_turns=40)
+        ```
+
+        Every setting and its default is in the [reference](/reference/code-control#settings).
+      </Tab>
+    </Tabs>
+  </Accordion>
+</AccordionGroup>

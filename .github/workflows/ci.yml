@@ -66,6 +66,11 @@ jobs:
         run: uv run pytest -n auto --durations=15
         env:
           RUA_TEST_SHARD: ${{ matrix.shard }}/2
+      # As root the workspace drops the agent to uid 1000, which only a root env exercises.
+      - if: steps.changes.outputs.code == 'true' && matrix.shard == 1
+        run: >-
+          sudo env PATH="$PATH" PYTHONDONTWRITEBYTECODE=1
+          .venv/bin/python -m pytest -p no:cacheprovider tests/test_code_workspace.py
 
   build:
     runs-on: ubuntu-latest

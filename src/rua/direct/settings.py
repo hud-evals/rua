@@ -22,19 +22,21 @@ SETTINGS: Settings = {
     "max_call_s": 10.0,
     "max_keyframes": 10,
     "notes": True,
-    "hindsight": False,
     "settle": False,
     "describe_cameras": True,
     "observe": False,
     "rotation": "offsets",
     "gimbal_note": True,
+    "overview_placement": "user",
+    "tries": 1,
+    "try_perturb": False,
 }
 
 _CHOICES = {
     "path_density": ("keyframes", "per_tick"),
     "frame_unit": ("steps", "seconds"),
     "rotation": FORMATS,
-    "sandbox": ("auto", "bwrap", "none"),
+    "overview_placement": ("user", "system"),
 }
 _WORDS = {"1": True, "true": True, "yes": True, "on": True}
 _WORDS |= {"0": False, "false": False, "no": False, "off": False}
@@ -112,3 +114,5 @@ def _check(settings: Settings) -> None:
         raise ValueError("setting 'frame_history': must increase and end at 0 (now)")
     if settings["max_call_s"] <= 0 or settings["max_keyframes"] < 1:
         raise ValueError("settings 'max_call_s' and 'max_keyframes' must be positive")
+    if settings["tries"] < 1:
+        raise ValueError("setting 'tries' must be at least 1")

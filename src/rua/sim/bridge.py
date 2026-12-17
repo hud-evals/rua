@@ -13,6 +13,7 @@ import sys
 import threading
 import traceback
 from abc import ABC, abstractmethod
+from collections import deque
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
 # RobotEndpoint reads it from this process's stdout.
 PORT_ANNOUNCEMENT = "HUD_SIM_PORT="
 
-# Reserved ``--init`` key for declaration-time attrs (contract / metadata / num_envs)
+# Reserved ``--init`` key for declaration-time attrs (contract / metadata / num_envs / real_time)
 # applied after the child ctor — keeps them out of subclass ``__init__`` signatures.
 HUD_STATE = "__hud_state__"
 
@@ -85,6 +86,9 @@ class _Slot:
     used: bool = False
     max_ticks: int | None = None  # this episode's cap; None is unbounded
     ticks: int = 0  # steps this slot's actions have played this episode
+    # Real time only: actions waiting for their tick, and the last one played, held while none wait.
+    queue: deque[NDArray[Any]] = field(default_factory=deque)
+    held: NDArray[Any] | None = None
 
     @property
     def capped(self) -> bool:
@@ -134,6 +138,8 @@ class _SlotRegistry:
         slot.action = None
         slot.idle = False
         slot.ws = None
+        slot.queue.clear()
+        slot.held = None
         return token
 
     def release(self, slot: _Slot) -> None:
@@ -141,6 +147,8 @@ class _SlotRegistry:
         slot.ws = None
         slot.action = None
         slot.idle = False
+        slot.queue.clear()
+        slot.held = None
         # keep used=True until configure() on the next global reset
 
 
@@ -151,11 +159,18 @@ class RobotBridge(ABC):
     before serving, and may set ``num_envs`` (default 1). Every hook is sync and runs on
     the sim thread (the main thread under ``serve``). Override ``result`` for
     richer grading, or ``result_slots`` for per-slot scores.
+
+    By default the sim is frozen while the agent thinks: each action plays one step, and no action
+    plays none. With ``real_time`` the bridge owns the clock: from a slot's first action on, it
+    steps every ``1 / control_rate`` s of wall clock, playing each slot's queued actions in order
+    and repeating its last one while none wait.
     """
 
     # Claim-frame timeout, and how long the barrier waits on a silent live slot
     # before marking it idle so peers can keep stepping.
     step_timeout: float = 30.0
+    # Zero latency by default; an env sets ``bridge.real_time = True`` to keep time running.
+    real_time: bool = False
 
     def __init__(self, *, host: str = "127.0.0.1", port: int = 0) -> None:
         # Ephemeral by default: the bound address is published after ``start()`` and tunneled.
@@ -305,6 +320,35 @@ class RobotBridge(ABC):
         ended = {"ended_by": "max_ticks"} if slot.capped else {}
         return {**grade, "max_ticks": slot.max_ticks, **ended}
 
+    async def _grade_episode(self, token: str | None) -> dict[str, Any]:
+        """Control-plane grade: this slot's score so far, read on the sim thread. Frees nothing."""
+        slot = self._registry.resolve(token)
+        return (await self._run_on_sim(self.result_slots))[slot.index]
+
+    async def _retry_episode(self, token: str | None, **options: Any) -> dict[str, Any]:
+        """Control-plane retry: reset the sim again with this episode's own task args.
+
+        The slot keeps its token and connection, and ``options`` are added to the args. A lockstep
+        batch shares one reset, so only a single-env bridge can retry one slot.
+        """
+        slot = self._registry.resolve(token)
+        if self.num_envs != 1:
+            raise ValueError(
+                f"retry resets the whole batch of {self.num_envs} envs, so it needs a "
+                "single-env bridge"
+            )
+        self.total_reward = 0.0
+        self.success = False
+        self.terminated = False
+        kwargs = {**self._episode_kwargs, **options}
+        # Real time: the clock stops before the sim resets and waits for the try's first action.
+        slot.queue.clear()
+        slot.held = None
+        self.task_description = await self._run_on_sim(self.reset, **kwargs)
+        slot.action = None
+        slot.idle = False
+        return {"prompt": self.task_description}
+
     @abstractmethod
     def reset(self, **kwargs: Any) -> str:
         """Reset the sim for a new episode; return the task prompt."""
@@ -364,7 +408,9 @@ class RobotBridge(ABC):
         )
         if self._port == 0:
             self._port = self._server.sockets[0].getsockname()[1]
-        self._tick_task = asyncio.create_task(self._tick_loop())
+        self._tick_task = asyncio.create_task(
+            self._clock_loop() if self.real_time else self._tick_loop()
+        )
         print(f"[env] robot listening on ws://{self._host}:{self._port}", flush=True)
 
     async def stop(self) -> None:
@@ -401,7 +447,10 @@ class RobotBridge(ABC):
             await self._send_slot_observation(slot, await self._run_on_sim(self.get_observation))
             async for frame in ws:
                 action = unpackb(frame)["actions"]  # codec already returns an ndarray
-                slot.action = np.asarray(action, dtype=np.float32)
+                if self.real_time:
+                    slot.queue.append(np.asarray(action, dtype=np.float32))
+                else:
+                    slot.action = np.asarray(action, dtype=np.float32)
                 slot.idle = False
                 self._action_event.set()
         except websockets.exceptions.ConnectionClosed:
@@ -413,10 +462,12 @@ class RobotBridge(ABC):
         finally:
             if slot is not None and slot.ws is ws:
                 slot.ws = None
-                slot.action = None
-                # Idle, not pending: a dropped connection must not stall the barrier
-                # for the other slots (a reconnect clears idle again).
-                slot.idle = True
+                # Real time keeps holding a disconnected slot: a control connects once per call.
+                if not self.real_time:
+                    slot.action = None
+                    # Idle, not pending: a dropped connection must not stall the barrier
+                    # for the other slots (a reconnect clears idle again).
+                    slot.idle = True
                 self._action_event.set()  # wake the barrier so it doesn't wait on us
 
     async def _tick_loop(self) -> None:
@@ -474,20 +525,84 @@ class RobotBridge(ABC):
                 await self._run_on_sim(self.step, np.stack(rows))
                 batch = await self._run_on_sim(self.get_observation)
             except Exception:
-                # A sim raise here would kill this task and wedge every client on
-                # an observation that never arrives — fail each connection instead.
-                tb = traceback.format_exc()
-                for s in self._registry.claimed():
-                    if s.ws is None:
-                        continue
-                    s.idle = True  # drop out of the barrier before close settles
-                    with contextlib.suppress(Exception):
-                        await s.ws.send(tb)  # a str frame is the wire's error convention
-                        await s.ws.close()
+                await self._fail_connections(traceback.format_exc())
                 continue
             for s in acting:
                 s.ticks += 1
                 await self._send_slot_observation(s, batch)
+
+    async def _fail_connections(self, tb: str) -> None:
+        """Send a sim raise to every connected slot and close it.
+
+        A raise in a tick task would kill it and wedge every client on an observation that
+        never arrives.
+        """
+        for s in self._registry.claimed():
+            if s.ws is None:
+                continue
+            s.idle = True  # drop out of the barrier before close settles
+            with contextlib.suppress(Exception):
+                await s.ws.send(tb)  # a str frame is the wire's error convention
+                await s.ws.close()
+
+    async def _clock_loop(self) -> None:
+        """Real time: step every ``1 / control_rate`` s of wall clock while a slot plays.
+
+        A slot plays from its first action until it ends or is released. Each tick it plays its
+        next queued action, or repeats the last one, and gets an observation only for a queued
+        one. The clock starts on the first action, which plays at once, and never bursts to
+        catch up with a slow sim.
+        """
+        loop = asyncio.get_running_loop()
+        due: float | None = None  # the next tick's wall time; None while no slot plays
+        behind = False
+        while True:
+            if due is not None:
+                await asyncio.sleep(due - loop.time())
+            self._action_event.clear()  # before the check, so an action landing after it wakes us
+            playing = [
+                s
+                for s in self._registry.claimed()
+                if not s.idle and (s.queue or s.held is not None)
+            ]
+            if not playing:
+                due = None
+                await self._action_event.wait()
+                continue
+            if due is None:
+                due, behind = loop.time(), False
+            acting = [s for s in playing if s.queue]
+            hold = self.hold_action()
+            rows = []
+            for s in self._registry.slots:
+                if s in acting:
+                    s.held = s.queue.popleft()
+                row = s.held if s in playing else hold
+                rows.append(np.asarray(row, dtype=np.float32).reshape(-1))
+            try:
+                await self._run_on_sim(self.step, np.stack(rows))
+                batch = await self._run_on_sim(self.get_observation)
+            except Exception:
+                await self._fail_connections(traceback.format_exc())
+                for s in playing:
+                    s.queue.clear()
+                    s.held = None
+                continue
+            terminated = None if batch is None else np.asarray(batch[1]).reshape(-1)
+            for s in playing:
+                s.ticks += 1
+                if s in acting:
+                    await self._send_slot_observation(s, batch)
+                # An ended slot stops, connected or not; its next observation says it ended.
+                if s.capped or (terminated is not None and bool(terminated[s.index])):
+                    s.idle = True
+                    s.queue.clear()
+                    s.held = None
+            due += 1.0 / float(self.contract["control_rate"])
+            if due < loop.time():
+                if not behind:
+                    print("[env] real-time sim is slower than its control_rate", flush=True)
+                due, behind = loop.time(), True
 
     async def _send_slot_observation(
         self,
@@ -508,6 +623,9 @@ class RobotBridge(ABC):
             },
             "terminated": slot_terminated,
         }
+        if self.real_time:
+            # The slot's sim tick, so a client's clock counts the ticks it did not see.
+            msg["meta"] = {**(msg.get("meta") or {}), "tick": slot.ticks}
         with contextlib.suppress(websockets.exceptions.ConnectionClosed):
             await slot.ws.send(packb(msg))
         if slot_terminated:
@@ -519,7 +637,8 @@ class RobotBridge(ABC):
     async def serve_control(self, host: str = "127.0.0.1", port: int = 0) -> asyncio.Server:
         """Serve the JSON-RPC side channel.
 
-        Its methods are ``capabilities``, ``url``, ``contract``, ``reset`` and ``result``.
+        Its methods are ``capabilities``, ``url``, ``contract``, ``reset``, ``result``, ``grade``
+        and ``retry``.
         """
         return await asyncio.start_server(self._handle_control, host, port)
 
@@ -547,7 +666,12 @@ class RobotBridge(ABC):
 
         A bridge that serves more, such as its own MCP tool server, appends it here.
         """
-        return [robot_capability(name=name, url=self.url, contract=await self.ensure_contract())]
+        return [robot_capability(name=name, url=self.url, contract=await self._wire_contract())]
+
+    async def _wire_contract(self) -> dict[str, Any]:
+        """The contract the wire publishes: ``ensure_contract``'s, marked when time runs on."""
+        contract = await self.ensure_contract()
+        return {**contract, "real_time": True} if self.real_time else contract
 
     async def _dispatch_control(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "capabilities":
@@ -556,7 +680,7 @@ class RobotBridge(ABC):
             return {"url": self.url}
         if method == "contract":
             # May trigger env build under lazy spawn when the contract is still empty.
-            return {"contract": await self.ensure_contract()}
+            return {"contract": await self._wire_contract()}
         if method == "reset":
             return await self._claim_episode(**params)
         if method == "result":
@@ -564,6 +688,14 @@ class RobotBridge(ABC):
             if token is not None and not isinstance(token, str):
                 raise ValueError("result: 'token' must be a string when given")
             return await self._release_episode(token)
+        if method in ("grade", "retry"):
+            params = dict(params)
+            token = params.pop("token", None)
+            if token is not None and not isinstance(token, str):
+                raise ValueError(f"{method}: 'token' must be a string when given")
+            if method == "grade":
+                return await self._grade_episode(token)
+            return await self._retry_episode(token, **params)
         raise ValueError(f"unknown method {method!r}")
 
 
@@ -575,6 +707,8 @@ def _apply_declaration_state(bridge: RobotBridge, state: dict[str, Any]) -> None
         bridge.metadata = state["metadata"]
     if "num_envs" in state:
         bridge.num_envs = int(state["num_envs"])
+    if "real_time" in state:
+        bridge.real_time = bool(state["real_time"])
 
 
 def main() -> None:

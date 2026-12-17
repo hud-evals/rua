@@ -47,8 +47,8 @@ An environment file declares a HUD `Environment`, attaches the sim and the inter
 ## Interfaces
 
 - **Direct Control** (shipped): the agent is the policy. It calls `move` with a few timed keyframes, for example
-  `{"keyframes": [{"t": 2.0, "arm": {"x": 0.5}}, {"t": 3.0, "gripper": 1.0}]}`. rua draws one smooth curve through
-  them, checks it, plays it, and replies with the camera images, each part's state and its gap to the target.
+  `{"keyframes": [{"t": 2.0, "arm": {"x": 0.5}}, {"t": 3.0, "gripper": 1.0}]}`. rua draws straight lines between
+  them, checks them, plays it, and replies with the camera images, each part's state and its gap to the target.
   Positions are metres in the robot's base frame (x forward, y left, z up), angles are degrees, `gripper` runs from
   0 (open) to 1 (closed). A part left out keeps its last command.
 - **Code Control** and **Hierarchical Control**: coming soon. Do not use them yet.
@@ -467,7 +467,7 @@ agent = create_direct_agent("claude-sonnet-4-6", spec=embodiment.spec(), cameras
 `cameras` is the number of `rgb` camera features in the contract. An env with no camera needs
 `cameras=0, image_turns=None` (the default `image_turns` fails with `max_tool_result_images: Input should be
 greater than 0`).
-The agent's system prompt covers the `move` tool, the parts and their ranges. Put the task's goal in the env's
+The agent's first user message starts with an overview that covers the `move` tool, the parts and their ranges. Put the task's goal in the env's
 `task_description` so the prompt carries it. Direct Control drives one env at a time, not a vectorized one.
 
 ## 6. Record traces
@@ -514,14 +514,17 @@ observation features whose `names` match the vector's length.
 
 Defaults suit most runs. Tune with `DirectControl(embodiment, settings={...})` or a `RUA_DC_<NAME>` variable:
 `max_call_s` (10), `max_keyframes` (10), `notes` (on: `move` takes `note`, and the `done` tool is served),
-`frame_history` (camera frames shown in a reply), `settle`, `path_density`, `observe`, `hindsight`,
-`describe_cameras`, `rotation` (`euler`, `offsets` or `axes`: how an absolute orientation is given and read back). A name rua does not know raises `ValueError`.
+`frame_history` (camera frames shown in a reply), `settle`, `path_density`, `observe`,
+`describe_cameras`, `rotation` (`euler`, `offsets` or `axes`: how an absolute orientation is given and read back),
+`tries` (1; above 1 serves `reset`, which grades the try and resets the sim to the episode's start; the episode
+grade is the last try's) and `try_perturb` (off; passes `perturb=<try>` to the sim's reset). A name rua does not know raises `ValueError`.
 
 ## Docs
 
 - Introduction and quickstart: https://docs.rua.hud.ai/start/index, https://docs.rua.hud.ai/start/quickstart
 - Concepts: https://docs.rua.hud.ai/start/concepts
-- Direct Control: https://docs.rua.hud.ai/interfaces/direct-control, https://docs.rua.hud.ai/guides/direct-control, https://docs.rua.hud.ai/reference/direct-control
+- Direct Control: https://docs.rua.hud.ai/interfaces/direct-control, https://docs.rua.hud.ai/guides/interfaces, https://docs.rua.hud.ai/reference/direct-control
+- Code Control: https://docs.rua.hud.ai/interfaces/code-as-policy, https://docs.rua.hud.ai/guides/interfaces, https://docs.rua.hud.ai/reference/code-control
 - Serving a Gym env: https://docs.rua.hud.ai/guides/serving-a-gym-env
 - Writing a bridge: https://docs.rua.hud.ai/guides/writing-a-bridge
 - Sim and contract reference: https://docs.rua.hud.ai/reference/sim, https://docs.rua.hud.ai/reference/contract

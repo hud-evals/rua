@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
 NOTE = "What you see in the images and why you chose this. One or two plain sentences."
 OBSERVE = "true to also see every camera at this keyframe's t, or null."
+REAL_TIME = (
+    "Time keeps running while you think, and the robot holds its last command until your next move."
+)
 
 _UNITS = {"m": "m", "rad": "deg", "1": "", "m/s": "m/s", "rad/s": "deg/s"}
 TAKES: dict[SpaceKind, str] = {
@@ -86,10 +89,11 @@ def move_schema(spec: RobotSpec, settings: Settings) -> dict[str, Any]:
     }
 
 
-def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
+def describe(spec: RobotSpec, settings: Settings, *, cameras: str, real_time: bool = False) -> str:
     """What each space moves, the frames, how the path is computed, the keyframe rules, and an
     example that names every part type. ``cameras``, the words for where each camera is, follow
-    the parts when the setting ``describe_cameras`` is on."""
+    the parts when the setting ``describe_cameras`` is on. ``real_time`` adds that time runs on
+    between moves."""
     motion = (
         path_text(spec) if settings["path_density"] == "keyframes" else motion_text(spec, "row")
     )
@@ -105,6 +109,7 @@ def describe(spec: RobotSpec, settings: Settings, *, cameras: str) -> str:
         "",
         "Rules",
         _rules(spec, settings),
+        *([REAL_TIME] if real_time else []),
         *(["Set note to what you see and why you chose this move."] if settings["notes"] else []),
         *_example_lines(spec, settings),
     ]
@@ -194,9 +199,9 @@ def motion_text(spec: RobotSpec, step: str = "keyframe") -> str:
     lines = []
     if len(velocity) < len(spec.parts):
         lines.append(
-            f"A position part moves on a smooth path through every {step} and comes to rest at "
-            "the last one. A position part or dimension left out or null keeps its last "
-            "command, so a closed hand stays closed."
+            f"A position part moves in a straight line at a steady speed from each {step} to the "
+            "next and comes to rest at the last one. A position part or dimension left out or "
+            "null keeps its last command, so a closed hand stays closed."
         )
     if velocity:
         lines.append(_velocity_text(velocity, step))
@@ -250,16 +255,22 @@ DONE_DESCRIPTION = (
 )
 
 
-def hindsight_schema() -> dict[str, Any]:
-    return object_schema(
-        {
-            "difficult": {"type": "string", "description": "What was hard about the task."},
-            "did_not_work": {"type": "string", "description": "What you tried that failed."},
-        }
+def tries_text(tries: int) -> str:
+    """The overview's paragraph on tries, for an episode with more than one."""
+    return (
+        f"You get {tries} tries. `reset` ends the try in progress, gives its score from "
+        "0 to 1 and how many tries are left, and puts the scene back as it was at the start for "
+        "the next one. Your final score is the score of the try in progress when the episode ends."
     )
 
 
-HINDSIGHT_DESCRIPTION = "Report what was difficult and what did not work, once, after the task."
+def reset_description(tries: int) -> str:
+    return (
+        f"End the try in progress and grade it. You get {tries} tries. The reply gives the try's "
+        "score, from 0 to 1, and how many tries are left. If any are left, the scene is reset to "
+        "how the episode started and the reply shows it. After the last try nothing more moves. "
+        "Your final score is the score of the try in progress when the episode ends."
+    )
 
 
 def bounds(part: Part, dim: Dim) -> tuple[float, float]:
