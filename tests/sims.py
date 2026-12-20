@@ -25,14 +25,14 @@ from hud.runtime import LocalRuntime
 from rua.direct import DirectControl, grade
 from rua.sim import GymBridge, RobotBridge, RobotEndpoint
 
-from .cube_sim import CubeSim, cube_contract
+from .cube_sim import CubeSim, cube_contract, cube_embodiment
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
     from pathlib import Path
 
     from hud import Run
-    from hud.capabilities import MCPClient
+    from hud.capabilities import Capability, MCPClient
     from hud.runtime import Provider
     from hud.types import ToolResult
     from numpy.typing import NDArray
@@ -273,6 +273,22 @@ async def arm_env(
             yield grade(task, control.recording) if task else await endpoint.result()
 
         yield env
+
+
+NATIVE = {"video_native": True}
+
+
+@asynccontextmanager
+async def served(
+    tmp_path: Path, control: DirectControl | None = None
+) -> AsyncGenerator[tuple[Capability, RobotEndpoint]]:
+    """The cube arm's ``control`` capability, its episode just reset."""
+    sim = cube_sim(tmp_path, reference="joint_abs")
+    control = control or DirectControl(cube_embodiment("joint_abs"))
+    async with sim_env(sim, "arm", control=control) as (_, endpoint):
+        await endpoint.reset()
+        named = {capability.name: capability for capability in await endpoint.capabilities()}
+        yield named["control"], endpoint
 
 
 EPISODE_TICKS = 3

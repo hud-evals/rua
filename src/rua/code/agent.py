@@ -16,7 +16,7 @@ from hud.agents import create_agent
 from rua.code.control import manual_text
 from rua.code.settings import read_code_settings
 from rua.direct import rotation
-from rua.direct.agent import sections
+from rua.direct.agent import check_video, sections
 from rua.direct.fused import build_with_overview
 from rua.direct.tools import REAL_TIME, frames_text, part_lines, path_text, tries_text
 
@@ -106,12 +106,19 @@ def create_code_agent(
     ``max_turns`` caps the model's turns. The prompt never mentions it. How many images stay in
     the model's context is the agent's own setting, as for any harness.
 
+    With ``video_native`` on, each hybrid ``move`` reply carries a clip, and a model that takes no
+    video raises ``ValueError``.
+
     ``kwargs`` go to ``hud.agents.create_agent``. The agent needs ``HUD_API_KEY``.
     """
     settings = read_code_settings(settings)
     rotation.check(spec, settings["rotation"])
+    options: dict[str, Any] = {"max_steps": max_turns}
+    if settings["video_native"]:
+        check_video(model)
+        options["video_clips"] = True
     return build_with_overview(
         settings,
         overview(settings, spec),
-        lambda placed: create_agent(model, **{**placed, "max_steps": max_turns, **kwargs}),
+        lambda placed: create_agent(model, **{**placed, **options, **kwargs}),
     )

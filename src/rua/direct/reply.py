@@ -83,6 +83,7 @@ def render(
     *,
     rotation: str,
     origins: Mapping[str, NDArray[np.float64]] | None = None,
+    streams: Mapping[str, str] | None = None,
 ) -> Content:
     """The reply: a JSON body with the status and every part's measured state, then each
     camera frame after its caption, oldest first. The parts the call named carry their gap to
@@ -94,7 +95,10 @@ def render(
     the status is ``observe_failed``, with the reason.
 
     An ``ee_abs`` part's orientation is shown in the ``rotation`` format, the ``offsets`` format
-    from each part's roll, pitch and yaw in ``origins`` at the episode's start."""
+    from each part's roll, pitch and yaw in ``origins`` at the episode's start.
+
+    ``streams`` maps a frame's camera name to the stream key its image's ``hud/video`` stamp
+    carries."""
     images = [_Image(frame, _png(frame.pixels), "image/png", "") for frame in frames]
     status, reason = outcome.status, outcome.reason
     if observed:
@@ -137,7 +141,13 @@ def render(
     content: Content = [TextContent(type="text", text=json.dumps(body))]
     for image in images:
         content.append(TextContent(type="text", text=_caption(image.frame, image.size)))
-        content.append(ImageContent(type="image", data=image.data, mime_type=image.mime))
+        camera = (streams or {}).get(image.frame.camera, image.frame.camera)
+        stamp = {"camera": camera, "t": image.frame.t}
+        content.append(
+            ImageContent(
+                type="image", data=image.data, mime_type=image.mime, meta={"hud/video": stamp}
+            )
+        )
     return content
 
 

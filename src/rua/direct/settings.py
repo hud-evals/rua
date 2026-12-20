@@ -31,6 +31,7 @@ SETTINGS: Settings = {
     "gimbal_note": True,
     "overview_placement": "user",
     "max_tries": 1,
+    "video_native": False,
 }
 
 _CHOICES = {
