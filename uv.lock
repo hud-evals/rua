@@ -629,8 +629,8 @@ wheels = [
 
 [[package]]
 name = "hud"
-version = "0.6.27.dev20+g25db474f"
-source = { git = "https://github.com/hud-evals/hud-python?branch=hud%2Fvideo-observer-0-6-945d#25db474fb45db2a739f56a6aa68e6a4b5bc5e96a" }
+version = "0.6.27.dev22+g8bcf3e45"
+source = { git = "https://github.com/hud-evals/hud-python?branch=hud%2Fvideo-observer-0-6-945d#8bcf3e45c4fa43e2f3e15fd856f45c3975570811" }
 dependencies = [
     { name = "anthropic" },
     { name = "asyncssh" },

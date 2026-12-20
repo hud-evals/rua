@@ -136,7 +136,6 @@ MANUAL: list[tuple[str, Callable[[Settings], bool]]] = [
     ("preview", lambda f: f["preview"]),
     ("step", lambda f: f["step"]),
     ("cameras", lambda _settings: True),
-    ("clips", lambda f: f["video_native"]),
     ("hybrid", lambda f: f["hybrid"]),
     ("segment", lambda f: "segment" in served_services(f)),
     ("track", lambda f: "track" in served_services(f)),
@@ -216,7 +215,6 @@ class CodeControl(DirectControl):
         self._workspace: Workspace | None = None
         self.cells_run = 0
         self.kernels_started = 0
-        self._cell_start: int | None = None
         self.stepper = Stepper(self)
         self._session: _Session | None = None
         self._calls: list[tuple[str, str, str | None]] = []  # run, request, error kind
@@ -607,18 +605,11 @@ class CodeControl(DirectControl):
         trace."""
         if phase == "begin":
             self.cells_run += 1
-            if self.settings["video_native"]:
-                await self.open_recording()
-                assert self._recorder is not None
-                await asyncio.to_thread(self._recorder.flush)
-                self._cell_start = self._recorder.video_end()
             return {"step": len(self.recording.ticks), "rate": self._rate}
         self.stepper.record_run()
         if images:
             await self.record_images(await asyncio.to_thread(self._shown, images))
         body: dict[str, Any] = {"step": len(self.recording.ticks)}
-        if (clips := await self._cell_clips()) is not None:
-            body["clips"] = clips
         try:
             if not self._lock.locked():
                 obs = await asyncio.wait_for(self.snapshot(), timeout=30)
@@ -636,25 +627,6 @@ class CodeControl(DirectControl):
         if obs["terminated"]:
             body["episode"] = "ended"
         return body
-
-    async def _cell_clips(self) -> list[dict[str, str]] | None:
-        """Save each camera's clip of what the cell played under ``clips/``, and return their paths
-        and cameras. ``None`` when video is off."""
-        t0, self._cell_start = self._cell_start, None
-        if t0 is None or self._recorder is None:
-            return None
-        clips = await self.cut_clips(t0, self._recorder.video_end())
-        assert self._private is not None
-        root = self._private / "workspace"
-        saved = []
-        for camera, mp4 in clips.items():
-            short = camera.rsplit("/", 1)[-1]
-            with contextlib.suppress(OSError):
-                path = await asyncio.to_thread(
-                    save_clip, root, f"{self.cells_run:03d}-{short}", mp4
-                )
-                saved.append({"path": path, "camera": short})
-        return saved
 
     def _shown(self, images: list[dict[str, Any]]) -> dict[str, bytes]:
         """The bytes of each image a cell showed, by path, leaving out one that cannot be read."""
@@ -676,28 +648,6 @@ def _empty(root: Path) -> None:
             shutil.rmtree(entry)
         else:
             entry.unlink()
-
-
-def save_clip(root: Path, stem: str, mp4: bytes) -> str:
-    """Write ``mp4`` to ``clips/<stem>.mp4`` in ``root``, or the next free ``<stem>-N.mp4``, and
-    return that path. Raises rather than follow a symlinked ``clips`` or overwrite a file."""
-    with contextlib.suppress(FileExistsError):
-        (root / "clips").mkdir()
-    folder = os.open(root / "clips", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        for n in range(100):
-            name = f"{stem}.mp4" if n == 0 else f"{stem}-{n}.mp4"
-            try:
-                file = os.open(name, flags, 0o644, dir_fd=folder)
-            except FileExistsError:
-                continue
-            with os.fdopen(file, "wb") as opened:
-                opened.write(mp4)
-            return f"clips/{name}"
-    finally:
-        os.close(folder)
-    raise FileExistsError(f"clips/{stem}.mp4 and its next names are taken")
 
 
 def shown_image(root: Path, path: object) -> bytes:

@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 from typing import TYPE_CHECKING, Any, cast
 
-import av
 import numpy as np
 import pytest
 
@@ -195,35 +193,18 @@ async def test_the_move_tool_replies_with_the_cameras_after_a_cell_moved(
     assert world.results[0]["move_tool_calls"] == 1
 
 
-async def test_a_cell_saves_a_clip_per_camera_of_what_it_played_and_a_move_call_is_stamped(
+async def test_a_move_call_after_a_cell_is_stamped_with_the_video_it_played(
     world: CodeWorld, tmp_path: Path
 ) -> None:
     async with code_env(world, tmp_path, settings={**HYBRID, "video_native": True}) as run:
-        agent, _ = await run(
-            move(ABOVE),
-            cell(f"robot.move([{LOWER!r}]); robot.move([{CLOSE!r}]).status"),
-            cell("robot.observe()['step']"),
-        )
+        agent, _ = await run(move(ABOVE), cell(f"robot.move([{LOWER!r}]).status"))
 
-    cameras = ["observation/front", "observation/wrist"]
-    stamp, moved, still = agent.results
-    assert (stamp.meta or {}).get("hud/video") == {
+    assert (agent.results[0].meta or {}).get("hud/video") == {
         "t0": 0,
         "t1": 2_066_666,
         "fps": 15,
-        "cameras": cameras,
+        "cameras": ["observation/front", "observation/wrist"],
     }
-    assert list(moved.clips) == ["clips/001-front.mp4", "clips/001-wrist.mp4"]
-    assert moved.texts[-2:] == [
-        "clip clips/001-front.mp4: front",
-        "clip clips/001-wrist.mp4: wrist",
-    ]
-    for mp4 in moved.clips.values():
-        with av.open(io.BytesIO(mp4), mode="r") as container:
-            assert sum(1 for _ in container.decode(video=0)) == 30
-    assert still.clips == {}
-    assert "## Clips" in manual_text(read_code_settings({**HYBRID, "video_native": True}, {}))
-    assert "## Clips" not in manual_text(HYBRID)
 
 
 async def test_the_episode_result_counts_each_tool_and_only_in_hybrid(
