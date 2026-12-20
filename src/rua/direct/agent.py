@@ -130,9 +130,9 @@ def create_direct_agent(
     Pass ``None`` to keep every image.
 
     ``settings`` are the interface settings, resolved by ``read_settings``: pass the ones the env's
-    ``DirectControl`` gets, so the prompt matches the tool. With ``video_native`` on, the agent
-    gets a clip of each move after its reply, and a model that takes no video raises
-    ``ValueError`` here, before the first move.
+    ``DirectControl`` gets, so the prompt matches the tool. With ``video_native`` on, each move's
+    reply carries a clip of it, and a model that takes no video raises ``ValueError`` here, before
+    the first move.
 
     The horizon applies to Claude and ``openai_compatible`` agents. A Claude agent counts
     images; an ``openai_compatible`` agent counts the replies that carry images, so it keeps

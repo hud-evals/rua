@@ -106,8 +106,8 @@ def create_code_agent(
     ``max_turns`` caps the model's turns. The prompt never mentions it. How many images stay in
     the model's context is the agent's own setting, as for any harness.
 
-    With ``video_native`` on, the agent gets a clip of what each hybrid ``move`` call played
-    after its reply, and a model that takes no video raises ``ValueError`` here.
+    With ``video_native`` on, each hybrid ``move`` call's reply carries a clip of what it played,
+    and a model that takes no video raises ``ValueError`` here.
 
     ``kwargs`` go to ``hud.agents.create_agent``. The agent needs ``HUD_API_KEY``.
     """

@@ -3,20 +3,20 @@
 ``DirectControl(embodiment).attach(endpoint)`` serves the one ``move`` tool, whose keyframes name
 the parts of the embodiment's spec, beside the ``robot`` capability. A call is parsed against the
 measured state, checked by the embodiment, played tick by tick on the wire, and answered with
-every part's measured state and the camera frames. The episode's recording, the camera video at
-``VIDEO_FPS`` with one state step per frame and one action step per request, waits in an outbox
-that the rollout polls through the ``observations`` capability.
+every part's measured state and the camera frames. The rollout's trace gets the camera video at
+``VIDEO_FPS`` with one state step per frame and one action step per request, which the env uploads
+itself: its capability declares ``telemetry``, so the rollout grants it the trace.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
 import math
 import socket
-import threading
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -28,10 +28,12 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.tools import Tool, ToolResult
 from hud.capabilities import Capability
-from hud.environment.utils import InvalidFrameError, read_frame, reply, send_frame
-from hud.utils.time import now_iso
+from hud.eval.run import export_step
+from hud.telemetry import flush
+from hud.telemetry.context import get_current_trace_id, get_mcp_trace_id
+from hud.types import VideoSegmentStep
 from jsonschema import ValidationError, validate
-from mcp.types import TextContent
+from mcp.types import BlobResourceContents, EmbeddedResource, TextContent
 
 from rua.capabilities import RobotClient
 from rua.direct import rotation
@@ -52,12 +54,13 @@ from rua.direct.tools import (
     reset_description,
 )
 from rua.telemetry.recorder import TraceRecorder
-from rua.telemetry.steps import ROBOT_STEP_SCHEMA, StateFeature
+from rua.telemetry.steps import StateFeature
 from rua.telemetry.video import Tape
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from hud.types import Step
     from numpy.typing import NDArray
 
     from rua.direct.embodiment import Embodiment
@@ -65,10 +68,22 @@ if TYPE_CHECKING:
     from rua.telemetry.steps import RequestStatus
 
 VIDEO_FPS = 30
-OUTBOX_BYTES = 32 * 1024 * 1024
 CLIP_WAIT_S = 3.0  # how long a clip waits for its last fragment to be encoded
 
 logger = logging.getLogger(__name__)
+
+
+def video_clip(camera: str, mp4: bytes, played: Mapping[str, int]) -> EmbeddedResource:
+    """``camera``'s clip of the video ``played`` spans; MCP has no video block, so a resource."""
+    return EmbeddedResource(
+        type="resource",
+        resource=BlobResourceContents(
+            uri=f"rua://clip/{camera}",
+            mimeType="video/mp4",
+            blob=base64.b64encode(mp4).decode("ascii"),
+        ),
+        _meta={"hud/video": {**played, "camera": camera}},
+    )
 
 
 def sim_tick(obs: Mapping[str, Any]) -> int | None:
@@ -166,13 +181,9 @@ class DirectControl:
         self._lock = asyncio.Lock()  # a slot takes one wire connection at a time
         self._serving: asyncio.Task[None] | None = None
         self._capability: Capability | None = None
-        self.observations: Capability | None = None
-        self._observing: asyncio.Server | None = None
-        self._outbox: list[dict[str, Any]] = []  # records the rollout has not polled yet
-        self._queued = 0
-        self._outbox_lock = threading.Lock()
         self.tape = Tape()  # with video_native, the episode's video, for clips cut in the env
         self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
+        self._trace_id: str | None = None  # this episode's trace, once known
         self._clip: dict[str, Any] | None = None  # the video the last move played
         self._tick = 0
         self._first_sim_tick = 0  # real time: the bridge's tick at the trace's opening scene
@@ -238,14 +249,8 @@ class DirectControl:
             )
         )
         await _wait_until_listening(self._serving, port)
-        self._capability = Capability.mcp(name=self.name, url=f"http://127.0.0.1:{port}/mcp")
-        self._observing = await asyncio.start_server(self._serve_observations, "127.0.0.1", 0)
-        self.observations = Capability(
-            name=f"{self.name}-observations",
-            protocol="observations",
-            url=f"tcp://127.0.0.1:{self._observing.sockets[0].getsockname()[1]}",
-            params={"observations": {"step": ROBOT_STEP_SCHEMA}},
-        )
+        tools = Capability.mcp(name=self.name, url=f"http://127.0.0.1:{port}/mcp")
+        self._capability = replace(tools, params={**tools.params, "telemetry": True})
         return self._capability
 
     async def stop(self) -> None:
@@ -257,9 +262,6 @@ class DirectControl:
             await self._serving
         self._serving = None
         self._capability = None
-        if self._observing is not None:
-            self._observing.close()
-            self._observing = self.observations = None
 
     def origins(
         self, measured: Mapping[str, NDArray[np.float64]]
@@ -279,9 +281,10 @@ class DirectControl:
         await self.open_recording()
 
     def begin_episode(self) -> None:
-        """Start a new episode: no tries graded, its first try, and an empty outbox."""
+        """Start a new episode: no tries graded, its first try, an empty tape, and the trace of the
+        rollout that reset it."""
         self.tries = Tries(self.settings["tries"])
-        self._drain()
+        self._trace_id = get_current_trace_id()
         self.tape = Tape()
         self.begin_try()
 
@@ -329,6 +332,7 @@ class DirectControl:
         if recorder is not None:
             async with self._recording:
                 await asyncio.to_thread(recorder.close)  # flushes the video tails
+                await asyncio.to_thread(flush)
 
     def _tools(self) -> list[Tool]:
         tools: list[Tool] = [
@@ -414,36 +418,6 @@ class DirectControl:
         body.update({name: scene[name] for name in ("parts", "state") if name in scene})
         return [TextContent(type="text", text=json.dumps(body)), *reply[1:]]
 
-    async def _serve_observations(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
-        """Answer the rollout's ``open``, ``poll`` and ``close``. ``poll`` and ``close`` return the
-        records outboxed since the last call, and ``close`` ends the episode first, so the video's
-        tails are among them."""
-        try:
-            while (msg := await read_frame(reader)) is not None:
-                method = msg.get("method")
-                if method == "close":
-                    await self.end_episode()
-                records = [] if method == "open" else self._drain()
-                await send_frame(writer, reply(msg.get("id", 0), {"records": records}))
-        except (InvalidFrameError, OSError):
-            pass
-        finally:
-            writer.close()
-
-    def _publish(self, name: str, payload: dict[str, Any]) -> None:
-        """Queue one record for the rollout, unless the 32 MB nobody polled are already queued."""
-        if name == "video_segment" and self.settings["video_native"]:
-            self.tape.keep(payload)
-        size = len(json.dumps(payload))
-        with self._outbox_lock:
-            if self._queued + size > OUTBOX_BYTES:
-                logger.warning("the observations outbox is full; dropping a %s record", name)
-                return
-            self._outbox.append({"name": name, "payload": {"started_at": now_iso(), **payload}})
-            self._queued += size
-
     async def cut_clips(self, t0: int, t1: int) -> dict[str, bytes]:
         """Each camera's clip of the video from ``t0`` to ``t1``, cut from the tape. Ends the open
         fragments first, and waits up to ``CLIP_WAIT_S`` for them to be encoded."""
@@ -458,11 +432,6 @@ class DirectControl:
             await asyncio.sleep(0.02)
         clips = {camera: self.tape.clip(camera, t0, t1) for camera in self._cameras}
         return {camera: clip for camera, clip in clips.items() if clip is not None}
-
-    def _drain(self) -> list[dict[str, Any]]:
-        with self._outbox_lock:
-            records, self._outbox, self._queued = self._outbox, [], 0
-        return records
 
     async def _done(self, reason: str) -> Content:
         await self.open_recording()
@@ -492,15 +461,20 @@ class DirectControl:
         self, call: Callable[..., Awaitable[Content]]
     ) -> Callable[..., Awaitable[ToolResult]]:
         """``call`` with its result stamped with the video time it played. With ``video_native``
-        the fragment ends there too, so the clip is whole."""
+        the result also carries each camera's clip of that video, as an MCP video resource."""
 
         async def run(**arguments: Any) -> ToolResult:
+            self._trace()
             self._clip = None
             content = await call(**arguments)
-            if self._clip and self.settings["video_native"] and self._recorder is not None:
-                await asyncio.to_thread(self._recorder.flush)
-            stamp = {**self._clip, "cameras": self._cameras} if self._clip else None
-            return ToolResult(content=content, meta={"hud/video": stamp} if stamp else None)
+            if (clip := self._clip) is None:
+                return ToolResult(content=content)
+            if self.settings["video_native"]:
+                clips = await self.cut_clips(clip["t0"], clip["t1"])
+                content = [*content, *(video_clip(c, mp4, clip) for c, mp4 in clips.items())]
+            return ToolResult(
+                content=content, meta={"hud/video": {**clip, "cameras": self._cameras}}
+            )
 
         return run
 
@@ -739,6 +713,20 @@ class DirectControl:
         )
         return planned, np.asarray(rows), curve.poses, wanted
 
+    def _trace(self) -> str | None:
+        """The episode's trace: the one reset saw, else the first one a tool call carries. Steps
+        recorded before it is known stay in the env."""
+        if self._trace_id is None:
+            self._trace_id = get_mcp_trace_id()
+        return self._trace_id
+
+    def _keep(self, step: Step[Any]) -> None:
+        """Export ``step`` to the episode's trace, and keep a video fragment on the tape."""
+        if isinstance(step, VideoSegmentStep) and self.settings["video_native"]:
+            self.tape.keep(step)
+        if self._trace_id is not None:
+            export_step(self._trace_id, step)
+
     def task_prompt(self, prompt: str) -> str:
         """The prompt the endpoint's ``reset`` returns. The overview states the agent's turn cap,
         which the env does not know, so the prompt is unchanged."""
@@ -758,7 +746,7 @@ class DirectControl:
             self._tick = 0
             self._first_sim_tick = sim_tick(obs) or 0
             self._recorder = TraceRecorder(
-                outbox=self._publish,
+                sink=self._keep,
                 fps=max(1, round(self._rate)),
                 obs_space=self._recorded_space,
                 keep_every_video_frame=True,

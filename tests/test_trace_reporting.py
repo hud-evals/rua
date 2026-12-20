@@ -1,8 +1,7 @@
 """What a robot run reports: every tick as state and video, and every request as an action.
 
-Direct control hands each played tick of an episode to its outbox, which the rollout polls and
-exports as the trace's spans. The cases run as a user runs it and assert the outbox's records, the
-spans they become, and the stamps a reply carries.
+Direct control exports each played tick of an episode to the rollout's trace itself. The cases run
+as a user runs it and assert the spans the trace gets and the stamps a reply carries.
 """
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ import io
 import json
 import threading
 from typing import TYPE_CHECKING, Any, cast
-from urllib.parse import urlsplit
 
 import av
 import numpy as np
@@ -21,9 +19,9 @@ import pytest
 from hud import Task
 from hud.agents.base import Agent
 from hud.capabilities import MCPClient
-from hud.environment.utils import read_frame, send_frame
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
+from hud.types import VideoSegmentStep
 from mcp.shared.exceptions import MCPError
 
 from rua.direct import DirectControl
@@ -39,7 +37,7 @@ if TYPE_CHECKING:
 
     from hud import Run, Trace
     from hud.capabilities import Capability
-    from hud.types import ToolResult
+    from hud.types import Step, ToolResult
     from numpy.typing import NDArray
 
 
@@ -67,7 +65,7 @@ def recorded(trace: Trace) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     payloads = steps(trace.trace_id, schema=ROBOT_STEP_SCHEMA)
     return (
         [p for p in payloads if p.get("source") == "observation"],
-        [p for p in payloads if p.get("source") == "video_segment"],
+        steps(trace.trace_id, schema=VideoSegmentStep.schema_tag),
     )
 
 
@@ -157,16 +155,16 @@ async def test_a_fast_sim_records_one_state_span_per_30_fps_video_frame(
 
 
 def test_each_video_frame_and_state_span_come_from_the_tick_nearest_its_time() -> None:
-    records: list[tuple[str, dict[str, Any]]] = []
-    recorder = TraceRecorder(outbox=lambda *record: records.append(record), fps=100, video_fps=30)
+    records: list[Step[Any]] = []
+    recorder = TraceRecorder(sink=records.append, fps=100, video_fps=30)
     for tick in range(12):
         frame = np.full((16, 16, 3), 10 * tick, dtype=np.uint8)
         recorder.record_observation({"camera": frame, "joints": np.array([tick, 0])}, tick=tick)
     recorder.close()
 
-    observations = [payload for name, payload in records if name == "observation"]
-    segments = [payload for name, payload in records if name == "video_segment"]
-    mp4 = b"".join(base64.b64decode(segment["segment"]["data"]) for segment in segments)
+    observations = [r.model_dump() for r in records if r.source == "observation"]
+    segments = [r for r in records if isinstance(r, VideoSegmentStep)]
+    mp4 = b"".join(base64.b64decode(segment.segment.data) for segment in segments)
     with av.open(io.BytesIO(mp4), mode="r") as container:
         shown = [int(frame.to_ndarray(format="gray").mean()) for frame in container.decode(video=0)]
     assert shown == pytest.approx([0, 30, 70, 100], abs=4)
@@ -176,15 +174,15 @@ def test_each_video_frame_and_state_span_come_from_the_tick_nearest_its_time() -
 
 
 def test_a_tick_gap_repeats_the_last_frame_so_the_video_keeps_sim_time() -> None:
-    records: list[tuple[str, dict[str, Any]]] = []
-    recorder = TraceRecorder(outbox=lambda *record: records.append(record), fps=10, video_fps=10)
+    records: list[Step[Any]] = []
+    recorder = TraceRecorder(sink=records.append, fps=10, video_fps=10)
     for tick in [0, 1, 2, 6]:
         frame = np.full((16, 16, 3), 30 * tick, dtype=np.uint8)
         recorder.record_observation({"camera": frame}, tick=tick)
     recorder.close()
 
-    segments = [payload for name, payload in records if name == "video_segment"]
-    mp4 = b"".join(base64.b64decode(segment["segment"]["data"]) for segment in segments)
+    segments = [r for r in records if isinstance(r, VideoSegmentStep)]
+    mp4 = b"".join(base64.b64decode(segment.segment.data) for segment in segments)
     with av.open(io.BytesIO(mp4), mode="r") as container:
         shown = [int(frame.to_ndarray(format="gray").mean()) for frame in container.decode(video=0)]
     assert shown == pytest.approx([0, 30, 60, 60, 60, 60, 180], abs=4)
@@ -391,27 +389,6 @@ async def test_a_camera_the_encoder_cannot_encode_costs_the_video_not_the_rollou
     assert segments == []
 
 
-class Rollout:
-    """A rollout's side of the observations capability: one connection that asks and reads."""
-
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        self.reader, self.writer = reader, writer
-
-    @classmethod
-    async def connect(cls, capability: Capability) -> Rollout:
-        url = urlsplit(capability.url)
-        return cls(*await asyncio.open_connection(url.hostname, url.port, limit=2**28))
-
-    async def records(self, method: str) -> list[dict[str, Any]]:
-        params = {"observation": "step"}
-        await send_frame(
-            self.writer, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-        )
-        reply = await read_frame(self.reader, max_bytes=2**28)
-        assert reply is not None
-        return reply["result"]["records"]
-
-
 async def move_once(tools: Capability) -> ToolResult:
     client = await MCPClient.connect(tools)
     try:
@@ -422,36 +399,11 @@ async def move_once(tools: Capability) -> ToolResult:
         await client.close()
 
 
-async def test_the_stream_starts_at_the_reset_and_closing_it_returns_the_video_tails(
+async def test_without_video_native_a_move_is_stamped_and_carries_no_clip(
     tmp_path: Path,
 ) -> None:
-    async with served(tmp_path) as (observations, _, _):
-        assert observations.params == {"observations": {"step": ROBOT_STEP_SCHEMA}}
-        rollout = await Rollout.connect(observations)
-
-        assert await rollout.records("open") == []
-        # The opening scene was recorded before anyone opened the stream, with no tool call.
-        [scene] = await rollout.records("poll")
-        assert (scene["name"], scene["payload"]["t"]) == ("observation", 0)
-        assert await rollout.records("poll") == []
-        tails = await rollout.records("close")
-
-    assert sorted((r["payload"]["camera"], r["payload"]["index"]) for r in tails) == [
-        ("observation/front", 0),
-        ("observation/front", 1),
-        ("observation/wrist", 0),
-        ("observation/wrist", 1),
-    ]
-
-
-async def test_without_video_native_a_move_is_stamped_and_fragments_stay_fixed(
-    tmp_path: Path,
-) -> None:
-    async with served(tmp_path) as (observations, tools, _):
-        rollout = await Rollout.connect(observations)
-        await rollout.records("open")
+    async with served(tmp_path) as (tools, _):
         result = await move_once(tools)
-        records = await rollout.records("poll")
 
     assert result.meta is not None
     cameras = ["observation/front", "observation/wrist"]
@@ -459,16 +411,4 @@ async def test_without_video_native_a_move_is_stamped_and_fragments_stay_fixed(
     assert [c.meta for c in result.content if c.type == "image"] == [
         {"hud/video": {"camera": camera, "t": 1_000_000}} for camera in cameras
     ]
-    assert "video_segment" not in [r["name"] for r in records]
-
-
-async def test_a_full_outbox_drops_what_does_not_fit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr("rua.direct.control.OUTBOX_BYTES", 10_000)
-    async with served(tmp_path) as (observations, tools, _):
-        await move_once(tools)
-        records = await (await Rollout.connect(observations)).records("poll")
-
-    assert [r["name"] for r in records].count("video_segment") < 4
-    assert "the observations outbox is full" in caplog.text
+    assert [c.type for c in result.content if c.type == "video"] == []

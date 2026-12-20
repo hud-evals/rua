@@ -281,14 +281,14 @@ NATIVE = {"video_native": True}
 @asynccontextmanager
 async def served(
     tmp_path: Path, control: DirectControl | None = None
-) -> AsyncGenerator[tuple[Capability, Capability, RobotEndpoint]]:
-    """The cube arm's observations and ``control`` capabilities, its episode just reset."""
+) -> AsyncGenerator[tuple[Capability, RobotEndpoint]]:
+    """The cube arm's ``control`` capability, its episode just reset."""
     sim = cube_sim(tmp_path, reference="joint_abs")
     control = control or DirectControl(cube_embodiment("joint_abs"))
     async with sim_env(sim, "arm", control=control) as (_, endpoint):
         await endpoint.reset()
         named = {capability.name: capability for capability in await endpoint.capabilities()}
-        yield named["control-observations"], named["control"], endpoint
+        yield named["control"], endpoint
 
 
 EPISODE_TICKS = 3

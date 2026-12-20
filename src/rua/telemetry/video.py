@@ -15,7 +15,7 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-from hud.types import VideoContent, VideoSegmentStep
+from hud.types import Step, VideoContent, VideoSegmentStep
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 # Receives (segment index, bytes, first frame, end frame) on the encoder thread.
 SegmentCallback = Callable[[int, bytes, int, int], None]
-Outbox = Callable[[str, dict[str, Any]], None]
+Sink = Callable[[Step[Any]], None]
 
 _FLUSH = object()
 # A flush ends the container, and the next one restarts its clock at zero, so each fragment's
@@ -217,13 +217,13 @@ class SegmentEncoder:
 
 
 class VideoStreamer:
-    """One ``SegmentEncoder`` thread per camera, sending each ``VideoSegmentStep`` to ``outbox``.
+    """One ``SegmentEncoder`` thread per camera, handing each ``VideoSegmentStep`` to ``sink``.
 
     ``fps`` is the video's frame rate. A segment's ``t0`` and ``t1`` are the microseconds of its
     first frame and of the frame after its last, on the video's clock.
     """
 
-    def __init__(self, *, fps: int, outbox: Outbox, keep_every_frame: bool = False) -> None:
+    def __init__(self, *, fps: int, sink: Sink, keep_every_frame: bool = False) -> None:
         try:
             importlib.import_module("av")
         except Exception as exc:
@@ -231,7 +231,7 @@ class VideoStreamer:
                 "robot video streaming requires PyAV (`av`), a rua dependency; reinstall rua"
             ) from exc
         self._fps = fps
-        self._outbox = outbox
+        self._sink = sink
         self._keep_every_frame = keep_every_frame
         self._encoders: dict[str, SegmentEncoder] = {}
 
@@ -261,7 +261,7 @@ class VideoStreamer:
                 encoder.finalize()
 
     def _make_encoder(self, camera: str) -> SegmentEncoder:
-        fps, outbox = self._fps, self._outbox
+        fps, sink = self._fps, self._sink
 
         def on_segment(index: int, data: bytes, first: int, end: int) -> None:
             step = VideoSegmentStep(
@@ -273,15 +273,14 @@ class VideoStreamer:
                     type="video", data=base64.b64encode(data).decode("ascii"), mimeType="video/mp4"
                 ),
             )
-            outbox(step.source, step.model_dump(mode="json", exclude_none=True))
+            sink(step)
 
         return SegmentEncoder(camera, on_segment, fps=fps, keep_every_frame=self._keep_every_frame)
 
 
 class Tape:
-    """Each camera's init segment and latest fragments, kept from the ``video_segment`` records
-    as they are outboxed, so the env cuts a clip without the rollout. Fragments past ``limit``
-    bytes go, oldest first."""
+    """Each camera's init segment and latest fragments, kept as they are encoded, so the env cuts
+    its own clips. Fragments past ``limit`` bytes go, oldest first."""
 
     def __init__(self, limit: int = 64 << 20) -> None:
         self._limit = limit
@@ -290,14 +289,13 @@ class Tape:
         self._fragments: deque[tuple[str, int, int, bytes]] = deque()
         self._bytes = 0
 
-    def keep(self, segment: dict[str, Any]) -> None:
-        """Keep one ``VideoSegmentStep`` payload."""
-        data = base64.b64decode(segment["segment"]["data"])
+    def keep(self, segment: VideoSegmentStep) -> None:
+        data = base64.b64decode(segment.segment.data)
         with self._lock:
-            if segment["index"] == 0:
-                self._inits[segment["camera"]] = data
+            if segment.index == 0:
+                self._inits[segment.camera] = data
                 return
-            self._fragments.append((segment["camera"], segment["t0"], segment["t1"], data))
+            self._fragments.append((segment.camera, segment.t0, segment.t1, data))
             self._bytes += len(data)
             while self._bytes > self._limit:
                 self._bytes -= len(self._fragments.popleft()[3])

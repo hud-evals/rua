@@ -11,7 +11,7 @@ from hud.types import ImageContent
 
 from rua.telemetry.steps import ActionStep, ObservationStep, RequestStatus, StateFeature
 
-from .video import Outbox, VideoStreamer
+from .video import Sink, VideoStreamer
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -28,12 +28,12 @@ def to_numpy(x: Any) -> NDArray[Any]:
 
 
 class TraceRecorder:
-    """Hands one episode's robot telemetry to ``outbox``, a record at a time; lifecycle stays with
-    the caller.
+    """Hands one episode's robot telemetry to ``sink``, a step at a time; lifecycle stays with the
+    caller.
 
-    Each record is a step's ``source`` and its JSON payload. Steps and video fragments share one
-    clock, microseconds from the first video frame (see ``time``). ``obs_space`` labels
-    observations from the env contract; ``state_names`` are the contract-free fallback labels.
+    Steps and video fragments share one clock, microseconds from the first video frame (see
+    ``time``). ``obs_space`` labels observations from the env contract; ``state_names`` are the
+    contract-free fallback labels.
     ``keep_every_video_frame`` makes ``record_observation`` wait for the encoder instead of
     dropping frames. ``video_fps`` encodes the video at that frame rate, below ``fps``, and records
     one state step per video frame, both from the tick nearest the frame's time, so video time
@@ -44,14 +44,14 @@ class TraceRecorder:
     def __init__(
         self,
         *,
-        outbox: Outbox,
+        sink: Sink,
         fps: int = 10,
         obs_space: dict[str, Any] | None = None,
         state_names: dict[str, list[str]] | None = None,
         keep_every_video_frame: bool = False,
         video_fps: int | None = None,
     ) -> None:
-        self._outbox = outbox
+        self._sink = sink
         self._fps = fps
         self._obs_space = obs_space
         self._state_names = state_names or {}
@@ -67,7 +67,7 @@ class TraceRecorder:
         self._video: VideoStreamer | None = None  # lazy, one per episode
 
     def _emit(self, step: Step) -> None:
-        self._outbox(step.source, step.model_dump(mode="json", exclude_none=True))
+        self._sink(step)
 
     def time(self, tick: int) -> int:
         """``tick`` in microseconds from the first video frame. A tick the video shows is its
@@ -130,7 +130,7 @@ class TraceRecorder:
         if self._video is None:
             self._video = VideoStreamer(
                 fps=self._video_fps,
-                outbox=self._outbox,
+                sink=self._sink,
                 keep_every_frame=self._keep_every_video_frame,
             )
         # Frames of ticks no one observed (a real-time sim holding) show the last observed scene.
