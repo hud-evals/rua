@@ -247,8 +247,7 @@ def test_one_variable_per_setting_and_code_beats_the_variable():
         "RUA_DC_ROTATION": "euler",
         "RUA_DC_GIMBAL_NOTE": "no",
         "RUA_DC_OVERVIEW_PLACEMENT": "system",
-        "RUA_DC_TRIES": "10",
-        "RUA_DC_TRY_PERTURB": "1",
+        "RUA_MAX_TRIES": "10",
         "RUA_DC_VIDEO_NATIVE": "1",
     }
     assert read_settings(environ=environ) == {
@@ -264,8 +263,7 @@ def test_one_variable_per_setting_and_code_beats_the_variable():
         "rotation": "euler",
         "gimbal_note": False,
         "overview_placement": "system",
-        "tries": 10,
-        "try_perturb": True,
+        "max_tries": 10,
         "video_native": True,
     }
     settings = read_settings({"notes": True, "max_call_s": 2}, environ)
@@ -283,6 +281,7 @@ def test_one_variable_per_setting_and_code_beats_the_variable():
         ({}, {"RUA_DC_PATH_DENSITY": "dense"}, "RUA_DC_PATH_DENSITY"),
         ({}, {"RUA_DC_FRAME_HISTORY": "-3,-1"}, "frame_history"),
         ({}, {"RUA_DC_OBSERV": "1"}, "RUA_DC_OBSERV"),
+        ({}, {"RUA_DC_MAX_TRIES": "3"}, "RUA_DC_MAX_TRIES"),
         ({"obsrve": True}, {}, "obsrve"),
         ({"notes": 2}, {}, "notes"),
         ({"max_keyframes": 0}, {}, "max_keyframes"),

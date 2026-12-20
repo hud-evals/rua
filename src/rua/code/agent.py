@@ -79,9 +79,9 @@ def overview(settings: Settings, spec: RobotSpec, *, real_time: bool = False) ->
             "When the task is finished, call `done` with a short reason. Moves are refused after "
             "that."
         )
-    if settings["tries"] > 1:
+    if settings["max_tries"] > 1:
         paragraphs.append(
-            tries_text(settings["tries"]) + " The kernel, its variables and its files stay."
+            tries_text(settings["max_tries"]) + " The kernel, its variables and its files stay."
         )
     paragraphs.append(manual_text(settings).strip())
     return "\n\n".join(paragraphs)

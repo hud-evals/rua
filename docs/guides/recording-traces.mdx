@@ -18,7 +18,7 @@ Every move's reply carries `_meta["hud/video"]` = `{"t0", "t1", "fps", "cameras"
 
 With `video_native` on, the end of each move also ends the encoder's open fragment, so the move's video is whole and playable as soon as the move returns. The env cuts each camera's clip from the fragments that overlap the span and returns it in the move's reply as an MCP embedded resource: a `video/mp4` blob with `_meta["hud/video"]` = `{"t0", "t1", "fps", "camera"}`. hud's MCP client turns it into a video block, which an agent sends to the model only with `video_clips`. A fragment ending costs one more keyframe, about 30 to 60% more video bytes for moves of 0.4 to 1 s, so with it off the fragments stay at 2 s.
 
-With `tries` above 1, a try's `reset` does not open a new recording: the run keeps one recording, one encoder and one clock, so `t` keeps counting up and each camera has one init segment. The reset tool call is an `ActionStep` named `reset`, spanning the scene it returns, and its reply is stamped like a move's.
+With `max_tries` above 1, a try's `reset` does not open a new recording: the run keeps one recording, one encoder and one clock, so `t` keeps counting up and each camera has one init segment. The reset tool call is an `ActionStep` named `reset`, spanning the scene it returns, and its reply is stamped like a move's.
 
 In `CodeControl`, a hybrid `move` call's reply is stamped, and carries its clips, like Direct Control's. A cell's reply is the agent's own shell output, which rua does not stamp and which carries no clips. An image a cell shows has no stream time, so it carries no stamp.
 

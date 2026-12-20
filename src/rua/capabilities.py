@@ -109,7 +109,9 @@ class RobotClient(CapabilityClient):
         than hanging the first ``get_observation``.
         """
         # Bounded dial: an undialed claim stalls the bridge's barrier for every peer.
-        ws = await websockets.connect(cap.url, max_size=None, ping_interval=None, open_timeout=30.0)
+        ws = await websockets.connect(
+            cap.url, max_size=None, ping_interval=None, open_timeout=30.0, compression=None
+        )
         raw = await ws.recv()
         if isinstance(raw, str):
             raise RuntimeError(f"robot env error on connect:\n{raw}")

@@ -244,7 +244,7 @@ async def test_two_tries_are_one_recording_with_continuous_time_and_one_init_per
         ("reset", {}),
         move({"t": 1.0, "arm": {"j1": -20}}),
     )
-    control = DirectControl(cube_embodiment("joint_abs"), settings={"tries": 2})
+    control = DirectControl(cube_embodiment("joint_abs"), settings={"max_tries": 2})
 
     async with arm_env(sim, control) as env:
         trace = await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))

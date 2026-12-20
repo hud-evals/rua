@@ -86,8 +86,8 @@ def overview(settings: Settings, spec: RobotSpec, *, max_turns: int) -> str:
     ]
     if settings["notes"]:
         paragraphs.append("Give each call a short note: what you see and why you chose this move.")
-    if settings["tries"] > 1:
-        paragraphs.append(tries_text(settings["tries"]))
+    if settings["max_tries"] > 1:
+        paragraphs.append(tries_text(settings["max_tries"]))
     paragraphs.append(
         "This robot\nIts parts, with each dimension's range and unit:\n"
         + "\n".join(part_lines(spec, settings["rotation"]))
