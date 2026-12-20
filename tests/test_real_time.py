@@ -14,7 +14,6 @@ import json
 import math
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -368,14 +367,12 @@ async def test_the_trace_keeps_sim_time_while_the_model_thinks(tmp_path: Path) -
     rate = cube["control_rate"]
     last_played = round(control.recording.ticks[-1].time_s * rate)
     observations, segments = recorded(trace)
-    trace_ticks = [obs["tick"] for obs in observations]
-    starts = [datetime.fromisoformat(obs["started_at"]) for obs in observations]
+    trace_ticks = [round(obs["t"] * rate / 1_000_000) for obs in observations]
 
-    # The opening scene at 0, then each played tick at its sim tick, a gap where the model thought.
+    # The opening scene at 0, then each played tick at its sim time, a gap where the model thought.
     assert trace_ticks[0] == 0
     assert trace_ticks[-1] == last_played
     assert max(np.diff(trace_ticks)) >= 0.5 * rate * 0.8
-    assert (starts[-1] - starts[0]).total_seconds() == pytest.approx(last_played / rate, abs=1e-3)
     # The video spans the same sim time: the gap repeats the last frame seen before it.
     assert frames_in(segments) == {
         "observation/front": last_played + 1,
