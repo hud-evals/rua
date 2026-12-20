@@ -1,4 +1,6 @@
-"""Interface settings for direct control: one default each, set in code or by ``RUA_DC_<NAME>``."""
+"""Interface settings for direct control: one default each, set in code or by ``RUA_DC_<NAME>``.
+
+``max_tries`` is read from ``RUA_MAX_TRIES`` instead, one variable for Direct and Code Control."""
 
 from __future__ import annotations
 
@@ -28,8 +30,7 @@ SETTINGS: Settings = {
     "rotation": "offsets",
     "gimbal_note": True,
     "overview_placement": "user",
-    "tries": 1,
-    "try_perturb": False,
+    "max_tries": 1,
 }
 
 _CHOICES = {
@@ -38,6 +39,8 @@ _CHOICES = {
     "rotation": FORMATS,
     "overview_placement": ("user", "system"),
 }
+# Settings both controls share, read from one variable without the control's prefix.
+_VARIABLES = {"max_tries": "RUA_MAX_TRIES"}
 _WORDS = {"1": True, "true": True, "yes": True, "on": True}
 _WORDS |= {"0": False, "false": False, "no": False, "off": False}
 
@@ -68,12 +71,13 @@ def resolve(
     for name in overrides:
         if name not in defaults:
             raise ValueError(f"unknown setting {name!r}. The settings are {', '.join(defaults)}")
+    variables = {name: _VARIABLES.get(name, f"{prefix}{name.upper()}") for name in defaults}
     for variable in environ:
-        if variable.startswith(prefix) and variable[len(prefix) :].lower() not in defaults:
+        if variable.startswith(prefix) and variable not in variables.values():
             raise ValueError(f"{variable} is not a setting. The settings are {', '.join(defaults)}")
     settings: Settings = {}
     for name, default in defaults.items():
-        variable = f"{prefix}{name.upper()}"
+        variable = variables[name]
         source = f"setting {name!r}"
         value = overrides.get(name, default)
         if name not in overrides and variable in environ:
@@ -114,5 +118,5 @@ def _check(settings: Settings) -> None:
         raise ValueError("setting 'frame_history': must increase and end at 0 (now)")
     if settings["max_call_s"] <= 0 or settings["max_keyframes"] < 1:
         raise ValueError("settings 'max_call_s' and 'max_keyframes' must be positive")
-    if settings["tries"] < 1:
-        raise ValueError("setting 'tries' must be at least 1")
+    if settings["max_tries"] < 1:
+        raise ValueError("setting 'max_tries' must be at least 1")

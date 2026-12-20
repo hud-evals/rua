@@ -49,6 +49,7 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
             "RUA_CC_OUTPUT_CHARS": "5000",
             "RUA_CC_FILE_MB": "64",
             "RUA_DC_SETTLE": "1",
+            "RUA_MAX_TRIES": "3",
             "RUA_CP_CELL_TIMEOUT_S": "1",
         },
     )
@@ -57,6 +58,7 @@ def test_settings_come_from_rua_cc_variables_and_direct_controls_rua_dc_ones() -
     assert settings["output_chars"] == 5000
     assert settings["file_mb"] == 64
     assert settings["settle"] is True
+    assert settings["max_tries"] == 3
 
 
 def test_an_override_wins_over_its_variable_and_an_unknown_name_is_refused() -> None:
