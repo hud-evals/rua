@@ -9,6 +9,7 @@ import logging
 import queue
 import struct
 import threading
+from collections import deque
 from collections.abc import Callable
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, cast
@@ -275,6 +276,46 @@ class VideoStreamer:
             outbox(step.source, step.model_dump(mode="json", exclude_none=True))
 
         return SegmentEncoder(camera, on_segment, fps=fps, keep_every_frame=self._keep_every_frame)
+
+
+class Tape:
+    """Each camera's init segment and latest fragments, kept from the ``video_segment`` records
+    as they are outboxed, so the env cuts a clip without the rollout. Fragments past ``limit``
+    bytes go, oldest first."""
+
+    def __init__(self, limit: int = 64 << 20) -> None:
+        self._limit = limit
+        self._lock = threading.Lock()
+        self._inits: dict[str, bytes] = {}
+        self._fragments: deque[tuple[str, int, int, bytes]] = deque()
+        self._bytes = 0
+
+    def keep(self, segment: dict[str, Any]) -> None:
+        """Keep one ``VideoSegmentStep`` payload."""
+        data = base64.b64decode(segment["segment"]["data"])
+        with self._lock:
+            if segment["index"] == 0:
+                self._inits[segment["camera"]] = data
+                return
+            self._fragments.append((segment["camera"], segment["t0"], segment["t1"], data))
+            self._bytes += len(data)
+            while self._bytes > self._limit:
+                self._bytes -= len(self._fragments.popleft()[3])
+
+    def reached(self, camera: str, t: int) -> bool:
+        """Whether ``camera``'s fragments run to ``t``."""
+        with self._lock:
+            return any(c == camera and t1 >= t for c, _, t1, _ in self._fragments)
+
+    def clip(self, camera: str, t0: int, t1: int) -> bytes | None:
+        """``camera``'s init segment and its fragments that overlap ``t0..t1``, one playable MP4,
+        or ``None`` when the tape has none of them."""
+        with self._lock:
+            init = self._inits.get(camera)
+            inside = [d for c, a, b, d in self._fragments if c == camera and t0 < b and a < t1]
+        if init is None or not inside:
+            return None
+        return b"".join([init, *inside])
 
 
 def _to_rgb24(arr: NDArray[Any]) -> NDArray[np.uint8] | None:

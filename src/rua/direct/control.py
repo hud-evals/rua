@@ -53,6 +53,7 @@ from rua.direct.tools import (
 )
 from rua.telemetry.recorder import TraceRecorder
 from rua.telemetry.steps import ROBOT_STEP_SCHEMA, StateFeature
+from rua.telemetry.video import Tape
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
 
 VIDEO_FPS = 30
 OUTBOX_BYTES = 32 * 1024 * 1024
+CLIP_WAIT_S = 3.0  # how long a clip waits for its last fragment to be encoded
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +171,7 @@ class DirectControl:
         self._outbox: list[dict[str, Any]] = []  # records the rollout has not polled yet
         self._queued = 0
         self._outbox_lock = threading.Lock()
+        self.tape = Tape()  # with video_native, the episode's video, for clips cut in the env
         self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
         self._clip: dict[str, Any] | None = None  # the video the last move played
         self._tick = 0
@@ -279,6 +282,7 @@ class DirectControl:
         """Start a new episode: no tries graded, its first try, and an empty outbox."""
         self.tries = Tries(self.settings["tries"])
         self._drain()
+        self.tape = Tape()
         self.begin_try()
 
     def begin_try(self) -> None:
@@ -430,6 +434,8 @@ class DirectControl:
 
     def _publish(self, name: str, payload: dict[str, Any]) -> None:
         """Queue one record for the rollout, unless the 32 MB nobody polled are already queued."""
+        if name == "video_segment" and self.settings["video_native"]:
+            self.tape.keep(payload)
         size = len(json.dumps(payload))
         with self._outbox_lock:
             if self._queued + size > OUTBOX_BYTES:
@@ -437,6 +443,21 @@ class DirectControl:
                 return
             self._outbox.append({"name": name, "payload": {"started_at": now_iso(), **payload}})
             self._queued += size
+
+    async def cut_clips(self, t0: int, t1: int) -> dict[str, bytes]:
+        """Each camera's clip of the video from ``t0`` to ``t1``, cut from the tape. Ends the open
+        fragments first, and waits up to ``CLIP_WAIT_S`` for them to be encoded."""
+        if self._recorder is None or t1 <= t0:
+            return {}
+        await asyncio.to_thread(self._recorder.flush)
+        deadline = time.monotonic() + CLIP_WAIT_S
+        while not all(self.tape.reached(camera, t1) for camera in self._cameras):
+            if time.monotonic() > deadline:
+                logger.warning("video up to %d us was not encoded in %g s", t1, CLIP_WAIT_S)
+                break
+            await asyncio.sleep(0.02)
+        clips = {camera: self.tape.clip(camera, t0, t1) for camera in self._cameras}
+        return {camera: clip for camera, clip in clips.items() if clip is not None}
 
     def _drain(self) -> list[dict[str, Any]]:
         with self._outbox_lock:

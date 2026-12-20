@@ -20,7 +20,7 @@ With `video_native` on, the end of each move also ends the encoder's open fragme
 
 With `tries` above 1, a try's `reset` does not open a new recording: the run keeps one outbox, one encoder and one clock, so `t` keeps counting up and each camera has one init segment. The reset tool call is an `ActionStep` named `reset`, spanning the scene it returns, and its reply is stamped like a move's.
 
-In `CodeControl`, a hybrid `move` call's reply is stamped like Direct Control's. An image a cell shows has no stream time, so it carries no stamp.
+In `CodeControl`, a hybrid `move` call's reply is stamped like Direct Control's. A cell's reply is the agent's own shell output, which rua does not stamp, so with `video_native` on, the cell's clips are cut in the env instead: rua keeps the episode's video segments (the latest 64 MB of fragments), ends the open fragments at the cell's start and end, and saves each camera's clip of that span to `clips/` in the workspace. An image a cell shows has no stream time, so it carries no stamp.
 
 `CodeControl` also records each image a cell shows as an observation step at the latest tick, with the image under `images`, named by its path in the workspace.
 

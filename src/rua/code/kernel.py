@@ -107,13 +107,16 @@ def cell(code: str, config: dict[str, Any], timeout: float, *, as_json: bool) ->
     reply = reply or {"error": None, "value": None, "images": [], "unshown": []}
     text = _text(reply, notices, config, workspace)
     played = after.pop("step") - before["step"]
+    clips = after.pop("clips", [])
     body = {"elapsed_s": round(played / before["rate"], 2), "steps": played, **after}
     if as_json:
-        sys.stdout.write(json.dumps({"text": text, "body": body, "images": reply["images"]}) + "\n")
+        out = {"text": text, "body": body, "images": reply["images"], "clips": clips}
+        sys.stdout.write(json.dumps(out) + "\n")
     else:
         lines = [text] if text else []
         lines.append(json.dumps(body))
         lines += [_caption(image) for image in reply["images"]]
+        lines += [f"clip {clip['path']}: {clip['camera']}" for clip in clips]
         sys.stdout.write("\n".join(lines) + "\n")
     return 1 if reply["error"] else 0
 

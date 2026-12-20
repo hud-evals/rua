@@ -74,10 +74,12 @@ class CodeAgent(ScriptedLLM):
 
 @dataclass
 class Reply:
-    """One tool result: its text blocks, the JSON body that ends the text, and its images."""
+    """One tool result: its text blocks, the JSON body that ends the text, its images and its
+    clips' bytes by path."""
 
     texts: list[str]
     images: list[tuple[str, np.ndarray]] = field(default_factory=list)
+    clips: dict[str, bytes] = field(default_factory=dict)
 
     @property
     def text(self) -> str:
@@ -106,7 +108,11 @@ async def run_cell(shell: SSHClient, code: str) -> Reply:
         data = (await shell.run(f"cat {image['path']}", encoding=None, check=True)).stdout
         texts.append(caption)
         images.append((caption, np.asarray(Image.open(io.BytesIO(data)))))
-    return Reply(texts, images)
+    clips = {}
+    for clip in reply.get("clips", []):
+        texts.append(f"clip {clip['path']}: {clip['camera']}")
+        clips[clip["path"]] = (await shell.run(f"cat {clip['path']}", encoding=None)).stdout
+    return Reply(texts, images, clips)
 
 
 def workspace_file(world: CodeWorld, path: str) -> Path:
