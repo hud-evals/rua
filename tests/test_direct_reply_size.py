@@ -1,7 +1,7 @@
 """A reply with many camera frames reaches the agent whole, however long the call ran.
 
-The MCP server streams a call that runs past 15 s as SSE, and the client drops an SSE event over
-1 MiB. ``DirectControl`` answers every call as one JSON body, so the frames stay at full size.
+``DirectControl`` answers a call that runs past 15 s as SSE, and mcp's client drops an SSE event
+over 1 MiB. hud's ``MCPClient`` raises that limit, so the frames stay at full size.
 """
 
 from __future__ import annotations
