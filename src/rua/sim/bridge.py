@@ -398,6 +398,8 @@ class RobotBridge(ABC):
         self._registry.configure(self.num_envs)
         # No keepalive: a lockstep step can block the sim (and the GIL) for
         # minutes during heavy resets; ping timeouts would sever a healthy run.
+        # No compression: the link is loopback, and deflating every tick's camera frames costs
+        # about 34 ms per MB on this core.
         self._server = await websockets.serve(
             self._handle_client,
             self._host,
@@ -405,6 +407,7 @@ class RobotBridge(ABC):
             max_size=None,
             reuse_address=True,
             ping_interval=None,
+            compression=None,
         )
         if self._port == 0:
             self._port = self._server.sockets[0].getsockname()[1]
