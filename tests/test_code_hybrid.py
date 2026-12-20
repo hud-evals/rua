@@ -213,7 +213,6 @@ async def test_a_cell_saves_a_clip_per_camera_of_what_it_played_and_a_move_call_
         "fps": 15,
         "cameras": cameras,
     }
-    # The cell's clips run from its start to its end: both moves, 2 s at 15 fps.
     assert list(moved.clips) == ["clips/001-front.mp4", "clips/001-wrist.mp4"]
     assert moved.texts[-2:] == [
         "clip clips/001-front.mp4: front",

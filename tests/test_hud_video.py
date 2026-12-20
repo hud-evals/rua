@@ -1,8 +1,5 @@
 """What rua's video does with hud 0.6: the env records it to the trace, and cuts the clips agents
-send.
-
-The cube-left fixture is a cube pushed left for 2 s, cut by rua's own encoder into an init segment
-and two fragments (0 to 1 s, 1 s to 2.07 s). The model clients are doubles; nothing is networked.
+send. The model clients are doubles; nothing is networked.
 """
 
 from __future__ import annotations
@@ -163,7 +160,7 @@ async def test_gemini_gets_the_clip_as_an_inline_video_part_with_fps_capped_at_2
     agent = GeminiAgent(GeminiConfig(model="m", model_client=SimpleNamespace(), video_clips=True))
 
     call = ToolCall(id="c", name="move", arguments={})
-    content = agent._format_result(call, clip_result(fps=fps), None)  # type: ignore[arg-type]  # noqa: SLF001
+    content = agent._format_result(call, clip_result(fps=fps), None)  # noqa: SLF001
 
     video = content.parts[-1]
     assert (video.inline_data.mime_type, video.inline_data.data) == ("video/mp4", mp4(0, 1))

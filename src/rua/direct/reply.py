@@ -97,8 +97,8 @@ def render(
     An ``ee_abs`` part's orientation is shown in the ``rotation`` format, the ``offsets`` format
     from each part's roll, pitch and yaw in ``origins`` at the episode's start.
 
-    Captions name each camera as the frame does. ``streams`` maps that name to the camera's
-    stream key, which each image's ``hud/video`` stamp carries."""
+    ``streams`` maps a frame's camera name to the stream key its image's ``hud/video`` stamp
+    carries."""
     images = [_Image(frame, _png(frame.pixels), "image/png", "") for frame in frames]
     status, reason = outcome.status, outcome.reason
     if observed:

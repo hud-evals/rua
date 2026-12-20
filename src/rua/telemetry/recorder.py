@@ -16,7 +16,6 @@ from .video import Sink, VideoStreamer
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from hud.types import Step
     from numpy.typing import NDArray
 
 
@@ -62,12 +61,9 @@ class TraceRecorder:
         self._next_frame = 0
         self._held: ObservationStep | None = None
         self._last_data: dict[str, Any] | None = None  # the latest observation's data
-        self._cut = 0  # where the last action ended
+        self._action_end = 0
         self.reward = 0.0
-        self._video: VideoStreamer | None = None  # lazy, one per episode
-
-    def _emit(self, step: Step) -> None:
-        self._sink(step)
+        self._video: VideoStreamer | None = None
 
     def time(self, tick: int) -> int:
         """``tick`` in microseconds from the first video frame. A tick the video shows is its
@@ -76,10 +72,6 @@ class TraceRecorder:
         if self._frame_tick(frame) == tick:
             return frame * 1_000_000 // self._video_fps
         return tick * 1_000_000 // self._fps
-
-    @property
-    def video_fps(self) -> int:
-        return self._video_fps
 
     def video_end(self) -> int:
         """Microseconds from the first video frame to the frame the video records next."""
@@ -122,7 +114,7 @@ class TraceRecorder:
             self._held = step
             return
         self._held = None
-        self._emit(step)
+        self._sink(step)
         frames = 0
         while self._frame_tick(self._next_frame) <= tick:
             self._next_frame += 1
@@ -141,7 +133,7 @@ class TraceRecorder:
     def record_images(self, images: Mapping[str, bytes], *, tick: int) -> None:
         """PNG images the agent was shown at ``tick``, by name, as one observation step."""
         self.flush_observation()
-        self._emit(
+        self._sink(
             ObservationStep(
                 t=self.time(tick),
                 images={
@@ -157,7 +149,7 @@ class TraceRecorder:
         """Emit the newest tick's state when its video frame was skipped."""
         if self._held is not None:
             step, self._held = self._held, None
-            self._emit(step)
+            self._sink(step)
 
     def _frame_tick(self, frame: int) -> int:
         """The tick nearest the time video frame ``frame`` shows."""
@@ -179,18 +171,17 @@ class TraceRecorder:
         started_at: datetime | None = None,
         ended: tuple[int, datetime] | None = None,
     ) -> dict[str, int]:
-        """Record one request: the video it played since the last one, the ``[T, A]`` action
-        ``rows`` it played, how it ended, and when it ran. A request recorded after it stopped
-        playing passes ``ended``, its video end and wall time then. Returns that video as
-        ``{"t0", "t1", "fps"}``."""
+        """Record one request: the video it played since the last one, its ``[T, A]`` action
+        ``rows``, how it ended, and when it ran. ``ended`` is its video end and wall time, for a
+        request recorded after it stopped playing. Returns that video as ``{"t0", "t1", "fps"}``."""
         t1, ended_at = ended or (self.video_end(), datetime.now(UTC))
-        t0, self._cut = self._cut, t1
+        t0, self._action_end = self._action_end, t1
         played = to_numpy(rows).astype(float)
-        self._emit(
+        self._sink(
             ActionStep(
                 name=name,
                 t0=t0,
-                t1=self._cut,
+                t1=self._action_end,
                 status=status,
                 reason=reason,
                 chunk=np.atleast_2d(played).tolist() if played.size else [],
@@ -199,7 +190,7 @@ class TraceRecorder:
                 ended_at=ended_at.isoformat() if started_at else None,
             )
         )
-        return {"t0": t0, "t1": self._cut, "fps": self._video_fps}
+        return {"t0": t0, "t1": self._action_end, "fps": self._video_fps}
 
     def add_reward(self, reward: float) -> None:
         """Accumulate per-step reward into this trace's total."""

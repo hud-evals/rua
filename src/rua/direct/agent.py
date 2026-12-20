@@ -131,8 +131,7 @@ def create_direct_agent(
 
     ``settings`` are the interface settings, resolved by ``read_settings``: pass the ones the env's
     ``DirectControl`` gets, so the prompt matches the tool. With ``video_native`` on, each move's
-    reply carries a clip of it, and a model that takes no video raises ``ValueError`` here, before
-    the first move.
+    reply carries a clip, and a model that takes no video raises ``ValueError``.
 
     The horizon applies to Claude and ``openai_compatible`` agents. A Claude agent counts
     images; an ``openai_compatible`` agent counts the replies that carry images, so it keeps
@@ -149,7 +148,7 @@ def create_direct_agent(
     rotation.check(spec, settings["rotation"])
     options: dict[str, Any] = {"max_steps": max_turns}
     if settings["video_native"]:
-        _check_video(model)
+        check_video(model)
         options["video_clips"] = True
     text = overview(settings, spec, max_turns=max_turns)
     if agent_type is AgentType.OPENAI_COMPATIBLE:
@@ -186,7 +185,8 @@ def _chat_agent(model: str, options: dict[str, Any]) -> ChatHorizonAgent:
     return ChatHorizonAgent(ChatHorizonConfig.model_validate({**options, "gateway": True}))
 
 
-def _check_video(model: str) -> None:
+def check_video(model: str) -> None:
+    """Raise ``ValueError`` unless ``model`` is a catalog model that takes video input."""
     if model in {member.value for member in AgentType}:
         raise ValueError(f"video_native needs a catalog model that takes video, not {model!r}")
     row = PlatformClient.from_settings().get(f"/models/{resolve_gateway_model(model).id}")

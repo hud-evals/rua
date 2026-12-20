@@ -216,7 +216,7 @@ class CodeControl(DirectControl):
         self._workspace: Workspace | None = None
         self.cells_run = 0
         self.kernels_started = 0
-        self._cell_t0: int | None = None  # with video_native, where the running cell's video starts
+        self._cell_start: int | None = None
         self.stepper = Stepper(self)
         self._session: _Session | None = None
         self._calls: list[tuple[str, str, str | None]] = []  # run, request, error kind
@@ -611,7 +611,7 @@ class CodeControl(DirectControl):
                 await self.open_recording()
                 assert self._recorder is not None
                 await asyncio.to_thread(self._recorder.flush)
-                self._cell_t0 = self._recorder.video_end()
+                self._cell_start = self._recorder.video_end()
             return {"step": len(self.recording.ticks), "rate": self._rate}
         self.stepper.record_run()
         if images:
@@ -638,9 +638,9 @@ class CodeControl(DirectControl):
         return body
 
     async def _cell_clips(self) -> list[dict[str, str]] | None:
-        """With ``video_native``, save each camera's clip of what the cell played to ``clips/``
-        in the workspace, and return their paths and cameras. ``None`` when video is off."""
-        t0, self._cell_t0 = self._cell_t0, None
+        """Save each camera's clip of what the cell played under ``clips/``, and return their paths
+        and cameras. ``None`` when video is off."""
+        t0, self._cell_start = self._cell_start, None
         if t0 is None or self._recorder is None:
             return None
         clips = await self.cut_clips(t0, self._recorder.video_end())
@@ -679,9 +679,8 @@ def _empty(root: Path) -> None:
 
 
 def save_clip(root: Path, stem: str, mp4: bytes) -> str:
-    """Write ``mp4`` as ``clips/<stem>.mp4`` in the workspace ``root``, or the next free
-    ``<stem>-N.mp4``, and return that path. The agent owns the workspace, so a ``clips`` that is
-    a symlink, or a file in the way, raises rather than being followed or overwritten."""
+    """Write ``mp4`` to ``clips/<stem>.mp4`` in ``root``, or the next free ``<stem>-N.mp4``, and
+    return that path. Raises rather than follow a symlinked ``clips`` or overwrite a file."""
     with contextlib.suppress(FileExistsError):
         (root / "clips").mkdir()
     folder = os.open(root / "clips", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)

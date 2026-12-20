@@ -72,7 +72,7 @@ class _Run:
 
     started_at: datetime
     rows: list[NDArray[np.float64]] = field(default_factory=list)
-    ticks: int = 0  # the recording's ticks after the run's last step
+    recorded_ticks: int = 0
     ended: tuple[int, datetime] | None = None
     status: RequestStatus = "completed"
 
@@ -108,14 +108,14 @@ class Stepper:
         control = self.control
         recorder = control._recorder  # noqa: SLF001
         ticks = len(control.recording.ticks)
-        if self._run is not None and self._run.ticks != ticks - 1:
+        if self._run is not None and self._run.recorded_ticks != ticks - 1:
             self.record_run()
         if recorder is None:
             return
         if self._run is None:
             self._run = _Run(started_at)
         self._run.rows.append(action)
-        self._run.ticks = ticks
+        self._run.recorded_ticks = ticks
         self._run.ended = (recorder.video_end(), datetime.now(UTC))
         self._run.status = status
         if status != "completed":

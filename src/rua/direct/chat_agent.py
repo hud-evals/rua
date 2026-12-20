@@ -2,10 +2,10 @@
 
 hud's ``OpenAIChatAgent`` sends only the last image of a tool result and never drops an old
 one, so a multi-camera reply reaches the model as one camera and a long episode ends in the
-provider's request size limit. This subclass sends every image, records each one in the run's
-observed refs as the stock agent records the last, and replaces the images of
-turns older than ``image_turns`` with a text stub, the same horizon a Claude agent gets. A clip
-(``video_clips``) is pruned with the images of its turn.
+provider's request size limit. This subclass sends every image, records each in the run's
+observed refs as the stock agent records the last, and replaces the images and clips
+(``video_clips``) of turns older than ``image_turns`` with a text stub, the same horizon a Claude
+agent gets.
 """
 
 from __future__ import annotations

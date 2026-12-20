@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     from rua.telemetry.steps import RequestStatus
 
 VIDEO_FPS = 30
-CLIP_WAIT_S = 3.0  # how long a clip waits for its last fragment to be encoded
+CLIP_WAIT_S = 3.0
 
 logger = logging.getLogger(__name__)
 
@@ -181,10 +181,10 @@ class DirectControl:
         self._lock = asyncio.Lock()  # a slot takes one wire connection at a time
         self._serving: asyncio.Task[None] | None = None
         self._capability: Capability | None = None
-        self.tape = Tape()  # with video_native, the episode's video, for clips cut in the env
+        self.tape = Tape()
         self._recorder: TraceRecorder | None = None  # this episode's trace telemetry
         self._trace_id: str | None = None  # this episode's trace, once known
-        self._clip: dict[str, Any] | None = None  # the video the last move played
+        self._played: dict[str, Any] | None = None
         self._tick = 0
         self._first_sim_tick = 0  # real time: the bridge's tick at the trace's opening scene
         self.real_time = False  # the robot's contract says time runs while the agent thinks
@@ -398,7 +398,7 @@ class DirectControl:
             finally:
                 await client.close()
             await self._record(obs)
-            self._clip = self.record_request(0, [], "completed", None, started_at, name="reset")
+            self._played = self.record_request(0, [], "completed", None, started_at, name="reset")
         measured = self.embodiment.measure(obs["data"])
         when = self._recorder.time(self._tick - 1) if self._recorder else 0
         frames = [
@@ -465,9 +465,9 @@ class DirectControl:
 
         async def run(**arguments: Any) -> ToolResult:
             self._trace()
-            self._clip = None
+            self._played = None
             content = await call(**arguments)
-            if (clip := self._clip) is None:
+            if (clip := self._played) is None:
                 return ToolResult(content=content)
             if self.settings["video_native"]:
                 clips = await self.cut_clips(clip["t0"], clip["t1"])
@@ -567,7 +567,7 @@ class DirectControl:
             if outcome.status == "completed" and ends_short(outcome, final, self._spec):
                 outcome = replace(outcome, status="stopped_short")
         frames, snapshots = self._frames(observed, first_tick, played, history)
-        self._clip = self.record_request(
+        self._played = self.record_request(
             first_tick, sent, outcome.status, outcome.reason, started_at
         )
         reply = render(

@@ -27,16 +27,17 @@ SegmentCallback = Callable[[int, bytes, int, int], None]
 Sink = Callable[[Step[Any]], None]
 
 _FLUSH = object()
-# A flush ends the container, and the next one restarts its clock at zero, so each fragment's
-# decode time is rewritten to its first frame in units of 1/_FRAME_TICKS frame.
+# A flush ends the container and the next restarts its clock at zero, so each fragment's decode
+# time is rewritten in units of 1/_FRAME_TICKS frame.
 _FRAME_TICKS = 1000
+TAPE_BYTES = 64 << 20
 
 
 class SegmentEncoder:
     """Encode one camera's frames to CMAF segments, passed to ``on_segment`` on the encoder thread.
 
     Segment 0 is the init segment; each later one is a fragment of about
-    ``segment_seconds``, or less when ``flush`` cut it. The encoder is also the file-like sink
+    ``segment_seconds``, or less when ``cut``. The encoder is also the file-like sink
     PyAV muxes into, so ``write`` dispatches each segment as soon as it is whole.
     """
 
@@ -63,7 +64,7 @@ class SegmentEncoder:
         self._pos = self._scan = 0  # write position, and how far boxes have been parsed
         self._index = 0
         self._pending = b""
-        self._encoded = self._frag = 0  # frames encoded, and those before the open fragment
+        self._encoded = self._fragment_start = 0
         self._thread = threading.Thread(
             target=self._run, name=f"hud-robot-video-{camera}", daemon=True
         )
@@ -129,14 +130,14 @@ class SegmentEncoder:
             self._pending += box
             # mdat ends a fragment → ship this moof+mdat as one segment
             if btype == b"mdat":
-                self._dispatch(self._pending, self._frag, self._encoded)
-                self._pending, self._frag = b"", self._encoded
+                self._dispatch(self._pending, self._fragment_start, self._encoded)
+                self._pending, self._fragment_start = b"", self._encoded
         return len(b)
 
     def _timed(self, moof: bytes) -> bytes:
-        """``moof`` with its decode time (a 64-bit ``tfdt``) set to ``self._frag`` frames."""
+        """``moof`` with its decode time (a 64-bit ``tfdt``) set to the fragment's first frame."""
         at = moof.index(b"tfdt") + 8
-        return moof[:at] + struct.pack(">Q", self._frag * _FRAME_TICKS) + moof[at + 8 :]
+        return moof[:at] + struct.pack(">Q", self._fragment_start * _FRAME_TICKS) + moof[at + 8 :]
 
     def seek(self, offset: int, whence: int = 0) -> int:
         self._pos = (0, self._pos, len(self._buf))[whence] + offset
@@ -264,26 +265,28 @@ class VideoStreamer:
         fps, sink = self._fps, self._sink
 
         def on_segment(index: int, data: bytes, first: int, end: int) -> None:
-            step = VideoSegmentStep(
-                camera=camera,
-                index=index,
-                t0=first * 1_000_000 // fps,
-                t1=end * 1_000_000 // fps,
-                segment=VideoContent(
-                    type="video", data=base64.b64encode(data).decode("ascii"), mimeType="video/mp4"
-                ),
+            sink(
+                VideoSegmentStep(
+                    camera=camera,
+                    index=index,
+                    t0=first * 1_000_000 // fps,
+                    t1=end * 1_000_000 // fps,
+                    segment=VideoContent(
+                        type="video",
+                        data=base64.b64encode(data).decode("ascii"),
+                        mimeType="video/mp4",
+                    ),
+                )
             )
-            sink(step)
 
         return SegmentEncoder(camera, on_segment, fps=fps, keep_every_frame=self._keep_every_frame)
 
 
 class Tape:
     """Each camera's init segment and latest fragments, kept as they are encoded, so the env cuts
-    its own clips. Fragments past ``limit`` bytes go, oldest first."""
+    its own clips. Fragments past ``TAPE_BYTES`` go, oldest first."""
 
-    def __init__(self, limit: int = 64 << 20) -> None:
-        self._limit = limit
+    def __init__(self) -> None:
         self._lock = threading.Lock()
         self._inits: dict[str, bytes] = {}
         self._fragments: deque[tuple[str, int, int, bytes]] = deque()
@@ -297,7 +300,7 @@ class Tape:
                 return
             self._fragments.append((segment.camera, segment.t0, segment.t1, data))
             self._bytes += len(data)
-            while self._bytes > self._limit:
+            while self._bytes > TAPE_BYTES:
                 self._bytes -= len(self._fragments.popleft()[3])
 
     def reached(self, camera: str, t: int) -> bool:

@@ -369,7 +369,6 @@ async def test_the_trace_keeps_sim_time_while_the_model_thinks(tmp_path: Path) -
     observations, segments = recorded(trace)
     trace_ticks = [round(obs["t"] * rate / 1_000_000) for obs in observations]
 
-    # The opening scene at 0, then each played tick at its sim time, a gap where the model thought.
     assert trace_ticks[0] == 0
     assert trace_ticks[-1] == last_played
     assert max(np.diff(trace_ticks)) >= 0.5 * rate * 0.8

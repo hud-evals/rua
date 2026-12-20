@@ -88,20 +88,14 @@ async def test_every_played_tick_streams_to_the_trace_as_state_and_one_video_per
     assert frames_in(segments) == {"observation/front": 1 + ticks, "observation/wrist": 1 + ticks}
     assert [obs["t"] for obs in observations] == [k * 1_000_000 // 15 for k in range(1 + ticks)]
     assert observations[-1]["state"]
-    # Each call's body places it on the video, and its stamp says which video time it played,
-    # from the last call's end, so the first call's clip opens on the reset scene, and of which
-    # cameras.
     assert [(body["steps"], body["elapsed_s"]) for body in agent.bodies()] == [(15, 1.0)] * 2
     cameras = ["observation/front", "observation/wrist"]
     assert [result.meta["hud/video"] for result in agent.results if result.meta] == [
         {"t0": 0, "t1": 1_066_666, "fps": 15, "cameras": cameras},
         {"t0": 1_066_666, "t1": 2_066_666, "fps": 15, "cameras": cameras},
     ]
-    # A flush closes each camera's fragment at every call's end, so a call's video is whole
-    # fragments, and the camera's fragments tile the video.
     front = [s for s in segments if s["camera"] == "observation/front" and s["index"]]
     assert [(s["t0"], s["t1"]) for s in front] == [(0, 1_066_666), (1_066_666, 2_066_666)]
-    # One clock: each move's action, stamp, observations and joined fragments share its span.
     stamps = [result.meta["hud/video"] for result in agent.results if result.meta]
     for action, stamp in zip(requests_in(trace), stamps, strict=True):
         span = (stamp["t0"], stamp["t1"])
@@ -258,7 +252,6 @@ async def test_two_tries_are_one_recording_with_continuous_time_and_one_init_per
     observations, segments = recorded(trace)
     times = [obs["t"] for obs in observations]
     assert times == sorted(set(times))
-    # The reset's scene is the next tick, and each action starts where the last one ended.
     actions = requests_in(trace)
     assert [a["name"] for a in actions] == ["move", "reset", "move"]
     assert [a["t0"] for a in actions[1:]] == [a["t1"] for a in actions[:-1]]
