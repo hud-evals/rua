@@ -161,11 +161,11 @@ yield grade(LIFT, control.recording)
 
 ## Tries
 
-With the `tries` setting above 1, the agent gets several tries at the episode and the `reset` tool, which grades the try in progress and resets the sim to the episode's start. The episode's grade is the score of the try in progress when it ends, not the best try's. The settings, the reply, the scores and the recording across tries are in [Iterative improvement](/reference/iterative-improvement).
+With the `max_tries` setting above 1, the agent gets several tries at the episode and the `reset` tool, which grades the try in progress and resets the sim to the episode's start. The episode's grade is the score of the try in progress when it ends, not the best try's. The settings, the reply, the scores and the recording across tries are in [Iterative improvement](/reference/iterative-improvement).
 
 ## Settings
 
-The interface settings are the tunable factors of the interface itself. `rua.direct.SETTINGS` holds each setting's one default. `DirectControl(embodiment)` and `create_direct_agent(...)` resolve every setting the same way, so the tool and the prompt agree: the value in their `settings=` argument, else the `RUA_DC_<NAME>` variable, else the default. A setting it does not know, or a value that does not parse, raises a `ValueError` that names it.
+The interface settings are the tunable factors of the interface itself. `rua.direct.SETTINGS` holds each setting's one default. `DirectControl(embodiment)` and `create_direct_agent(...)` resolve every setting the same way, so the tool and the prompt agree: the value in their `settings=` argument, else the `RUA_DC_<NAME>` variable, else the default. `max_tries` reads `RUA_MAX_TRIES`, the variable Code Control reads too. A setting it does not know, or a value that does not parse, raises a `ValueError` that names it.
 
 ```python
 DirectControl(embodiment, settings={"settle": True})
@@ -185,8 +185,7 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |
 | `describe_cameras` | On. The `move` description says once where each camera is, from each camera's [`camera`](/reference/contract#camera-placement) contract field. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
-| `tries` | 1. Above 1, the agent gets that many tries and the `reset` tool; see [Iterative improvement](/reference/iterative-improvement). |
-| `try_perturb` | Off. When on, each reset passes `perturb=<try number>` to the sim's reset, for an env that varies its start mildly; see [Iterative improvement](/reference/iterative-improvement#turning-it-on). |
+| `max_tries` | 1. Above 1, the agent gets that many tries and the `reset` tool; see [Iterative improvement](/reference/iterative-improvement). |
 
 An episode has no limit of rua's own. If a benchmark's standard implementation has a time limit, the environment states it in the task prompt.
 

@@ -277,10 +277,10 @@ class RobotEndpoint:
         """This slot's score dict so far, as ``result`` would give it, without freeing the slot."""
         return await self._call("grade", {"token": token})
 
-    async def retry(self, *, token: str | None = None, **options: Any) -> dict[str, Any]:
+    async def retry(self, *, token: str | None = None) -> dict[str, Any]:
         """Reset the sim to this episode's start: the bridge's ``reset`` again with the episode's
-        own task args, plus ``options``. The slot stays claimed; returns ``{"prompt"}``."""
-        return await self._call("retry", {"token": token, **options})
+        own task args. The slot stays claimed; returns ``{"prompt"}``."""
+        return await self._call("retry", {"token": token})
 
     async def release_claim(self) -> None:
         """Free this session's slot if ``result`` never ran (cancel / bye / drop)."""

@@ -133,7 +133,7 @@ class Tries:
 class DirectControl:
     """Serve an embodiment's ``move`` tool over MCP on a ``robot`` capability.
 
-    With the setting ``tries`` above 1 it also serves ``reset``. A try is graded the
+    With the setting ``max_tries`` above 1 it also serves ``reset``. A try is graded the
     way the episode is: by ``task`` on the control's recording when it is set, else by the
     endpoint's sim. An env whose task changes per episode sets ``control.task`` in its template.
     """
@@ -155,7 +155,7 @@ class DirectControl:
         self.timing = CallTiming()
         self._endpoint: RobotEndpoint | None = None
         self._episode = _Episode()
-        self.tries = Tries(self.settings["tries"])
+        self.tries = Tries(self.settings["max_tries"])
         self.recording = Recording()  # this try's ticks, for grading outside the sim
         self._lock = asyncio.Lock()  # a slot takes one wire connection at a time
         self._serving: asyncio.Task[None] | None = None
@@ -256,7 +256,7 @@ class DirectControl:
     def begin_episode(self) -> None:
         """Start a new episode: no tries graded, its first try, and the trace of the rollout that
         reset it, when the env runs in the rollout's process."""
-        self.tries = Tries(self.settings["tries"])
+        self.tries = Tries(self.settings["max_tries"])
         self._trace_id = get_current_trace_id()
         self.begin_try()
 
@@ -360,8 +360,7 @@ class DirectControl:
             if self.tries.left == 0:
                 body["reason"] = _TRIES_OVER
                 return [TextContent(type="text", text=json.dumps(body))]
-            perturb = {"perturb": self.tries.total - self.tries.left + 1}
-            await self._endpoint.retry(**(perturb if self.settings["try_perturb"] else {}))
+            await self._endpoint.retry()
             self.begin_try()
             client = await RobotClient.connect(self._robot)
             try:

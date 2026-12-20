@@ -325,11 +325,11 @@ class RobotBridge(ABC):
         slot = self._registry.resolve(token)
         return (await self._run_on_sim(self.result_slots))[slot.index]
 
-    async def _retry_episode(self, token: str | None, **options: Any) -> dict[str, Any]:
+    async def _retry_episode(self, token: str | None) -> dict[str, Any]:
         """Control-plane retry: reset the sim again with this episode's own task args.
 
-        The slot keeps its token and connection, and ``options`` are added to the args. A lockstep
-        batch shares one reset, so only a single-env bridge can retry one slot.
+        The slot keeps its token and connection. A lockstep batch shares one reset, so only a
+        single-env bridge can retry one slot.
         """
         slot = self._registry.resolve(token)
         if self.num_envs != 1:
@@ -340,11 +340,10 @@ class RobotBridge(ABC):
         self.total_reward = 0.0
         self.success = False
         self.terminated = False
-        kwargs = {**self._episode_kwargs, **options}
         # Real time: the clock stops before the sim resets and waits for the try's first action.
         slot.queue.clear()
         slot.held = None
-        self.task_description = await self._run_on_sim(self.reset, **kwargs)
+        self.task_description = await self._run_on_sim(self.reset, **self._episode_kwargs)
         slot.action = None
         slot.idle = False
         return {"prompt": self.task_description}
@@ -692,13 +691,12 @@ class RobotBridge(ABC):
                 raise ValueError("result: 'token' must be a string when given")
             return await self._release_episode(token)
         if method in ("grade", "retry"):
-            params = dict(params)
-            token = params.pop("token", None)
+            token = params.get("token")
             if token is not None and not isinstance(token, str):
                 raise ValueError(f"{method}: 'token' must be a string when given")
             if method == "grade":
                 return await self._grade_episode(token)
-            return await self._retry_episode(token, **params)
+            return await self._retry_episode(token)
         raise ValueError(f"unknown method {method!r}")
 
 
