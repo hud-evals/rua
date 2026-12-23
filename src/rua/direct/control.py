@@ -445,26 +445,39 @@ class DirectControl:
                     watch = Settle(self._spec, outcome.target, self._rate)
                     watch.observe(self._spec.flatten(measured))
 
-                async def send(row: NDArray[np.float64]) -> None:
+                # Keep history, real-time and settling frames available on every tick.
+                sparse = (
+                    self.settings["render_on_reply"] and self._offsets == [0] and not self.real_time
+                )
+                last_images = {name: obs["data"][name] for name in self._cameras} if sparse else {}
+
+                async def send(row: NDArray[np.float64], *, render: bool = True) -> None:
                     nonlocal obs, wire, played
                     mark = time.perf_counter()
-                    await client.send_action(row)
+                    await client.send_action(row, render=render)
                     sent.append(row)
                     obs = await client.get_observation(privileged=True)
                     wire += time.perf_counter() - mark
-                    await self._record(obs)
-                    cameras = self._cameras_of(obs)
-                    history.push(cameras)
-                    self._tick_recorded(obs)
                     played += 1
-                    if played in wanted:
-                        observed[played] = cameras
+                    if render or obs["terminated"] or all(k in obs["data"] for k in self._cameras):
+                        cameras = self._cameras_of(obs)
+                        history.push(cameras)
+                        if played in wanted:
+                            observed[played] = cameras
+                        if sparse:
+                            last_images.update({name: obs["data"][name] for name in self._cameras})
+                        await self._record(obs)
+                    else:
+                        # Hold the last real view on the trace only. Grade the actual tick.
+                        await self._record({**obs, "data": {**obs["data"], **last_images}})
+                    self._tick_recorded(obs)
 
                 def flat() -> NDArray[np.float64]:
                     return self._spec.flatten(self.embodiment.measure(obs["data"]))
 
-                for row in rows[: self._max_ticks]:
-                    await send(row)
+                planned = rows[: self._max_ticks]
+                for index, row in enumerate(planned, 1):
+                    await send(row, render=not sparse or index == len(planned) or index in wanted)
                     if watch is not None:
                         watch.observe(flat())
                     if obs["terminated"]:

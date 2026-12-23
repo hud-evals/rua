@@ -81,6 +81,7 @@ class _Slot:
     token: str | None = None
     ws: Any = None
     action: NDArray[Any] | None = None
+    render: bool = True  # a fresh observation on connect and by default on every action
     idle: bool = False  # not a barrier participant (disconnected / terminated)
     # Touched this episode; after release stays unreclaimable until the next global reset.
     used: bool = False
@@ -442,16 +443,19 @@ class RobotBridge(ABC):
             slot = self._registry.resolve(claim["claim"])
             if slot.ws is not None:
                 raise RuntimeError(f"slot {slot.index} already has a live connection")
+            slot.render = True
             slot.ws = ws
             slot.action = None
             slot.idle = False
             self._action_event.set()  # wake tick loop waiting for dialing to finish
             await self._send_slot_observation(slot, await self._run_on_sim(self.get_observation))
             async for frame in ws:
-                action = unpackb(frame)["actions"]  # codec already returns an ndarray
+                message = unpackb(frame)
+                action = message["actions"]  # codec already returns an ndarray
                 if self.real_time:
                     slot.queue.append(np.asarray(action, dtype=np.float32))
                 else:
+                    slot.render = message.get("render") is not False
                     slot.action = np.asarray(action, dtype=np.float32)
                 slot.idle = False
                 self._action_event.set()

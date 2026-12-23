@@ -178,6 +178,7 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `gimbal_note` | On. The frames text of the `move` description and the overview includes a paragraph that explains gimbal lock: near pitch of +90 or -90 degrees roll and yaw turn the hand about the same axis, so the readback may show other roll and yaw numbers than were sent; trust the reply's gap and the images, keep sending the angles meant, and turn the wrist by changing one's own roll or yaw. Applies to the `euler` and `offsets` formats; `axes` has no angles to lock and never carries it. |
 | `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
 | `overview_placement` | `user`: the overview is the start of the first user message, `overview + "\n\n" + task prompt`, and the agent sends no system prompt. `RUA_DC_OVERVIEW_PLACEMENT=system` sends the overview as the system prompt instead, with the task prompt as the first user message, as before. The overview text is the same either way. Read by `create_direct_agent` and `create_code_agent`, and by `CodeControl`, whose `reset` prompt then leaves the overview out. |
+| `render_on_reply` | Off. Set `RUA_DC_RENDER_ON_REPLY=1` on the environment to skip intermediate camera work during multi-tick moves on supported Gym environments. |
 | `frame_history` | `(0,)`: each camera now only. `RUA_DC_FRAME_HISTORY=-14,-7,0` also shows each camera 14 and 7 control steps ago, oldest first. `frame_unit` is `steps`, or `seconds`. |
 | `observe` | Off. When on, a keyframe can take `observe: true`, and the reply shows every camera at that keyframe's `t`. At most 5 keyframes of a call may observe. |
 | `max_call_s` | 10 s |
@@ -188,6 +189,14 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `max_tries` | 1. Above 1, the agent gets that many tries and the `reset` tool; see [Iterative improvement](/reference/iterative-improvement). |
 
 An episode has no limit of rua's own. If a benchmark's standard implementation has a time limit, the environment states it in the task prompt.
+
+### Rendering on reply
+
+Use `DirectControl(embodiment, settings={"render_on_reply": True})` for validated tasks whose agent needs a current view at the end of each move. A 15-tick move still steps the environment, records actions and processes state on every tick. With the default frame history, it can render just the final camera set. Reset, requested `observe` keyframes, the actual last tick on early termination or truncation, and settling ticks retain their views. Single-tick moves have no frames to skip.
+
+The trace holds the last rendered view between samples. Use the default mode for continuous video, motion review and visual grading. Frame history with past offsets, real-time bridges, batched environments and environments without the hook keep rendering normally.
+
+A single-environment Gym implementation can opt in by defining `defer_images()` on its unwrapped environment. This context manager surrounds the normal wrapped step and yields a callable that returns the missing observation entries at the current pose, such as `{"images": ...}`. The bridge calls it if an intermediate step turns out to be the last step or a client reconnects. Restore normal rendering on exit, including on exceptions. Only support the hook when all wrappers and task logic can use the intermediate numeric observation alone, and the callable returns exactly the public images the wrappers would expose.
 
 ## `create_direct_agent`
 
