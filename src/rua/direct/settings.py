@@ -20,6 +20,7 @@ MAX_OBSERVED = 5
 SETTINGS: Settings = {
     "path_density": "keyframes",
     "frame_history": (0.0,),
+    "render_on_reply": False,
     "frame_unit": "steps",
     "max_call_s": 10.0,
     "max_keyframes": 10,
