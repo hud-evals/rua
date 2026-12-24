@@ -422,7 +422,7 @@ class DirectControl:
         played = 0
         sent: list[NDArray[np.float64]] = []
         verdict: Verdict | None = None
-        # One short wire connection per call: the sim is frozen while the model thinks.
+        # One short wire connection per call. A real-time sim keeps running between calls.
         async with self._lock:
             client = await RobotClient.connect(self._robot)
             try:
@@ -431,15 +431,11 @@ class DirectControl:
                 wire += time.perf_counter() - mark
                 await self._open_recording(obs)
                 first_tick = self.trace_tick_of(obs)
-                history = self._history
-                if history is None:
-                    history = self._history = FrameHistory(self._offsets)
-                if len(history) == 0:
-                    history.push(self._cameras_of(obs))
+                history = self._start_history(obs)
                 measured = self.embodiment.measure(obs["data"])
                 self.origins(measured)
                 outcome, rows, poses, wanted = self._plan(keyframes, note, obs, measured, invalid)
-                observed: dict[int, dict[str, NDArray[np.uint8]]] = {}
+                observed: dict[int, tuple[int, dict[str, NDArray[np.uint8]]]] = {}
                 watch = None
                 if self.settings["settle"] and outcome.target is not None:
                     watch = Settle(self._spec, outcome.target, self._rate)
@@ -454,11 +450,13 @@ class DirectControl:
                     wire += time.perf_counter() - mark
                     await self._record(obs)
                     cameras = self._cameras_of(obs)
-                    history.push(cameras)
+                    tick = sim_tick(obs)
+                    history.push(cameras, tick)
                     self._tick_recorded(obs)
                     played += 1
                     if played in wanted:
-                        observed[played] = cameras
+                        # A hold advances the bridge clock without playing another row.
+                        observed[played if tick is None else tick] = (played, cameras)
 
                 def flat() -> NDArray[np.float64]:
                     return self._spec.flatten(self.embodiment.measure(obs["data"]))
@@ -496,7 +494,8 @@ class DirectControl:
             )
             if outcome.status == "completed" and ends_short(outcome, final, self._spec):
                 outcome = replace(outcome, status="stopped_short")
-        frames, snapshots = self._frames(observed, played, history)
+        now = played if history.last_tick is None else history.last_tick
+        frames, snapshots = self._frames(observed, now, history)
         self.record_request(first_tick, sent, outcome.status, outcome.reason, started_at)
         reply = render(
             outcome,
@@ -511,28 +510,37 @@ class DirectControl:
         self.timing = CallTiming(time.perf_counter() - began, wire)
         return reply
 
+    def _start_history(self, obs: dict[str, Any]) -> FrameHistory:
+        """A call's first observation can be newer than the last frame in real time."""
+        if self._history is None:
+            self._history = FrameHistory(self._offsets)
+        tick = sim_tick(obs)
+        if not self._history or tick is not None or self._history.last_tick is not None:
+            self._history.push(self._cameras_of(obs), tick)
+        return self._history
+
     def _frames(
         self,
-        observed: Mapping[int, Mapping[str, NDArray[np.uint8]]],
-        played: int,
+        observed: Mapping[int, tuple[int, Mapping[str, NDArray[np.uint8]]]],
+        now: int,
         history: FrameHistory,
     ) -> tuple[list[Frame], list[list[Frame]]]:
         """The history frames and the observed snapshots, each tick once. A history frame of an
         observed tick carries the snapshot's call time."""
         rate = self._rate
         frames = [
-            replace(frame, call_s=tick / rate)
-            if (tick := played - round(-frame.offset_s * rate)) in observed
+            replace(frame, call_s=observed[tick][0] / rate)
+            if (tick := now - round(-frame.offset_s * rate)) in observed
             else frame
             for frame in history.pick(rate)
         ]
-        shown = {played - age for age in history.ages()}
+        shown = {now - age for age in history.ages()}
         snapshots = [
             [
-                Frame(camera, (tick - played) / rate, pixels, call_s=tick / rate)
+                Frame(camera, (tick - now) / rate, pixels, call_s=row / rate)
                 for camera, pixels in cameras.items()
             ]
-            for tick, cameras in sorted(observed.items())
+            for tick, (row, cameras) in sorted(observed.items())
             if tick not in shown
         ]
         return frames, snapshots

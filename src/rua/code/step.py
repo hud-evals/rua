@@ -28,7 +28,6 @@ from rua.capabilities import RobotClient
 from rua.code import wire
 from rua.direct.control import sim_tick
 from rua.direct.curve import through, too_fast
-from rua.direct.frames import FrameHistory
 from rua.direct.keyframes import Refusal, parse
 from rua.direct.reply import veto_reason
 from rua.direct.settle import at_rest
@@ -141,10 +140,7 @@ class Stepper:
         if self._recording is not control.recording:
             self._recording, self._before, self._ticks = control.recording, None, 0
         await control._open_recording(obs)  # noqa: SLF001
-        if control._history is None:  # noqa: SLF001
-            control._history = FrameHistory(control._offsets)  # noqa: SLF001
-        if len(control._history) == 0:  # noqa: SLF001
-            control._history.push(control._cameras_of(obs))  # noqa: SLF001
+        control._start_history(obs)  # noqa: SLF001
 
     def _previous(self, measured: Any) -> NDArray[np.float64]:
         """Each column's last command, or its measured value before the episode has one."""
@@ -240,7 +236,7 @@ class Stepper:
         obs = await client.get_observation(privileged=True)
         await control._record(obs)  # noqa: SLF001
         assert control._history is not None  # noqa: SLF001
-        control._history.push(control._cameras_of(obs))  # noqa: SLF001
+        control._history.push(control._cameras_of(obs), sim_tick(obs))  # noqa: SLF001
         control._tick_recorded(obs)  # noqa: SLF001
         return obs
 
