@@ -33,7 +33,8 @@ from rua.sim.endpoint import _bridge_init_kwargs
 from rua.sim.gym import gym_command
 
 from .cube_sim import CubeSim, cube_contract, cube_embodiment
-from .sims import Arm, Reach, ScriptedLLM, arm_env, contract, move
+from .rig import pictures
+from .sims import Arm, Reach, ScriptedLLM, StubSim, arm_env, contract, move
 from .test_trace_reporting import frames_in, recorded
 
 if TYPE_CHECKING:
@@ -317,6 +318,62 @@ def test_attach_gym_passes_the_flag_to_the_bridge_and_not_to_the_task() -> None:
 
 async def think() -> None:
     await asyncio.sleep(0.5)
+
+
+@pytest.mark.parametrize("history", [(0,), (-2, -1, 0)])
+async def test_move_shows_the_final_frame_when_the_sim_ended_while_thinking(
+    history: tuple[int, ...],
+) -> None:
+    sim = StubSim(contract=contract("joint_pos", [-4.0] * 2, [4.0] * 2, ["slot", "tick"]))
+    sim.real_time = True
+    control = DirectControl(
+        ContractEmbodiment(sim.contract, max_speed=SPEED), settings={"frame_history": history}
+    )
+    agent = ScriptedLLM(move({"t": 0.1}), think, move({"t": 0.1}))
+
+    async with arm_env(sim, control) as env:
+        await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    first, last = agent.bodies()
+    assert first["steps"] == 1
+    assert (last["status"], last["steps"]) == ("ended", 0)
+    # The move saw tick 1. The bridge held for ticks 2 and 3, then reconnected at 3.
+    frames = pictures(agent.results[-1])
+    assert frames[-1][0] == "camera image, now:"
+    np.testing.assert_array_equal(frames[-1][1], sim.get_observation()[0]["observation/image"][0])
+    if len(history) > 1:
+        assert [caption for caption, _ in frames[:-1]] == ["camera image at -0.20 s:"]
+        np.testing.assert_array_equal(frames[0][1], pictures(agent.results[0])[-1][1])
+
+
+async def test_an_observed_keyframe_keeps_its_own_image_across_a_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sim = StubSim(contract=contract("joint_pos", [-4.0] * 2, [4.0] * 2, ["slot", "tick"]))
+    control = DirectControl(
+        ContractEmbodiment(sim.contract, max_speed=SPEED),
+        settings={"frame_history": (-2, -1, 0), "observe": True},
+    )
+    # Play three rows at ticks 1, 2 and 4 without depending on wall clock timing.
+    read = RobotClient.get_observation
+
+    async def with_hold(client: RobotClient, *, privileged: bool = False) -> dict[str, Any]:
+        obs = await read(client, privileged=privileged)
+        obs["meta"] = {"tick": (0, 1, 2, 4)[sim.tick]}
+        return obs
+
+    monkeypatch.setattr(RobotClient, "get_observation", with_hold)
+    agent = ScriptedLLM(move({"t": 0.1, "observe": True}, {"t": 0.3}))
+    async with arm_env(sim, control) as env:
+        await rollout(Task(env="arm", id="reach"), agent, runtime=LocalRuntime(env))
+
+    frames = pictures(agent.results[0])
+    assert [caption for caption, _ in frames] == [
+        "camera image at t=0.10 s of this call:",
+        "camera image at -0.20 s:",
+        "camera image, now:",
+    ]
+    assert [image[0, 0, 0] for _, image in frames] == [1, 2, 3]
 
 
 @pytest.mark.parametrize("rate", [15, 100])
