@@ -20,6 +20,8 @@ MAX_OBSERVED = 5
 SETTINGS: Settings = {
     "path_density": "keyframes",
     "frame_history": (0.0,),
+    "render_on_reply": False,
+    "render_lead": 0,
     "frame_unit": "steps",
     "max_call_s": 10.0,
     "max_keyframes": 10,
@@ -121,3 +123,5 @@ def _check(settings: Settings) -> None:
         raise ValueError("settings 'max_call_s' and 'max_keyframes' must be positive")
     if settings["max_tries"] < 1:
         raise ValueError("setting 'max_tries' must be at least 1")
+    if settings["render_lead"] < 0:
+        raise ValueError("setting 'render_lead' must not be negative")

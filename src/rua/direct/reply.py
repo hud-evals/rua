@@ -99,7 +99,9 @@ def render(
 
     ``streams`` maps a frame's camera name to the stream key its image's ``hud/video`` stamp
     carries."""
-    images = [_Image(frame, _png(frame.pixels), "image/png", "") for frame in frames]
+    # Level 1 is faster but larger, so snapshots that share the reply's byte budget keep level 6.
+    level = 6 if observed else 1
+    images = [_Image(frame, _png(frame.pixels, level), "image/png", "") for frame in frames]
     status, reason = outcome.status, outcome.reason
     if observed:
         encoded = _encode_snapshots(observed, sum(len(image.data) for image in images))
@@ -376,7 +378,9 @@ def _wrap(angle: float) -> float:
     return math.pi if wrapped <= -math.pi + 1e-9 else wrapped
 
 
-def _png(pixels: Any) -> str:
+def _png(pixels: Any, level: int) -> str:
     buffer = io.BytesIO()
-    Image.fromarray(np.asarray(pixels, dtype=np.uint8)).save(buffer, format="PNG")
+    Image.fromarray(np.asarray(pixels, dtype=np.uint8)).save(
+        buffer, format="PNG", compress_level=level
+    )
     return base64.b64encode(buffer.getvalue()).decode()

@@ -164,9 +164,12 @@ class RobotClient(CapabilityClient):
             out["meta"] = meta
         return out
 
-    async def send_action(self, action: Any) -> None:
-        """Send one action, under the wire's ``"actions"`` key."""
-        await self._ws.send(packb({"actions": np.asarray(action, dtype=np.float32)}))
+    async def send_action(self, action: Any, *, render: bool = True) -> None:
+        """Send one action. A bridge may omit intermediate RGB when render is false."""
+        message: dict[str, Any] = {"actions": np.asarray(action, dtype=np.float32)}
+        if not render:
+            message["render"] = False
+        await self._ws.send(packb(message))
 
     async def close(self) -> None:
         self._mailman.cancel()
