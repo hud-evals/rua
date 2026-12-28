@@ -95,7 +95,7 @@ def render(
 
     An ``ee_abs`` part's orientation is shown in the ``rotation`` format, the ``offsets`` format
     from each part's roll, pitch and yaw in ``origins`` at the episode's start."""
-    # Preserve the snapshot budget and JPEG scale when observed keyframes share this reply.
+    # Level 1 is faster but larger, so snapshots that share the reply's byte budget keep level 6.
     level = 6 if observed else 1
     images = [_Image(frame, _png(frame.pixels, level), "image/png", "") for frame in frames]
     status, reason = outcome.status, outcome.reason

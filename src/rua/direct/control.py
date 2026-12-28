@@ -445,32 +445,31 @@ class DirectControl:
                     watch = Settle(self._spec, outcome.target, self._rate)
                     watch.observe(self._spec.flatten(measured))
 
-                # Keep history, real-time and settling frames available on every tick.
+                # Past frames and real time need every view.
                 sparse = (
                     self.settings["render_on_reply"] and self._offsets == [0] and not self.real_time
                 )
-                last_images = {name: obs["data"][name] for name in self._cameras} if sparse else {}
+                views = {name: obs["data"][name] for name in self._cameras}
 
                 async def send(row: NDArray[np.float64], *, render: bool = True) -> None:
-                    nonlocal obs, wire, played
+                    nonlocal obs, wire, played, views
                     mark = time.perf_counter()
                     await client.send_action(row, render=render)
                     sent.append(row)
                     obs = await client.get_observation(privileged=True)
                     wire += time.perf_counter() - mark
-                    played += 1
-                    if render or obs["terminated"] or all(k in obs["data"] for k in self._cameras):
-                        cameras = self._cameras_of(obs)
-                        history.push(cameras)
-                        if played in wanted:
-                            observed[played] = cameras
-                        if sparse:
-                            last_images.update({name: obs["data"][name] for name in self._cameras})
-                        await self._record(obs)
-                    else:
-                        # Hold the last real view on the trace only. Grade the actual tick.
-                        await self._record({**obs, "data": {**obs["data"], **last_images}})
+                    shown = obs
+                    if not render and not obs["terminated"]:
+                        # The bridge may leave these views out: the trace holds the last ones.
+                        shown = {**obs, "data": views | obs["data"]}
+                    views = {name: shown["data"][name] for name in self._cameras}
+                    await self._record(shown)
+                    cameras = self._cameras_of(shown)
+                    history.push(cameras)
                     self._tick_recorded(obs)
+                    played += 1
+                    if played in wanted:
+                        observed[played] = cameras
 
                 def flat() -> NDArray[np.float64]:
                     return self._spec.flatten(self.embodiment.measure(obs["data"]))

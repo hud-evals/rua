@@ -81,7 +81,7 @@ class _Slot:
     token: str | None = None
     ws: Any = None
     action: NDArray[Any] | None = None
-    render: bool = True  # a fresh observation on connect and by default on every action
+    render: bool = True  # whether the next observation needs its images
     idle: bool = False  # not a barrier participant (disconnected / terminated)
     # Touched this episode; after release stays unreclaimable until the next global reset.
     used: bool = False
@@ -455,7 +455,7 @@ class RobotBridge(ABC):
                 if self.real_time:
                     slot.queue.append(np.asarray(action, dtype=np.float32))
                 else:
-                    slot.render = message.get("render") is not False
+                    slot.render = message.get("render", True)
                     slot.action = np.asarray(action, dtype=np.float32)
                 slot.idle = False
                 self._action_event.set()

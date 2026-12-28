@@ -213,7 +213,7 @@ class GymBridge(RobotBridge):
             self._required_build_args: set[str] = set()
         self.env: Any = None
         self.batched = False  # env carries a leading [N] dim (any env exposing num_envs)
-        self._deferred_images = None
+        self._deferred_images: Any = None  # draws the images the latest step left out
         self._obs: Any = None  # latest observation (reset or step)
         self._instance: Any = None  # current env-defining args; a mismatch rebuilds
         self._is_torch = False
@@ -367,11 +367,8 @@ class GymBridge(RobotBridge):
         if self._is_torch:
             torch = cast("_TorchModule", importlib.import_module("torch"))
             env_action = torch.as_tensor(act, device=getattr(self._unwrapped, "device", None))
-        # Keep the entire wrapper chain, including grading and time limits.
-        slot = self._registry.slots[0] if self._registry.slots and not self.batched else None
-        defer = None
-        if slot is not None and not slot.render:
-            defer = getattr(self._unwrapped, "defer_images", None)
+        render = self.batched or all(slot.render for slot in self._registry.slots)
+        defer = None if render else getattr(self._unwrapped, "defer_images", None)
         with defer() if defer else nullcontext() as self._deferred_images:
             obs, reward, terminated, truncated, info = self.env.step(env_action)
         done = np.atleast_1d(to_numpy(terminated)).astype(bool) | np.atleast_1d(
@@ -408,7 +405,7 @@ class GymBridge(RobotBridge):
         if self.env is None or self._obs is None:
             return None
         if self._deferred_images is not None:
-            # Early end, tick cap or reconnect after an interrupted move needs this exact pose.
+            # A reconnect, an early end and the tick cap need the images of this pose after all.
             slot = self._registry.slots[0]
             if (
                 slot.render
