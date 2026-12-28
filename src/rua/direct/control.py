@@ -475,8 +475,11 @@ class DirectControl:
                     return self._spec.flatten(self.embodiment.measure(obs["data"]))
 
                 planned = rows[: self._max_ticks]
+                replied = {len(planned), *wanted}  # the ticks whose views the reply shows
+                lead = self.settings["render_lead"]
                 for index, row in enumerate(planned, 1):
-                    await send(row, render=not sparse or index == len(planned) or index in wanted)
+                    due = any(0 <= tick - index <= lead for tick in replied)
+                    await send(row, render=due or not sparse)
                     if watch is not None:
                         watch.observe(flat())
                     if obs["terminated"]:

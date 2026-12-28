@@ -70,6 +70,21 @@ async def test_history_and_explicit_keyframes(world, tmp_path, deferred):
     assert agent.images() == [4]
 
 
+async def test_the_lead_is_drawn_before_each_view_of_the_reply(world, tmp_path, deferred):
+    watched = move({"t": 1.0, "arm": {"j1": 20}, "observe": True}, {"t": 2.0, "arm": {"j1": 0}})
+    settings = {**SPARSE, "observe": True}
+    baseline, _ = await drive(World(), tmp_path, watched, reference="joint_abs", settings=settings)
+    agent, _ = await drive(
+        world, tmp_path, watched, reference="joint_abs", settings={**settings, "render_lead": 4}
+    )
+    assert len(world.env.frames) == 1 + 2 * (4 + 1)
+    assert agent.bodies() == baseline.bodies()
+    for (_, expected), (_, actual) in zip(
+        pictures(baseline.results[0]), pictures(agent.results[0]), strict=True
+    ):
+        np.testing.assert_array_equal(actual, expected)
+
+
 async def test_unsupported_environment_keeps_all_views(world, tmp_path):
     agent, _ = await drive(world, tmp_path, SWEEP, reference="joint_abs", settings=SPARSE)
     assert len(world.env.frames) == 16
