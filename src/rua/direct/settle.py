@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
+from rua.orientation import angular_distance, euler_to_xyzw
+
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
@@ -65,6 +67,11 @@ class Settle:
             ]
         )
         self._wraps = np.array([column.dim.wraps for column in columns])
+        self._rotations = [
+            [self.spec.slices[part.name].start + i for i in part.rotation]
+            for part in self.spec.parts
+            if part.rotation is not None
+        ]
         self._window = max(WINDOW_TICKS, math.ceil(WINDOW_S * self.rate))
         self._grace = max(1, math.ceil(GRACE_S * self.rate))
         # The hold must outlast rest detection, which at low rates takes longer than HOLD_S.
@@ -102,6 +109,11 @@ class Settle:
     def _delta(self, a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
         out = np.array(a - b, dtype=np.float64)
         out[self._wraps] = (out[self._wraps] + math.pi) % (2 * math.pi) - math.pi
+        for cols in self._rotations:
+            out[cols] = angular_distance(
+                euler_to_xyzw(*(float(a[i]) for i in cols)),
+                euler_to_xyzw(*(float(b[i]) for i in cols)),
+            )
         return out
 
 
