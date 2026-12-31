@@ -153,6 +153,43 @@ def test_axes_refuses_a_first_arrow_that_leaves_the_held_second_nearly_parallel(
     assert "fingers" in call.reason
 
 
+@pytest.mark.parametrize("frame", FRAMES)
+def test_axes_keeps_the_given_second_arrow_and_projects_the_held_first(frame):
+    spec = spec_in(frame)
+    # Start in the canonical frame where fingers=(1,0,0) and jaw=(0,1,0).
+    zero = plan(spec, [{"t": 1.0, "arm": {"roll": 0, "pitch": 0, "yaw": 0}}], START, "euler")
+    assert isinstance(zero, Call), zero
+    start = START.copy()
+    start[3:6] = zero.targets[0, 3:6]
+    # Rotate jaw 45 degrees toward +x (45 deg from held fingers, well beyond PERPENDICULAR_DEG).
+    call = plan(spec, [{"t": 2.0, "arm": {"jaw": {"x": 1, "y": 1, "z": 0}}}], start, "axes")
+    assert isinstance(call, Call), call
+    shown = reading(spec, call.targets[0], "axes", start[3:6])
+    s = math.sqrt(0.5)
+    assert shown["jaw"] == pytest.approx({"x": s, "y": s, "z": 0.0}, abs=1e-3)
+    assert shown["fingers"] == pytest.approx({"x": s, "y": -s, "z": 0.0}, abs=1e-3)
+
+
+def test_axes_keeps_a_small_second_arrow_turn_instead_of_projecting_it_back():
+    spec = spec_in("identity")
+    # 5 degrees from perpendicular to held fingers=(1,0,0): must keep jaw and turn fingers.
+    s5, c5 = math.sin(math.radians(5)), math.cos(math.radians(5))
+    call = plan(spec, [{"t": 2.0, "arm": {"jaw": {"x": s5, "y": c5, "z": 0}}}], START, "axes")
+    assert isinstance(call, Call), call
+    shown = reading(spec, call.targets[0], "axes", START[3:6])
+    assert shown["jaw"] == pytest.approx({"x": s5, "y": c5, "z": 0.0}, abs=1e-3)
+    assert shown["fingers"] == pytest.approx({"x": c5, "y": -s5, "z": 0.0}, abs=1e-3)
+
+
+def test_axes_refuses_a_second_arrow_that_leaves_the_held_first_nearly_parallel():
+    spec = spec_in("identity")
+    call = plan(spec, [{"t": 2.0, "arm": {"jaw": {"x": 1, "y": 0.1, "z": 0}}}], START, "axes")
+    assert isinstance(call, Refusal), call
+    assert "fingers" in call.reason
+    assert "jaw" in call.reason
+    assert "perpendicular" not in call.reason
+
+
 def test_axes_refuses_euler_keys_and_euler_refuses_arrow_keys():
     spec = spec_in("identity")
     assert isinstance(plan(spec, [{"t": 1.0, "arm": {"roll": 10}}], START, "axes"), Refusal)
