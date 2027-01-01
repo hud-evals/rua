@@ -189,19 +189,26 @@ def _from_arrows(
     first = arrows.get(first_name, held[:, 0])
     second = arrows.get(second_name, held[:, 1])
     angle = math.degrees(math.acos(float(np.clip(first @ second, -1.0, 1.0))))
-    if second_name in arrows:
+    if first_name in arrows and second_name in arrows:
         if abs(90.0 - angle) > PERPENDICULAR_DEG:
             return (
                 f"{part.name}: {first_name} and {second_name} are {angle:.1f} degrees apart. "
                 f"They must be within {PERPENDICULAR_DEG:g} degrees of perpendicular."
             )
-    elif min(angle, 180.0 - angle) < PARALLEL_DEG:
-        return (
-            f"{part.name}: {second_name} was {angle:.1f} degrees from the new {first_name}, so "
-            f"it cannot be kept. Give both {first_name} and {second_name}."
-        )
-    second = second - (second @ first) * first
-    second = second / np.linalg.norm(second)
+    elif first_name in arrows or second_name in arrows:
+        given_name = first_name if first_name in arrows else second_name
+        held_name = second_name if first_name in arrows else first_name
+        if min(angle, 180.0 - angle) < PARALLEL_DEG:
+            return (
+                f"{part.name}: {held_name} was {angle:.1f} degrees from the new {given_name}, so "
+                f"it cannot be kept. Give both {first_name} and {second_name}."
+            )
+    if second_name in arrows and first_name not in arrows:
+        first = first - (first @ second) * second
+        first = first / np.linalg.norm(first)
+    else:
+        second = second - (second @ first) * first
+        second = second / np.linalg.norm(second)
     return np.column_stack([first, second, np.cross(first, second)])
 
 
