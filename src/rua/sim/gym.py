@@ -82,6 +82,27 @@ def probe_success(info: Any, *, num_envs: int = 1) -> NDArray[Any] | None:
     return None
 
 
+def _terminal_success(info: Any, newly: NDArray[Any]) -> NDArray[Any] | None:
+    """Read the finished episode's info, not the reset info returned by SAME_STEP."""
+    final = info.get("final_info") if isinstance(info, dict) else None
+    if not isinstance(final, dict):
+        return probe_success(info, num_envs=newly.size)
+
+    reset = np.asarray(info.get("_final_info", newly), dtype=bool)
+    success = np.zeros_like(newly)
+    reported = np.zeros_like(newly)
+    for source, rows in ((final, newly & reset), (info, newly & ~reset)):
+        for key in SUCCESS_KEYS:
+            if source.get(key) is None:
+                continue
+            present = rows & ~reported & source.get(f"_{key}", True)
+            if present.any():
+                values = np.broadcast_to(to_numpy(source[key]).ravel(), newly.shape)
+                success[present] = values[present]
+                reported |= present
+    return success if reported.any() else None
+
+
 def _with_final_obs(obs: Any, info: Any, done: NDArray[Any]) -> Any:
     """``obs`` with each finished env's row replaced by its last frame from ``info["final_obs"]``.
 
@@ -381,15 +402,15 @@ class GymBridge(RobotBridge):
         self._acc_reward += self._step_reward * ~self._done
         newly = done & ~self._done
         if newly.any():
-            success = self._resolve_success(info)
+            success = self._resolve_success(info, newly)
             if success is not None:
                 self._seen_success = True
                 self._success |= success & newly
         self._done |= done
 
-    def _resolve_success(self, info: Any) -> NDArray[Any] | None:
+    def _resolve_success(self, info: Any, newly: NDArray[Any]) -> NDArray[Any] | None:
         """Env-reported success at a done step: info keys, else Isaac's termination term."""
-        found = probe_success(info, num_envs=self.num_envs)
+        found = _terminal_success(info, newly)
         if found is not None:
             return found
         manager = getattr(self._unwrapped, "termination_manager", None)
