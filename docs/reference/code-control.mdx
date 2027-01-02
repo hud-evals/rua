@@ -52,7 +52,7 @@ The episode's trace starts at `reset` when the env runs in the rollout's process
 |------|-----------|--------------|
 | `done` | `reason` | Direct control's own tool, served while the `notes` setting is on, which it is by default. Moves are refused after it, and a move still playing, from a cell, a thread or a script, stops at the tick it reached and raises `robot.EpisodeOver`. |
 | `move` | `keyframes`, `note` | Direct control's own tool, with its schema, checks and reply. Served only when `hybrid` is on. |
-| `reset` | none | Grades the try and resets the scene for the next one; the kernel and the workspace files carry over. Served only when `tries` is above 1 (Tries, off by default). See [Iterative improvement](/reference/iterative-improvement). |
+| `reset` | none | Grades the try and resets the scene for the next one; the kernel and the workspace files carry over. Served only when `max_tries` is above 1 (Tries, off by default). See [Iterative improvement](/reference/iterative-improvement). |
 
 No tool runs code. Without Hybrid or Tries, `done` is the only tool, and the agent moves the robot with `robot.move` from its code.
 
@@ -304,11 +304,11 @@ A cell that runs longer than `cell_timeout_s` is interrupted with `KeyboardInter
 read_code_settings(overrides=None, environ=None) -> dict
 ```
 
-Each setting is its value in `overrides`, else its variable in `environ` (the process environment unless given), else its default. Direct control's settings read `RUA_DC_<NAME>` and the rest read `RUA_CC_<NAME>`. `CODE_SETTINGS` holds the defaults of the rest. An unknown name, an unknown `RUA_CC_` or `RUA_DC_` variable, or a value that does not parse raises a `ValueError` that names it. `CodeControl` and `create_code_agent` take `settings=` and resolve it this way.
+Each setting is its value in `overrides`, else its variable in `environ` (the process environment unless given), else its default. Direct control's settings read `RUA_DC_<NAME>`, `max_tries` reads `RUA_MAX_TRIES`, and the rest read `RUA_CC_<NAME>`. `CODE_SETTINGS` holds the defaults of the rest. An unknown name, an unknown `RUA_CC_` or `RUA_DC_` variable, or a value that does not parse raises a `ValueError` that names it. `CodeControl` and `create_code_agent` take `settings=` and resolve it this way.
 
 | Setting | Default | Description |
 |------|---------|-------------|
-| Direct control's | `SETTINGS` | Direct control's [settings](/reference/direct-control#settings), used unchanged. `notes` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's output carries no frames of a move, and `observe` on raises a `ValueError` for the same reason. `tries` serves `reset` as it does for Direct Control ([Iterative improvement](/reference/iterative-improvement)): the reset takes its turn with the robot's other requests, and the kernel, its namespace and the workspace files stay across tries. After the last try `robot.move` and `robot.step` raise `Refused`. |
+| Direct control's | `SETTINGS` | Direct control's [settings](/reference/direct-control#settings), used unchanged. `notes` and `settle` apply as they do for `move`, and `max_call_s` and `max_keyframes` apply to each `robot.move`. `frame_history` has no effect, because a cell's output carries no frames of a move, and `observe` on raises a `ValueError` for the same reason. `max_tries` serves `reset` as it does for Direct Control ([Iterative improvement](/reference/iterative-improvement)): the reset takes its turn with the robot's other requests, and the kernel, its namespace and the workspace files stay across tries. After the last try `robot.move` and `robot.step` raise `Refused`. |
 | `memory_mb` | 4096 | The most memory each workspace process may use, in MB. At least 64. |
 | `file_mb` | 1024 | The largest file a workspace process may write, in MB. At least 1. |
 | `cell_timeout_s` | 300 | Seconds a cell may run before it is interrupted. Scripts and shell commands have no time cap. Must be positive. |

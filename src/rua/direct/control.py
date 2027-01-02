@@ -133,7 +133,7 @@ class Tries:
 class DirectControl:
     """Serve an embodiment's ``move`` tool over MCP on a ``robot`` capability.
 
-    With the setting ``tries`` above 1 it also serves ``reset``. A try is graded the
+    With the setting ``max_tries`` above 1 it also serves ``reset``. A try is graded the
     way the episode is: by ``task`` on the control's recording when it is set, else by the
     endpoint's sim. An env whose task changes per episode sets ``control.task`` in its template.
     """
@@ -155,7 +155,7 @@ class DirectControl:
         self.timing = CallTiming()
         self._endpoint: RobotEndpoint | None = None
         self._episode = _Episode()
-        self.tries = Tries(self.settings["tries"])
+        self.tries = Tries(self.settings["max_tries"])
         self.recording = Recording()  # this try's ticks, for grading outside the sim
         self._lock = asyncio.Lock()  # a slot takes one wire connection at a time
         self._serving: asyncio.Task[None] | None = None
@@ -256,7 +256,7 @@ class DirectControl:
     def begin_episode(self) -> None:
         """Start a new episode: no tries graded, its first try, and the trace of the rollout that
         reset it, when the env runs in the rollout's process."""
-        self.tries = Tries(self.settings["tries"])
+        self.tries = Tries(self.settings["max_tries"])
         self._trace_id = get_current_trace_id()
         self.begin_try()
 
@@ -360,8 +360,7 @@ class DirectControl:
             if self.tries.left == 0:
                 body["reason"] = _TRIES_OVER
                 return [TextContent(type="text", text=json.dumps(body))]
-            perturb = {"perturb": self.tries.total - self.tries.left + 1}
-            await self._endpoint.retry(**(perturb if self.settings["try_perturb"] else {}))
+            await self._endpoint.retry()
             self.begin_try()
             client = await RobotClient.connect(self._robot)
             try:
@@ -446,15 +445,26 @@ class DirectControl:
                     watch = Settle(self._spec, outcome.target, self._rate)
                     watch.observe(self._spec.flatten(measured))
 
-                async def send(row: NDArray[np.float64]) -> None:
-                    nonlocal obs, wire, played
+                # Past frames and real time need every view.
+                sparse = (
+                    self.settings["render_on_reply"] and self._offsets == [0] and not self.real_time
+                )
+                views = {name: obs["data"][name] for name in self._cameras}
+
+                async def send(row: NDArray[np.float64], *, render: bool = True) -> None:
+                    nonlocal obs, wire, played, views
                     mark = time.perf_counter()
-                    await client.send_action(row)
+                    await client.send_action(row, render=render)
                     sent.append(row)
                     obs = await client.get_observation(privileged=True)
                     wire += time.perf_counter() - mark
-                    await self._record(obs)
-                    cameras = self._cameras_of(obs)
+                    shown = obs
+                    if not render and not obs["terminated"]:
+                        # The bridge may leave these views out: the trace holds the last ones.
+                        shown = {**obs, "data": views | obs["data"]}
+                    views = {name: shown["data"][name] for name in self._cameras}
+                    await self._record(shown)
+                    cameras = self._cameras_of(shown)
                     history.push(cameras)
                     self._tick_recorded(obs)
                     played += 1
@@ -464,8 +474,12 @@ class DirectControl:
                 def flat() -> NDArray[np.float64]:
                     return self._spec.flatten(self.embodiment.measure(obs["data"]))
 
-                for row in rows[: self._max_ticks]:
-                    await send(row)
+                planned = rows[: self._max_ticks]
+                replied = {len(planned), *wanted}  # the ticks whose views the reply shows
+                lead = self.settings["render_lead"]
+                for index, row in enumerate(planned, 1):
+                    due = any(0 <= tick - index <= lead for tick in replied)
+                    await send(row, render=due or not sparse)
                     if watch is not None:
                         watch.observe(flat())
                     if obs["terminated"]:

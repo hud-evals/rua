@@ -161,11 +161,11 @@ yield grade(LIFT, control.recording)
 
 ## Tries
 
-With the `tries` setting above 1, the agent gets several tries at the episode and the `reset` tool, which grades the try in progress and resets the sim to the episode's start. The episode's grade is the score of the try in progress when it ends, not the best try's. The settings, the reply, the scores and the recording across tries are in [Iterative improvement](/reference/iterative-improvement).
+With the `max_tries` setting above 1, the agent gets several tries at the episode and the `reset` tool, which grades the try in progress and resets the sim to the episode's start. The episode's grade is the score of the try in progress when it ends, not the best try's. The settings, the reply, the scores and the recording across tries are in [Iterative improvement](/reference/iterative-improvement).
 
 ## Settings
 
-The interface settings are the tunable factors of the interface itself. `rua.direct.SETTINGS` holds each setting's one default. `DirectControl(embodiment)` and `create_direct_agent(...)` resolve every setting the same way, so the tool and the prompt agree: the value in their `settings=` argument, else the `RUA_DC_<NAME>` variable, else the default. A setting it does not know, or a value that does not parse, raises a `ValueError` that names it.
+The interface settings are the tunable factors of the interface itself. `rua.direct.SETTINGS` holds each setting's one default. `DirectControl(embodiment)` and `create_direct_agent(...)` resolve every setting the same way, so the tool and the prompt agree: the value in their `settings=` argument, else the `RUA_DC_<NAME>` variable, else the default. `max_tries` reads `RUA_MAX_TRIES`, the variable Code Control reads too. A setting it does not know, or a value that does not parse, raises a `ValueError` that names it.
 
 ```python
 DirectControl(embodiment, settings={"settle": True})
@@ -178,6 +178,8 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `gimbal_note` | On. The frames text of the `move` description and the overview includes a paragraph that explains gimbal lock: near pitch of +90 or -90 degrees roll and yaw turn the hand about the same axis, so the readback may show other roll and yaw numbers than were sent; trust the reply's gap and the images, keep sending the angles meant, and turn the wrist by changing one's own roll or yaw. Applies to the `euler` and `offsets` formats; `axes` has no angles to lock and never carries it. |
 | `path_density` | `keyframes`. `per_tick` takes one pose per control tick instead. |
 | `overview_placement` | `user`: the overview is the start of the first user message, `overview + "\n\n" + task prompt`, and the agent sends no system prompt. `RUA_DC_OVERVIEW_PLACEMENT=system` sends the overview as the system prompt instead, with the task prompt as the first user message, as before. The overview text is the same either way. Read by `create_direct_agent` and `create_code_agent`, and by `CodeControl`, whose `reset` prompt then leaves the overview out. |
+| `render_on_reply` | Off. `RUA_DC_RENDER_ON_REPLY=1` draws only the views the agent gets, on Gym environments that support it. See [Rendering on reply](#rendering-on-reply). |
+| `render_lead` | 0. With `render_on_reply`, how many steps before each of those views are drawn too. |
 | `frame_history` | `(0,)`: each camera now only. `RUA_DC_FRAME_HISTORY=-14,-7,0` also shows each camera 14 and 7 control steps ago, oldest first. `frame_unit` is `steps`, or `seconds`. |
 | `observe` | Off. When on, a keyframe can take `observe: true`, and the reply shows every camera at that keyframe's `t`. At most 5 keyframes of a call may observe. |
 | `max_call_s` | 10 s |
@@ -185,10 +187,17 @@ create_direct_agent(model, spec=spec, cameras=3, max_turns=40, settings={"settle
 | `notes` | On. `move` takes a `note`, and the `done` tool is served. |
 | `describe_cameras` | On. The `move` description says once where each camera is, from each camera's [`camera`](/reference/contract#camera-placement) contract field. |
 | `settle` | Off. When on, holds the final target until within 1 mm and about 0.4 degrees (0.023 degrees for a joint), rests short for 1.5 s, or 3 s pass. |
-| `tries` | 1. Above 1, the agent gets that many tries and the `reset` tool; see [Iterative improvement](/reference/iterative-improvement). |
-| `try_perturb` | Off. When on, each reset passes `perturb=<try number>` to the sim's reset, for an env that varies its start mildly; see [Iterative improvement](/reference/iterative-improvement#turning-it-on). |
+| `max_tries` | 1. Above 1, the agent gets that many tries and the `reset` tool; see [Iterative improvement](/reference/iterative-improvement). |
 
 An episode has no limit of rua's own. If a benchmark's standard implementation has a time limit, the environment states it in the task prompt.
+
+### Rendering on reply
+
+With `render_on_reply` on, a move still steps, records and grades every tick, but draws only the views the agent gets: at reset, at `observe` keyframes, while settling, and at the move's actual last tick, also when it ends early. In between, the trace repeats the last view, so leave the setting off for continuous video, motion review and visual grading. Frame history with past offsets, real-time bridges, batched environments and environments without the hook below draw every view.
+
+A renderer that builds its picture up over frames gives a noisier view after skipped steps. Set `render_lead` to draw that many steps before each view at an `observe` keyframe or the planned end of a move; they go to the trace, not to the reply. The end of a move that stops early may have no lead.
+
+A single Gym environment opts in by defining `defer_images()` on its unwrapped environment: a context manager around the wrapped step that turns image rendering off, restores it on exit (also on an exception), and yields a callable that returns the missing observation entries at the current pose, such as `{"images": ...}`. The bridge calls it when that step turns out to be the last, or when a client reconnects. Define it only if no wrapper or task logic needs the images, and return exactly the images the wrappers would expose.
 
 ## `create_direct_agent`
 

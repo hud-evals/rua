@@ -35,9 +35,9 @@ def read_code_settings(
     """Every setting of Code Control: its ``overrides`` value, else its variable in ``environ``,
     else its default.
 
-    Direct control's settings read ``RUA_DC_<NAME>`` and the rest ``RUA_CC_<NAME>``. ``environ`` is
-    the process environment unless given. An unknown name or a value that does not parse raises a
-    ``ValueError`` that names it.
+    Direct control's settings read ``RUA_DC_<NAME>``, ``max_tries`` reads ``RUA_MAX_TRIES`` and
+    the rest ``RUA_CC_<NAME>``. ``environ`` is the process environment unless given. An unknown name
+    or a value that does not parse raises a ``ValueError`` that names it.
     """
     overrides = dict(overrides or {})
     for name in overrides:

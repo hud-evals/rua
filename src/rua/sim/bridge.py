@@ -81,6 +81,7 @@ class _Slot:
     token: str | None = None
     ws: Any = None
     action: NDArray[Any] | None = None
+    render: bool = True  # whether the next observation needs its images
     idle: bool = False  # not a barrier participant (disconnected / terminated)
     # Touched this episode; after release stays unreclaimable until the next global reset.
     used: bool = False
@@ -325,11 +326,11 @@ class RobotBridge(ABC):
         slot = self._registry.resolve(token)
         return (await self._run_on_sim(self.result_slots))[slot.index]
 
-    async def _retry_episode(self, token: str | None, **options: Any) -> dict[str, Any]:
+    async def _retry_episode(self, token: str | None) -> dict[str, Any]:
         """Control-plane retry: reset the sim again with this episode's own task args.
 
-        The slot keeps its token and connection, and ``options`` are added to the args. A lockstep
-        batch shares one reset, so only a single-env bridge can retry one slot.
+        The slot keeps its token and connection. A lockstep batch shares one reset, so only a
+        single-env bridge can retry one slot.
         """
         slot = self._registry.resolve(token)
         if self.num_envs != 1:
@@ -340,11 +341,10 @@ class RobotBridge(ABC):
         self.total_reward = 0.0
         self.success = False
         self.terminated = False
-        kwargs = {**self._episode_kwargs, **options}
         # Real time: the clock stops before the sim resets and waits for the try's first action.
         slot.queue.clear()
         slot.held = None
-        self.task_description = await self._run_on_sim(self.reset, **kwargs)
+        self.task_description = await self._run_on_sim(self.reset, **self._episode_kwargs)
         slot.action = None
         slot.idle = False
         return {"prompt": self.task_description}
@@ -398,6 +398,8 @@ class RobotBridge(ABC):
         self._registry.configure(self.num_envs)
         # No keepalive: a lockstep step can block the sim (and the GIL) for
         # minutes during heavy resets; ping timeouts would sever a healthy run.
+        # No compression: the link is loopback, and deflating every tick's camera frames costs
+        # about 34 ms per MB on this core.
         self._server = await websockets.serve(
             self._handle_client,
             self._host,
@@ -405,6 +407,7 @@ class RobotBridge(ABC):
             max_size=None,
             reuse_address=True,
             ping_interval=None,
+            compression=None,
         )
         if self._port == 0:
             self._port = self._server.sockets[0].getsockname()[1]
@@ -440,16 +443,19 @@ class RobotBridge(ABC):
             slot = self._registry.resolve(claim["claim"])
             if slot.ws is not None:
                 raise RuntimeError(f"slot {slot.index} already has a live connection")
+            slot.render = True
             slot.ws = ws
             slot.action = None
             slot.idle = False
             self._action_event.set()  # wake tick loop waiting for dialing to finish
             await self._send_slot_observation(slot, await self._run_on_sim(self.get_observation))
             async for frame in ws:
-                action = unpackb(frame)["actions"]  # codec already returns an ndarray
+                message = unpackb(frame)
+                action = message["actions"]  # codec already returns an ndarray
                 if self.real_time:
                     slot.queue.append(np.asarray(action, dtype=np.float32))
                 else:
+                    slot.render = message.get("render", True)
                     slot.action = np.asarray(action, dtype=np.float32)
                 slot.idle = False
                 self._action_event.set()
@@ -689,13 +695,12 @@ class RobotBridge(ABC):
                 raise ValueError("result: 'token' must be a string when given")
             return await self._release_episode(token)
         if method in ("grade", "retry"):
-            params = dict(params)
-            token = params.pop("token", None)
+            token = params.get("token")
             if token is not None and not isinstance(token, str):
                 raise ValueError(f"{method}: 'token' must be a string when given")
             if method == "grade":
                 return await self._grade_episode(token)
-            return await self._retry_episode(token, **params)
+            return await self._retry_episode(token)
         raise ValueError(f"unknown method {method!r}")
 
 

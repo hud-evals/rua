@@ -43,7 +43,7 @@ RESET = ("reset", {})
 
 
 def tries(n: int, **more: Any) -> dict[str, Any]:
-    return read_settings({"rotation": "euler", "tries": n, **more})
+    return read_settings({"rotation": "euler", "max_tries": n, **more})
 
 
 def graded(text: str) -> dict[str, Any]:
@@ -71,8 +71,8 @@ async def test_the_tool_says_how_many_tries_and_which_score_counts(
 
 def test_the_overviews_name_the_tries_only_when_there_are_several() -> None:
     spec = cube_embodiment().spec()
-    one, four = read_settings({"tries": 1}), read_settings({"tries": 4})
-    code_one, code_four = read_code_settings({"tries": 1}), read_code_settings({"tries": 4})
+    one, four = read_settings({"max_tries": 1}), read_settings({"max_tries": 4})
+    code_one, code_four = read_code_settings({"max_tries": 1}), read_code_settings({"max_tries": 4})
 
     assert "`reset`" not in direct_overview(one, spec, max_turns=10)
     assert "You get 4 tries." in direct_overview(four, spec, max_turns=10)
@@ -146,7 +146,7 @@ async def test_reset_after_done_is_refused(world: World, tmp_path: Path) -> None
     assert world.control.tries.grades == []
 
 
-async def test_a_perturbed_retry_passes_the_try_number_to_the_sim_reset() -> None:
+async def test_a_retry_resets_the_sim_with_the_episodes_task_args() -> None:
     sim = StubSim()
     resets: list[dict[str, Any]] = []
     reset = sim.reset
@@ -159,12 +159,11 @@ async def test_a_perturbed_retry_passes_the_try_number_to_the_sim_reset() -> Non
     await sim.start()
     try:
         claimed = await sim._claim_episode(goal="lift")  # noqa: SLF001
-        await sim._retry_episode(claimed["token"], perturb=2)  # noqa: SLF001
         await sim._retry_episode(claimed["token"])  # noqa: SLF001
     finally:
         await sim.stop()
 
-    assert resets == [{"goal": "lift"}, {"goal": "lift", "perturb": 2}, {"goal": "lift"}]
+    assert resets == [{"goal": "lift"}, {"goal": "lift"}]
 
 
 async def test_a_batch_cannot_retry_one_slot() -> None:
@@ -187,7 +186,7 @@ async def test_code_control_keeps_the_kernel_across_tries_and_stops_after_the_la
     def remember() -> None:
         start["state"], start["cube"] = world.state, world.cube
 
-    settings = {"tries": 2, "step": True}
+    settings = {"max_tries": 2, "step": True}
     async with code_env(world, tmp_path, settings=settings, task=LIFT_TASK) as run:
         agent, trace = await run(
             remember,

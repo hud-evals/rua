@@ -105,13 +105,13 @@ Core mode is always on. Each add-on stacks on it and is off until you turn it on
   </tbody>
 </table>
 
-**Tries**, also off by default, gives the episode several attempts: with `tries` above 1, rua also serves `reset`, which grades the try and restarts the scene. The kernel and the workspace files carry over between tries. See [Iterative improvement](/reference/iterative-improvement).
-
 Set the variables in the environment's process, where `hud serve` runs, or pass the same names in lowercase without `RUA_CC_` as `settings=` to `CodeControl` in `env.py`:
 
 ```python
 control = CodeControl(embodiment, settings={"step": True, "hybrid": True}).attach(sim)
 ```
+
+[Tries](#tries), also off by default, give the agent several attempts at the episode with `RUA_MAX_TRIES`.
 
 ## Every robot, one interface
 
@@ -126,3 +126,23 @@ A move that does not play raises in the code, a cell or a script, so it can read
 - **Refused.** The call is malformed: an unknown part, a value out of range, or a non-increasing `t`. Nothing moves, and the call raises `robot.Refused`.
 - **Vetoed.** The robot cannot do it safely: a pose out of reach, or a move too fast. Nothing moves, and `robot.Vetoed` carries the minimum feasible time when it is too fast.
 - **Cut short.** A move longer than the call limit, 10 s by default, plays up to the limit and returns with status `cut_short`.
+
+## Tries
+
+An agent that fails usually sees why: the grip slipped, the arm stopped short. Tries let it fix its code and run it again from the start. With `max_tries` above 1 the episode gets that many tries, and the agent ends each one with the `reset` tool. One setting turns tries on, the same one Direct Control reads:
+
+```bash
+RUA_MAX_TRIES=3 hud serve env.py
+```
+
+Or pass `settings={"max_tries": 3}` to `CodeControl`, and its `control.code` to `create_code_agent`, so the overview names the same number.
+
+From the agent's side:
+
+- **The overview names its tries.** It says how many tries the agent gets, that `reset` ends one, and that the kernel, its variables and its files stay.
+- **`reset` ends a try.** It is a tool beside `done`, not a call in the code, and takes no arguments. It waits for a move already playing, then grades the try and replies with the try's number, its score from 0 to 1 and `tries_left`.
+- **The scene starts over, the code does not.** If tries are left, the sim goes back to the episode's start, and the reply shows each part's state and one image from each camera. The kernel, its namespace and the workspace files carry over, so the next try can reuse what the last one learned.
+- **The last try closes the robot.** After the last try's `reset`, `robot.move` and `robot.step` raise `robot.Refused`, and another `reset` is refused.
+- **The try in progress counts.** The episode's score is the score of the try in progress when the episode ends, after the last `reset` or at `done`, never the best try's.
+
+The reply's fields, the limits and how the trace records each try are in [Iterative improvement](/reference/iterative-improvement).

@@ -231,3 +231,26 @@ async def test_a_finished_env_is_observed_on_the_frame_it_ended_on(per_env: bool
     assert [observation["terminated"] for observation in observed] == [False, True]
     # Env 1 was reset after its first tick; its observation is still that tick.
     assert [observation["data"]["state"].tolist() for observation in observed] == [[1.0], [1.0]]
+
+
+async def test_the_robot_wire_negotiates_no_compression() -> None:
+    declared = Reach(use_delta=True)
+    declared.contract = CONTRACT
+    declared.num_envs = 2
+    endpoint = RobotEndpoint(declared)
+
+    await endpoint.start()
+    try:
+        (robot,) = await endpoint.capabilities()
+        claimed = await endpoint.reset()
+        # A stock client offers permessage-deflate; the bridge must decline it.
+        async with websockets.connect(robot.url) as offering:
+            offered = offering.protocol.extensions
+        client = await RobotClient.connect(robot, token=claimed["token"])
+        negotiated = client._ws.protocol.extensions  # noqa: SLF001
+        await client.close()
+    finally:
+        await endpoint.stop()
+
+    assert offered == []
+    assert negotiated == []
