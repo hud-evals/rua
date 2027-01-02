@@ -351,7 +351,8 @@ Where bubblewrap cannot isolate the workspace, the env does not start: `CodeCont
 
 ```python
 create_code_agent(
-    model: str, *, spec: RobotSpec, settings: Mapping[str, Any] | None = None, max_turns: int, **kwargs
+    model: str, *, spec: RobotSpec, settings: Mapping[str, Any] | None = None, max_turns: int,
+    real_time: bool = False, **kwargs
 ) -> GatewayAgent
 ```
 
@@ -364,6 +365,7 @@ The endpoint's `reset` also returns the task prompt with the overview and the bl
 | Parameter | Description |
 |-----------|-------------|
 | `settings` | The [settings](#settings), resolved as for `CodeControl`. Pass the same ones. |
+| `real_time` | `True` when the sim is [real time](/guides/running-in-real-time): adds the sentence that time keeps running, as `reset`'s prompt has it. Pass the sim's value. |
 | `max_turns` | The model's turn cap. |
 | `kwargs` | Go to `hud.agents.create_agent`. |
 

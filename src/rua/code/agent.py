@@ -93,6 +93,7 @@ def create_code_agent(
     spec: RobotSpec,
     settings: Mapping[str, Any] | None = None,
     max_turns: int,
+    real_time: bool = False,
     **kwargs: Any,
 ) -> GatewayAgent:
     """A HUD gateway agent with the Code Control overview and a turn cap.
@@ -102,6 +103,9 @@ def create_code_agent(
     prompt (see ``rua.direct.fused``). ``system`` sends the overview as the system prompt.
     The endpoint's ``reset`` already puts the overview in front of the task prompt it returns
     (``CodeControl.task_prompt``), and the agent does not add it again.
+
+    ``real_time`` says the sim keeps time running (the robot's contract has ``real_time``), so the
+    overview carries the same sentence as the endpoint's ``reset`` prompt.
 
     ``max_turns`` caps the model's turns. The prompt never mentions it. How many images stay in
     the model's context is the agent's own setting, as for any harness.
@@ -119,6 +123,6 @@ def create_code_agent(
         options["video_clips"] = True
     return build_with_overview(
         settings,
-        overview(settings, spec),
+        overview(settings, spec, real_time=real_time),
         lambda placed: create_agent(model, **{**placed, **options, **kwargs}),
     )
