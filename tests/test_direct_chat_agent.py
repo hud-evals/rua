@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from hud import Task as HudTask
-from hud.agents.openai_compatible.agent import OpenAIChatAgent
+from hud.agents.openai_compatible.agent import OpenAIChatAgent, OpenAIChatRunState
 from hud.agents.types import OpenAIChatConfig
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
@@ -193,7 +193,7 @@ async def test_the_request_stays_bounded_however_long_the_episode_runs(tmp_path:
     assert sizes[-1] < sizes[8] * 1.5
 
 
-def test_a_tool_result_with_three_cameras_sends_three_images() -> None:
+def test_a_tool_result_with_three_cameras_sends_three_images_and_records_each_as_seen() -> None:
     agent = create_direct_agent(
         "kimi-test",
         spec=cube_embodiment("joint_abs").spec(),
@@ -204,17 +204,36 @@ def test_a_tool_result_with_three_cameras_sends_three_images() -> None:
     result = ToolResult(
         content=[
             TextContent(type="text", text='{"status": "completed"}'),
-            *(ImageContent(type="image", data=f"D{i}", mimeType="image/png") for i in range(3)),
+            *(
+                ImageContent(
+                    type="image",
+                    data=f"D{i}",
+                    mimeType="image/png",
+                    meta={"hud/video": {"camera": f"observation/c{i}", "t": 500_000}},
+                )
+                for i in range(3)
+            ),
         ]
     )
+    state = OpenAIChatRunState()
 
     tool, user = agent._format_result(  # noqa: SLF001
-        ToolCall(id="c1", name="move", arguments={}), result, SimpleNamespace()
+        ToolCall(id="c1", name="move", arguments={}), result, state
     )
 
     urls = [p["image_url"]["url"] for p in user["content"] if p["type"] == "image_url"]
     assert urls == [f"data:image/png;base64,D{i}" for i in range(3)]
     assert tool["tool_call_id"] == "c1"
+    assert state.observed == [
+        {
+            "tool_call_id": "c1",
+            "index": i + 1,
+            "kind": "image",
+            "camera": f"observation/c{i}",
+            "t": 500_000,
+        }
+        for i in range(3)
+    ]
 
 
 def test_the_horizon_leaves_the_prompt_and_the_initial_images_alone() -> None:

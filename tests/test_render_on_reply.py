@@ -12,7 +12,7 @@ from .cube_sim import STATE_KEY
 from .rig import Logged, World, drive, pictures
 from .sims import cube_sim, move
 from .test_slots import serving
-from .test_trace_reporting import frames_in, recorded
+from .test_trace_reporting import frames_in, recorded, ticks_of
 
 SWEEP = move({"t": 1.0, "arm": {"j1": 20}})
 SPARSE = read_settings(environ={"RUA_DC_RENDER_ON_REPLY": "1"})
@@ -52,7 +52,7 @@ async def test_same_reply_and_grading_even_when_truncated(world, tmp_path, defer
     ):
         np.testing.assert_array_equal(actual, expected)
     observations, segments = recorded(trace)
-    assert [o["tick"] for o in observations] == list(range(n + 1))
+    assert ticks_of(observations) == list(range(n + 1))
     assert frames_in(segments) == {"observation/front": n + 1, "observation/wrist": n + 1}
 
 

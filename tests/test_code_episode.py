@@ -58,18 +58,18 @@ async def test_a_shell_only_episode_is_traced_from_reset_and_graded_from_its_rec
     ticks = len(world.control.recording.ticks)
     assert ticks == 45 + 30 + 15 + 30
     robot = steps(trace.trace_id, schema=ROBOT_STEP_SCHEMA)
-    observed = {p["tick"] for p in robot if p["source"] == "observation" and p.get("state")}
-    assert observed == set(range(ticks + 1))
+    observed = {p["t"] for p in robot if p["source"] == "observation" and p.get("state")}
+    assert observed == {k * 1_000_000 // RATE for k in range(ticks + 1)}
     moves = [p for p in robot if p["source"] == "inference"]
-    assert [(p["status"], p["played"]) for p in moves] == [
-        ("completed", 45),
-        ("completed", 30),
-        ("completed", 15),
-        ("completed", 30),
+    assert [(p["status"], p["t0"], p["t1"]) for p in moves] == [
+        ("completed", 0, 3_066_666),
+        ("completed", 3_066_666, 5_066_666),
+        ("completed", 5_066_666, 6_066_666),
+        ("completed", 6_066_666, 8_066_666),
     ]
     [image] = [p for p in robot if p.get("images")]
     assert list(image["images"]) == ["images/001.png"]
-    assert image["tick"] == ticks
+    assert image["t"] == ticks * 1_000_000 // RATE
 
 
 async def test_after_done_no_process_moves_the_robot(world: CodeWorld, tmp_path: Path) -> None:

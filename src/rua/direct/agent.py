@@ -13,6 +13,7 @@ from hud.settings import settings as hud_settings
 from hud.types import AgentType
 from hud.utils.exceptions import HudAuthenticationError
 from hud.utils.gateway import resolve_gateway_model
+from hud.utils.platform import PlatformClient
 
 from rua.direct import rotation
 from rua.direct.chat_agent import ChatHorizonAgent, ChatHorizonConfig
@@ -129,7 +130,8 @@ def create_direct_agent(
     Pass ``None`` to keep every image.
 
     ``settings`` are the interface settings, resolved by ``read_settings``: pass the ones the env's
-    ``DirectControl`` gets, so the prompt matches the tool.
+    ``DirectControl`` gets, so the prompt matches the tool. With ``video_native`` on, each move's
+    reply carries a clip, and a model that takes no video raises ``ValueError``.
 
     The horizon applies to Claude and ``openai_compatible`` agents. A Claude agent counts
     images; an ``openai_compatible`` agent counts the replies that carry images, so it keeps
@@ -144,9 +146,10 @@ def create_direct_agent(
     agent_type = _agent_type(model)
     settings = read_settings(settings)
     rotation.check(spec, settings["rotation"])
-    options: dict[str, Any] = {
-        "max_steps": max_turns,
-    }
+    options: dict[str, Any] = {"max_steps": max_turns}
+    if settings["video_native"]:
+        check_video(model)
+        options["video_clips"] = True
     text = overview(settings, spec, max_turns=max_turns)
     if agent_type is AgentType.OPENAI_COMPATIBLE:
         return build_with_overview(
@@ -180,6 +183,15 @@ def _chat_agent(model: str, options: dict[str, Any]) -> ChatHorizonAgent:
     if model not in {member.value for member in AgentType}:
         options.setdefault("model", resolve_gateway_model(model).model_name)
     return ChatHorizonAgent(ChatHorizonConfig.model_validate({**options, "gateway": True}))
+
+
+def check_video(model: str) -> None:
+    """Raise ``ValueError`` unless ``model`` is a catalog model that takes video input."""
+    if model in {member.value for member in AgentType}:
+        raise ValueError(f"video_native needs a catalog model that takes video, not {model!r}")
+    row = PlatformClient.from_settings().get(f"/models/{resolve_gateway_model(model).id}")
+    if "video" not in (row.get("metadata") or {}).get("input_types", []):
+        raise ValueError(f"video_native is on, and {model!r} does not take video input")
 
 
 def _agent_type(model: str) -> AgentType:

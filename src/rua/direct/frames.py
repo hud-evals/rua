@@ -16,12 +16,14 @@ if TYPE_CHECKING:
 @dataclass(frozen=True)
 class Frame:
     """One camera image. ``offset_s`` is 0.0 for now and negative for the past. ``call_s`` is
-    the time from the call start of an observed keyframe's snapshot, else None."""
+    the time from the call start of an observed keyframe's snapshot, else None. ``t`` is the
+    frame's microseconds from the episode's start."""
 
     camera: str
     offset_s: float
     pixels: NDArray[np.uint8]
     call_s: float | None = None
+    t: int = 0
 
 
 class FrameHistory:

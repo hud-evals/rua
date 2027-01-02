@@ -35,12 +35,12 @@ class StateFeature(BaseModel):
 
 
 class ObservationStep(Step[RobotStepSource]):
-    """What the robot reported at one control tick; ``tick`` pairs it with its ``InferenceStep``."""
+    """What the robot reported at one control tick, ``t`` microseconds into the episode."""
 
     schema_tag: ClassVar[str] = ROBOT_STEP_SCHEMA
     source: RobotStepSource = "observation"
 
-    tick: int = 0
+    t: int = 0
     images: dict[str, ImageContent] = Field(default_factory=dict[str, ImageContent])
     state: dict[str, StateFeature] = Field(default_factory=dict[str, StateFeature])
 
@@ -49,7 +49,7 @@ class ObservationStep(Step[RobotStepSource]):
         cls,
         obs: dict[str, Any],
         *,
-        tick: int = 0,
+        t: int = 0,
         obs_space: dict[str, Any] | None = None,
     ) -> ObservationStep:
         """Build a step's ``state`` from a raw ``robot`` obs, labelled by ``obs_space``.
@@ -106,40 +106,24 @@ class ObservationStep(Step[RobotStepSource]):
                 state[name] = StateFeature(names=direct, values=vec, role=role)
             else:
                 state[name] = StateFeature(values=vec, role=role)
-        return cls(tick=tick, state=state)
+        return cls(t=t, state=state)
 
 
-class InferenceStep(Step[RobotStepSource]):
-    """The ``[T, A]`` action rows one request played from one control tick.
+class ActionStep(Step[RobotStepSource]):
+    """One robot request, from ``t0`` to ``t1`` microseconds into the episode.
 
-    ``tick`` matches the paired observation. A direct-control request also records how it ended:
-    ``status``, the refusal or veto ``reason``, and the ticks it ``played`` from ``tick + 1`` on.
-    A refused or vetoed request has an empty chunk.
+    ``status`` says how it ended, and ``reason`` why a refused or vetoed one never played.
+    ``chunk`` holds the action rows it played, one per control tick across ``t0`` to ``t1``,
+    and ``names`` labels each action dimension, for the viewer's action plots.
     """
 
     schema_tag: ClassVar[str] = ROBOT_STEP_SCHEMA
     source: RobotStepSource = "inference"
 
-    tick: int = 0
-
-    chunk: list[list[float]] = Field(default_factory=list[list[float]])
-    chunk_length: int = 1
-    # Per-action-dimension labels from the env contract, for the viewer's action plots.
-    names: list[str] = Field(default_factory=list[str])
+    name: str = "move"
+    t0: int = 0
+    t1: int = 0
     status: RequestStatus | None = None
     reason: str | None = None
-    played: int | None = None
-
-
-class VideoSegmentStep(Step[RobotStepSource]):
-    """One CMAF (fragmented MP4) fragment of a camera's H.264 stream."""
-
-    schema_tag: ClassVar[str] = ROBOT_STEP_SCHEMA
-    source: RobotStepSource = "video_segment"
-
-    camera: str = ""
-    # Position in the camera's stream; ``index`` 0 is the init segment.
-    index: int = 0
-    fps: int = 10
-    # A ``video`` content block (base64 MP4), which ingest offloads to S3 like an image.
-    segment: dict[str, Any] = Field(default_factory=dict[str, Any])
+    chunk: list[list[float]] = Field(default_factory=list[list[float]])
+    names: list[str] = Field(default_factory=list[str])

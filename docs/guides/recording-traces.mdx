@@ -1,37 +1,73 @@
 ---
 title: "Recording Traces"
-description: "Record robot runs onto HUD traces: what direct control streams automatically, and TraceRecorder for a custom producer."
+description: "What direct control records onto a rollout's trace, the hud.robot.step.v1 steps, and TraceRecorder for a custom producer."
 icon: "video"
 ---
 
-rua records each robot run onto a HUD trace as **robot steps**: labelled numeric state (per tick, or per video frame when the video runs below the tick rate), the rows each request played, and one H.264 video stream per camera. The HUD trace viewer reads them.
+rua records each robot run as **robot steps** that the rollout puts on its HUD trace: labelled numeric state, the rows each move played, and one H.264 video stream per camera. `DirectControl` does it for every episode; there is nothing to set up.
 
-<Steps>
-<Step title="Set your HUD API key">
-  Recording needs a key from [hud.ai](https://hud.ai/project/api-keys). Without one, every recorder still runs but reports nothing, so the same code runs offline.
+The env uploads the steps itself. `DirectControl`'s MCP capability declares `params={"telemetry": True}`, so while reporting is on, the rollout's `hello` grants the env its trace and the token to upload it with, and the env needs no `HUD_API_KEY` of its own. A step recorded before the trace is known stays in the env. The episode's end flushes the uploads.
 
-  ```bash
-  export HUD_API_KEY=your-key-here
-  ```
+## What is recorded
 
-  Set `HUD_TELEMETRY_ENABLED=false` to turn reporting off even with a key.
-</Step>
-<Step title="Run a rollout">
-  `DirectControl` records the camera video at 30 fps (the control rate when it is lower) with one state sample per frame, the state at the end of each request, and every `move` request with how it ended, onto the rollout's trace. Nothing else to set up.
-</Step>
-<Step title="Open the trace">
-  The run's trace appears on [hud.ai](https://hud.ai) with the state plots, the request list and the camera video.
-</Step>
-</Steps>
+The video is encoded at 30 fps, or the control rate when it is lower. Each video frame has an observation step from the same tick, plus one from the last tick of each move when it falls between frames.
 
-<Accordion title="How do I record from my own loop?">
-  `TraceRecorder` streams one trace. Build it with a HUD `Run` (steps land on `run.trace`) or a bare `trace_id`, then call `record_observation(data, tick=...)` and `record_inference(chunk, tick=...)`, and `close()` to flush the video tails. The trace's lifecycle stays with you. Every argument is in the [Telemetry reference](/reference/telemetry).
+**One clock.** Every `t`, `t0` and `t1` is an integer number of microseconds since the episode's first video frame, so a control rate that differs from the video's frame rate cannot skew them. A tick the video shows has its frame's time; any other tick is at `tick / fps`. A move's action steps from `t0`, where the last one ended, to `t1`, the start of the first video frame after its last tick.
 
-  ```python
-  from rua.telemetry.recorder import TraceRecorder
+Every move's reply carries `_meta["hud/video"]` = `{"t0", "t1", "fps", "cameras"}`, the action's span and every camera the agent sees, and each image in it `_meta["hud/video"]` = `{"camera", "t"}`, so the viewer places the call on the video. A camera is named everywhere by its stream key, the contract feature such as `observation/front`, the name its video has on the trace. Only the captions the agent reads use the short name, `front`.
 
-  recorder = TraceRecorder(run=run, fps=10)
-  recorder.record_observation(observation, tick=0)
-  recorder.close()
-  ```
-</Accordion>
+With `video_native` on, the end of each move also ends the encoder's open fragment, so the move's video is whole and playable as soon as the move returns. The env cuts each camera's clip from the fragments that overlap the span and returns it in the move's reply as an MCP embedded resource: a `video/mp4` blob with `_meta["hud/video"]` = `{"t0", "t1", "fps", "camera"}`. hud's MCP client turns it into a video block, which an agent sends to the model only with `video_clips`. A fragment ending costs one more keyframe, about 30 to 60% more video bytes for moves of 0.4 to 1 s, so with it off the fragments stay at 2 s.
+
+With `max_tries` above 1, a try's `reset` does not open a new recording: the run keeps one recording, one encoder and one clock, so `t` keeps counting up and each camera has one init segment. The reset tool call is an `ActionStep` named `reset`, spanning the scene it returns, and its reply is stamped like a move's.
+
+In `CodeControl`, a hybrid `move` call's reply is stamped, and carries its clips, like Direct Control's. A cell's reply is the agent's own shell output, which rua does not stamp and which carries no clips. An image a cell shows has no stream time, so it carries no stamp.
+
+`CodeControl` also records each image a cell shows as an observation step at the latest tick, with the image under `images`, named by its path in the workspace.
+
+## Step schemas
+
+Every robot step is a `hud.types.Step` subclass with `schema_tag = ROBOT_STEP_SCHEMA = "hud.robot.step.v1"`, which the HUD trace viewer dispatches on, except `VideoSegmentStep`, hud's own, whose schema is `hud.video.v1`.
+
+| Step | `source` | Fields |
+|------|----------|--------|
+| `ObservationStep` | `observation` | `t: int`, `state: dict[str, StateFeature]`, `images: dict[str, ImageContent]` (camera frames travel as video instead) |
+| `ActionStep` | `inference` | `name: str` (`"move"`), `t0`, `t1`, `status`, `reason`, `started_at`, `ended_at` |
+| `VideoSegmentStep` | `video_segment` | `camera: str`, `index: int` (0 is the init segment), `t0`, `t1`, `segment: {"type": "video", "data": <base64 MP4>, "mimeType": "video/mp4"}` (from `hud.types`) |
+
+An action's span is `step.inference`, which the platform records as a `robot_inference` event. Its `t0` and `t1` are the video time it played, on the same clock as the observations and fragments. A `status` is one of `completed`, `stopped_short`, `cut_short`, `refused`, `vetoed` or `ended`; a refused or vetoed move has its `reason`.
+
+`StateFeature` is `{names: list[str], values: list[float], role: FeatureRole | None}`. `FeatureRole` is `Literal["state", "privileged", "measured"]`: what the agent observes, the env's hidden state, which the agent never sees, or a part as the embodiment measures it. `ObservationStep.from_obs(obs, *, t=0, obs_space=None)` builds an observation step from a raw `{"data": ...}` observation; a feature takes its role from the contract feature that labels it.
+
+## From your own loop
+
+`TraceRecorder` takes the same steps from any producer.
+
+```python
+from hud.types import Step
+from rua.telemetry.recorder import TraceRecorder
+
+steps: list[Step] = []
+recorder = TraceRecorder(sink=steps.append, fps=10)
+recorder.record_observation(observation, tick=0)
+recorder.record_action("move")
+recorder.close()
+```
+
+| Argument | Description |
+|----------|-------------|
+| `sink(step)` | Called, from any thread, with each step. `hud.eval.run.export_step(trace_id, step)` uploads one. |
+| `fps` | The tick rate. |
+| `obs_space` | Contract observation features, used to label state (see the [contract](/reference/contract)). |
+| `state_names` | Fallback labels per state key, used without `obs_space`. |
+| `keep_every_video_frame` | Block on the encoder instead of dropping frames. |
+| `video_fps` | Encode the video at this frame rate when it is below `fps`, and record one state step per frame. |
+
+| Method | Description |
+|--------|-------------|
+| `record_observation(data, *, tick, measured=None)` | One tick: arrays of rank 2 or more go to video (`HxWxC` with 1, 3 or 4 channels); flat numeric vectors become labelled state. Without `obs_space`, vectors over 512 elements are skipped. |
+| `record_action(name, *, status=None, reason=None, started_at=None)` | One action, from where the last one ended to the next video frame. Returns its span `{"t0", "t1", "fps"}`. |
+| `time(tick)` | The tick's time on the clock, in microseconds. |
+| `flush()` | End the open video fragments. |
+| `record_images(images, *, tick)` | PNG images by name, as one `ObservationStep` at `tick`'s time with the images under `images`. |
+| `flush_observation()` | Write the held state of the newest tick when its video frame was skipped. |
+| `close()` | Write the held state and flush the video tails. Idempotent. |
