@@ -19,6 +19,7 @@ from rua.code.control import manual_text
 from rua.direct import DirectControl, fuse_prompt
 from rua.direct.agent import overview as direct_overview
 from rua.direct.rotation import GIMBAL_LOCK
+from rua.direct.tools import REAL_TIME
 
 from .code_rig import CodeWorld, code_env
 from .cube_sim import LIFT_TASK, cube_embodiment
@@ -153,3 +154,24 @@ def test_the_task_prompt_has_the_overview_in_front_unless_it_goes_in_the_system_
     assert code.task_prompt("Lift.") == fuse_prompt(overview(settings, SPEC), "Lift.")
     assert system.task_prompt("Lift.") == "Lift."
     assert DirectControl(cube_embodiment()).task_prompt("Lift.") == "Lift."
+
+
+def test_a_real_time_agent_has_the_sentence_the_envs_prompt_has_in_either_placement() -> None:
+    user = CodeControl(cube_embodiment(), settings={})
+    user.real_time = True
+    user_agent = create_code_agent(
+        "claude-test", spec=SPEC, settings={}, max_turns=30, real_time=True
+    )
+    system_settings = read_code_settings({"overview_placement": "system"}, {})
+    system_agent = create_code_agent(
+        "claude-test", spec=SPEC, settings=system_settings, max_turns=30, real_time=True
+    )
+
+    # The agent adds the overview only when the prompt does not already start with it.
+    assert user.task_prompt("Lift.").startswith(fuse_prompt(user_agent.overview, ""))
+    assert system_agent.config.system_prompt == overview(system_settings, SPEC, real_time=True)
+    assert REAL_TIME in system_agent.config.system_prompt
+    assert (
+        REAL_TIME
+        not in create_code_agent("claude-test", spec=SPEC, settings={}, max_turns=30).overview
+    )
