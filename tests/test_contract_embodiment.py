@@ -171,6 +171,32 @@ async def test_a_joint_contract_plays_absolute_joint_angles_in_radians() -> None
     np.testing.assert_allclose(sim.actions[-1], [math.radians(30), 0.0, math.radians(-20), 0.0])
 
 
+async def test_a_joint_contract_holds_each_joint_to_its_own_speed_limit() -> None:
+    names = ["j1", "j2", "j3", "gripper"]
+    sim = Arm(contract("joint_pos", [-3.0] * 3 + [0.0], [3.0] * 3 + [1.0], names))
+    speeds = {**SPEED, "joint": [1.0, 8.0, 8.0]}
+
+    agent = await drive(
+        sim,
+        embodiment_of(sim, max_speed=speeds),
+        move({"t": 1.0, "arm": {"j2": 90}}),
+        move({"t": 1.0, "arm": {"j1": 90}}),
+    )
+
+    first, second = agent.bodies()
+    assert first["status"] == "completed"
+    assert second["status"] == "vetoed"
+    assert "j1" in second["reason"] and "limit of 57.3 deg/s" in second["reason"]
+
+
+def test_a_joint_speed_list_needs_one_number_per_joint() -> None:
+    names = ["j1", "j2", "j3", "gripper"]
+    sim = Arm(contract("joint_pos", [-1.0] * 3 + [0.0], [1.0] * 3 + [1.0], names))
+
+    with pytest.raises(ValueError, match="one per joint"):
+        embodiment_of(sim, max_speed={**SPEED, "joint": [1.0, 2.0]})
+
+
 async def test_a_joint_past_its_limit_is_refused_naming_the_joint_and_the_arm_holds() -> None:
     names = ["j1", "j2", "j3", "gripper"]
     sim = Arm(contract("joint_pos", [-1.0] * 3 + [0.0], [1.0] * 3 + [1.0], names))

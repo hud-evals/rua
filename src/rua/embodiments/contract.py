@@ -65,6 +65,7 @@ class ContractEmbodiment:
     - ``max_speed`` - the speed limits by quantity: ``position`` (m/s), ``rotation`` and
       ``joint`` (rad/s), and ``grip`` (per second) when the action has a grip column. Each is
       the fastest speed the sim's controller can follow, else the robot's rated joint speed.
+      ``joint`` is one number for every joint, or one number per joint, in joint order.
     - ``space`` - the arm's space: ``ee_abs`` or ``ee_delta`` for an end-effector contract and
       ``joint_abs`` for a joint contract. By default ``ee_abs`` and ``joint_abs`` by the action
       kind.
@@ -187,9 +188,17 @@ class ContractEmbodiment:
     def _joint_dims(self) -> list[Dim]:
         self._grip = next((c for c, name in enumerate(self._names) if _is_grip(name)), None)
         self._joints = [c for c in range(len(self._names)) if c != self._grip]
-        speed = self._speeds("joint")[0]
+        (speed,) = self._speeds("joint")
+        count = len(self._joints)
+        speeds = (
+            np.full(count, speed) if np.ndim(speed) == 0 else np.asarray(speed, dtype=np.float64)
+        )
+        if speeds.shape != (count,):
+            raise ValueError(
+                f"max_speed['joint'] is one number or one per joint ({count}), got {speeds.size}"
+            )
         dims = [
-            Dim(f"j{i + 1}", "rad", float(self._low[c]), float(self._high[c]), speed)
+            Dim(f"j{i + 1}", "rad", float(self._low[c]), float(self._high[c]), float(speeds[i]))
             for i, c in enumerate(self._joints)
         ]
         return [*dims, *self._grip_dims()]
@@ -209,7 +218,9 @@ class ContractEmbodiment:
         missing = [q for q in quantities if q not in self._max_speed]
         if missing:
             raise ValueError(f"max_speed needs {missing}, got {sorted(self._max_speed)}")
-        return [float(self._max_speed[q]) for q in quantities]
+        return [
+            self._max_speed[q] if q == "joint" else float(self._max_speed[q]) for q in quantities
+        ]
 
     def _reach(self, axis: str) -> tuple[float, float]:
         """The hand's range along ``axis`` of the base frame."""
