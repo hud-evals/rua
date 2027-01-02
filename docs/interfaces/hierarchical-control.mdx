@@ -6,4 +6,7 @@ icon: "sitemap"
 
 <Note>This page is coming soon.</Note>
 
+<img className="block dark:hidden w-full" src="/images/sketch/figures/interface-hierarchical-light.svg" alt="In the harness, the model sends goals to a VLA or WAM, which sends set points to the controller in the environment. The controller sends torques to the robot. State and images come back through tools to the model as observations." />
+<img className="hidden dark:block w-full" src="/images/sketch/figures/interface-hierarchical-dark.svg" alt="In the harness, the model sends goals to a VLA or WAM, which sends set points to the controller in the environment. The controller sends torques to the robot. State and images come back through tools to the model as observations." />
+
 In hierarchical control, a trained robot policy makes the motions, and the agent sits one level above it. rua does not run the policy. The environment calls the policy's provider SDK from a tool. The agent gives the policy a goal such as "pick up the black bowl", then looks at the result. In [Direct Control](/interfaces/direct-control), the agent moves the arm itself.

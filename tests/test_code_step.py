@@ -65,7 +65,7 @@ async def fake_env(
     sim: Arm, embodiment: Any, tmp_path: Path, settings: Mapping[str, Any]
 ) -> AsyncGenerator[tuple[Runner, CodeControl]]:
     """A fake robot with Code Control, one episode per ``run`` call."""
-    control = CodeControl(embodiment, settings=settings, workspace_root=tmp_path / "workspaces")
+    control = CodeControl(embodiment, settings=settings)
     async with sim_env(sim, "arm", control=control) as (env, endpoint):
 
         @env.template()

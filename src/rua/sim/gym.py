@@ -9,6 +9,7 @@ import itertools
 import json
 import logging
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
@@ -186,6 +187,9 @@ class GymBridge(RobotBridge):
         host = defaults.pop("host", "127.0.0.1")
         port = int(defaults.pop("port", 0))
         super().__init__(host=host, port=port)
+        # A bridge setting, not a task arg: attach_gym(env, ..., real_time=True).
+        if defaults.pop("real_time", False):
+            self.real_time = True
         self._target = target
         self._fps = fps
         self._contract_path = contract
@@ -209,6 +213,7 @@ class GymBridge(RobotBridge):
             self._required_build_args: set[str] = set()
         self.env: Any = None
         self.batched = False  # env carries a leading [N] dim (any env exposing num_envs)
+        self._deferred_images: Any = None  # draws the images the latest step left out
         self._obs: Any = None  # latest observation (reset or step)
         self._instance: Any = None  # current env-defining args; a mismatch rebuilds
         self._is_torch = False
@@ -296,6 +301,7 @@ class GymBridge(RobotBridge):
             self.num_envs = n or 1
         seed = episodic.pop("seed", None)
         obs, info = self.env.reset(seed=seed, options=episodic or None)
+        self._deferred_images = None
         self._obs = obs  # the first frame an agent sees on connect/reset
         self._privileged = privileged_of(info)
         self._is_torch = "torch" in type(_first_leaf(obs)).__module__
@@ -361,7 +367,10 @@ class GymBridge(RobotBridge):
         if self._is_torch:
             torch = cast("_TorchModule", importlib.import_module("torch"))
             env_action = torch.as_tensor(act, device=getattr(self._unwrapped, "device", None))
-        obs, reward, terminated, truncated, info = self.env.step(env_action)
+        render = self.batched or all(slot.render for slot in self._registry.slots)
+        defer = None if render else getattr(self._unwrapped, "defer_images", None)
+        with defer() if defer else nullcontext() as self._deferred_images:
+            obs, reward, terminated, truncated, info = self.env.step(env_action)
         done = np.atleast_1d(to_numpy(terminated)).astype(bool) | np.atleast_1d(
             to_numpy(truncated)
         ).astype(bool)
@@ -395,6 +404,16 @@ class GymBridge(RobotBridge):
         """Always ``[N, ...]`` arrays + ``[N]`` terminated for the barrier fan-out."""
         if self.env is None or self._obs is None:
             return None
+        if self._deferred_images is not None:
+            # A reconnect, an early end and the tick cap need the images of this pose after all.
+            slot = self._registry.slots[0]
+            if (
+                slot.render
+                or self._done[0]
+                or (slot.max_ticks is not None and slot.ticks + 1 >= slot.max_ticks)
+            ):
+                self._obs.update(self._deferred_images())
+                self._deferred_images = None
         state, frames = split_observation(self._obs, batched=self.batched)
         data = {k: to_numpy(v) for k, v in {**state, **frames, **self._privileged}.items()}
         # Last env.step reward rides along for RL collection (client lifts it

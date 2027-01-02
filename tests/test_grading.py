@@ -16,7 +16,7 @@ from hud import Task as HudTask
 from hud.eval.run import rollout
 from hud.runtime import LocalRuntime
 
-from rua.direct import DirectControl, Measure, Recording, Task, Tick, grade, read_settings
+from rua.direct import DirectControl, Measure, Recording, Task, Tick, grade
 
 from .cube_sim import LIFT_TASK, cube_embodiment
 from .rig import World, drive
@@ -110,9 +110,7 @@ async def test_a_cube_lifted_then_dropped_is_a_failure(world: World, tmp_path: P
 async def test_the_hidden_state_stays_out_of_what_the_agent_reads(
     world: World, tmp_path: Path
 ) -> None:
-    agent, _ = await drive(
-        world, tmp_path, *lift(), settings=read_settings(dict(hindsight=True)), task=LIFT_TASK
-    )
+    agent, _ = await drive(world, tmp_path, *lift(), task=LIFT_TASK)
 
     seen = "\n".join([*agent.replies(), *agent.descriptions.values()])
     assert not re.search(r"cube|privileged", seen, re.I)
@@ -136,26 +134,20 @@ async def test_a_tick_is_stamped_with_the_time_it_ended(world: World, tmp_path: 
     assert times == pytest.approx([(i + 1) / 15 for i in range(15)])
 
 
-async def test_done_and_hindsight_land_in_the_recording(world: World, tmp_path: Path) -> None:
+async def test_done_lands_in_the_recording(world: World, tmp_path: Path) -> None:
     await drive(
         world,
         tmp_path,
         move({"t": 1.0, "arm": {"z": 0.15}}),
-        ("hindsight", {"difficult": "the grasp", "did_not_work": "a fast descent"}),
         ("done", {"reason": "the cube is lifted"}),
-        settings=read_settings(dict(hindsight=True)),
         task=LIFT_TASK,
     )
 
     assert world.control is not None
     recording = world.control.recording
     assert recording.done_reason == "the cube is lifted"
-    assert recording.hindsight is not None
-    assert "the grasp" in recording.hindsight
-    assert "a fast descent" in recording.hindsight
     graded = grade(LIFT_TASK, recording)
     assert graded["done_reason"] == "the cube is lifted"
-    assert graded["hindsight"] == recording.hindsight
     assert graded["success"] is False
 
 
@@ -210,7 +202,6 @@ def test_an_empty_recording_does_not_lift_the_cube() -> None:
         "success": False,
         "measure": None,
         "done_reason": None,
-        "hindsight": None,
     }
 
 

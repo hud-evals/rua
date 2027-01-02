@@ -4,9 +4,12 @@ You work in a Python kernel that lives for this episode. A name you set in one c
 the next, and so are imports and files in the working directory. Everything is lost when the
 episode ends.
 
+In the shell, `rua cell file.py`, `rua cell -c CODE` or `echo CODE | rua cell` runs a cell and
+prints its reply. It exits 1 when the cell raised.
+
 A cell's reply has, in this order: what it printed, its error if it raised, the value of its
 last expression, then a JSON body with the robot's state after the cell and the seconds and
-steps the cell played. Images follow only if the cell called `show(image)`.
+steps the cell played, then a line `image <path>` for each image the cell showed.
 
 ## `robot`
 
@@ -36,16 +39,17 @@ except robot.Vetoed as veto:
     result = robot.move([{"t": veto.min_duration_s * 1.2, "arm": {"z": 0.3}}])
 ```
 
-`robot` accepts calls only while a cell is running. A thread a cell leaves behind cannot move
-the robot after the cell has ended.
+A script gets the same robot with `import rua; robot = rua.connect()`, and `rua.show` and the
+other names a cell starts with. The robot plays one call at a time, in the order they come. A call whose cell is interrupted, or whose script exits, stops
+its move.
 
 ## `show`
 
-`show(image, caption=None)` saves the image as `images/NNN.png` in the working directory, puts
-it in the reply under a caption that names the path, and returns the path. It takes a height x
-width x 3 uint8 array, a grey height x width array, a PIL image or a `Camera`. A cell shows at
-most a few images; the rest are saved and named in the reply. The `view_image` tool shows a saved
-image again.
+`show(image, caption=None)` saves the image as `images/NNN.png` in the working directory, names
+the path in the reply as `image <path>: caption` (a script prints that line), and returns the
+path. Open the file with your file viewer to see the image. It takes a height x width x 3 uint8
+array, a grey height x width array, a PIL image or a `Camera`. A cell names at most a few
+images; the rest are saved and listed in the reply.
 
 Output past a limit is cut in the middle and the full text is saved in `outputs/`; the reply
 says where.

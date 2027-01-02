@@ -4,7 +4,8 @@ The ``overview_placement`` setting is ``user`` or ``system``. With ``user`` the 
 system prompt and the first user message is ``overview + OVERVIEW_SEPARATOR + task prompt``, for
 every task and every agent type that drives a tool loop. With ``system`` the overview is the
 system prompt and the task prompt is the first user message, unchanged. Nothing else the model
-sees changes.
+sees changes. A task prompt that already starts with the overview, as Code Control's env reset
+returns it, is sent as it is.
 """
 
 from __future__ import annotations
@@ -43,10 +44,10 @@ class _OverviewInUserMessage:
                 "the task prompt must start with a user text message to carry the overview, "
                 f"got {first!r}"
             )
-        fused = PromptMessage(
-            role="user",
-            content=TextContent(type="text", text=fuse_prompt(self.overview, first.content.text)),
-        )
+        text = first.content.text
+        if not text.startswith(fuse_prompt(self.overview, "")):
+            text = fuse_prompt(self.overview, text)
+        fused = PromptMessage(role="user", content=TextContent(type="text", text=text))
         return super()._initial_messages([fused, *prompt[1:]])  # ty: ignore[unresolved-attribute]
 
 

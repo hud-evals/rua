@@ -411,8 +411,8 @@ async def test_a_keyframe_too_fast_for_one_arm_is_vetoed_naming_it_and_the_least
     (body,) = agent.bodies()
     assert (body["status"], body["steps"]) == ("vetoed", 0)
     assert body["reason"].startswith("right_arm, keyframe 1: position moves too fast")
-    # A move from rest to rest peaks at 1.5 times its average: 2.25 m/s against 0.5 m/s.
-    assert "the whole call lasts at least 0.91 s" in body["reason"]
+    # A straight move holds its average speed: 1.5 m/s against 0.5 m/s.
+    assert "the whole call lasts at least 0.61 s" in body["reason"]
     assert sim.actions == []
 
 

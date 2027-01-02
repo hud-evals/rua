@@ -1,0 +1,69 @@
+---
+title: "Running in Real Time"
+description: "Keep the sim running while the agent thinks: turn on a bridge's real_time flag, and see what changes in timing, the trace and the prompt."
+icon: "clock"
+---
+
+By default rua freezes the sim while the model thinks: each action plays one tick, and no action plays none. In **real time** the bridge owns the clock instead. It steps the sim every `1 / control_rate` seconds of wall clock, so a slow decision costs sim time, as it would on a real robot.
+
+## When to use it
+
+| Mode | Between actions | Use it for |
+| --- | --- | --- |
+| Frozen (default) | Sim time stands still | Evals that compare what models do, not how fast they think |
+| Real time | Sim time runs, and the robot holds its last command | Tasks where the world moves while the model thinks, and measuring what a model's latency costs it |
+
+A model's turn usually spans many ticks, so real time suits interfaces where the model sets targets and the sim follows them, such as a [Direct Control](/interfaces/direct-control) `move`.
+
+## Turn it on
+
+Set `real_time = True` on a bridge, or pass `real_time=True` to `attach_gym`:
+
+<Tabs>
+  <Tab title="RobotBridge">
+    ```python sim.py
+    class LiveArm(PointArm):
+        real_time = True
+    ```
+
+    `PointArm` is the bridge from [writing a bridge](/guides/writing-a-bridge). Serve `LiveArm` exactly as you served it.
+  </Tab>
+  <Tab title="attach_gym">
+    ```python env.py
+    sim = attach_gym(env, make_env, real_time=True)
+    ```
+
+    `make_env` is the factory from [serving a Gym env](/guides/serving-a-gym-env).
+  </Tab>
+</Tabs>
+
+Nothing else changes. The bridge adds `"real_time": true` to the [contract](/reference/contract) it publishes, and Direct Control and Code Control read it from there.
+
+## What changes
+
+**Timing.** Each [slot](/start/concepts), the bridge's place for one parallel env, plays from its first action on:
+
+- Nothing steps before the first action. That action plays the moment it arrives and starts the clock.
+- In a batched sim the clock steps every env while any slot plays, and a slot that has not started or has ended plays `hold_action()`, zeros by default.
+- Actions queue and play one per tick, in order.
+- A tick with no queued action repeats the last one, so the robot holds its last command, even with no client connected.
+- The slot's `max_ticks` counts every tick, held ones included, so it is a time budget of `max_ticks / control_rate` seconds.
+- The clock stops when the episode ends, when a retry resets it, and on `result`. Each try's clock starts at its own first action.
+
+**Observations.** A held tick sends no observation. The next one carries `meta.tick`, the slot's sim tick, so a client can count the ticks it did not see.
+
+**The trace.** Each tick is stamped at its sim time, so time the model spent thinking shows as a gap. The video fills the gap by repeating the last frame seen before it. In Code Control, `t` counts held ticks too, while `step` counts only the ticks the agent played.
+
+**The prompt.** The `move` tool's rules and the Code Control overview gain one sentence:
+
+```text wrap
+Time keeps running while you think, and the robot holds its last command until your next move.
+```
+
+## Limits
+
+- **A slow sim falls behind.** When a step takes longer than `1 / control_rate` seconds, the bridge prints `[env] real-time sim is slower than its control_rate` and steps as fast as it can. It never bursts to catch up, so sim time then runs slower than wall clock. Keep each step well under one tick.
+- **Direct Control sends a move one row at a time.** It waits for each row's observation before it sends the next, so a link slower than one tick adds held ticks inside a move.
+- **Runs are not reproducible.** Sim time depends on how long the model takes, which varies with network and model load.
+
+The `real_time` attribute is in the [Sim reference](/reference/sim), and the field it publishes in the [Contract reference](/reference/contract).

@@ -34,12 +34,12 @@ function oklch(L, C, h) {
 const LIGHT = {
   paper: oklch(0.992, 0.005, 85), ink: oklch(0.2, 0.012, 60), muted: oklch(0.42, 0.03, 60),
   cyan: oklch(0.46, 0.13, 232), pink: oklch(0.52, 0.21, 355), amber: oklch(0.53, 0.13, 62),
-  purple: oklch(0.5, 0.17, 320), green: oklch(0.5, 0.1, 165), fillA: 0.12, frameA: 0.05, grainA: 0.35,
+  purple: oklch(0.5, 0.17, 320), green: oklch(0.5, 0.1, 165), yellow: oklch(0.6, 0.13, 95), fillA: 0.12, frameA: 0.05, grainA: 0.35,
 };
 const DARK = {
   paper: oklch(0.165, 0.019, 322.12), ink: oklch(0.985, 0, 0), muted: oklch(0.711, 0.019, 323.02),
   cyan: oklch(0.86, 0.15, 205), pink: oklch(0.72, 0.26, 345), amber: oklch(0.77, 0.16, 70),
-  purple: oklch(0.72, 0.15, 320), green: oklch(0.75, 0.12, 165), fillA: 0.16, frameA: 0.06, grainA: 0.2,
+  purple: oklch(0.72, 0.15, 320), green: oklch(0.75, 0.12, 165), yellow: oklch(0.88, 0.16, 98), fillA: 0.16, frameA: 0.06, grainA: 0.2,
 };
 export const PALETTES = { light: LIGHT, dark: DARK };
 const vars = (P) => Object.entries(P).map(([k, v]) => `--${k}: ${v};`).join(" ");

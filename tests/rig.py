@@ -94,6 +94,7 @@ async def drive(
     control = world.control = DirectControl(
         cube_embodiment(reference, axes=axes),
         settings=settings or read_settings({"rotation": "euler"}),
+        task=task,
     )
     async with arm_env(cube_sim(tmp_path, make, reference=reference), control, task) as env:
         args = {"cube_xy": cube_xy} if cube_xy else {}

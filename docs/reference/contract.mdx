@@ -30,6 +30,7 @@ missing field falls back to the defaults below, or raises where noted.
 | Field | Type | Read by | Meaning |
 |-------|------|---------|---------|
 | `control_rate` | number | `DirectControl` (required), `GymBridge` | Control ticks per second. Sets video and plot timing and direct control's pacing. |
+| `real_time` | bool | `DirectControl`, code control | Added by a real-time bridge to the contract it publishes; never read from the file. The model is told time keeps running, and the trace is stamped from each observation's `meta.tick`. |
 | `robot_type` | string | nothing | A label for the robot. rua carries it and does not read it. |
 | `features` | object | everything | Feature name to feature object, in order. |
 

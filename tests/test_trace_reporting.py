@@ -153,6 +153,25 @@ def test_each_video_frame_and_state_span_come_from_the_tick_nearest_its_time() -
     assert [obs["state"]["joints"]["values"][0] for obs in observations] == [0, 3, 7, 10, 11]
 
 
+def test_a_tick_gap_repeats_the_last_frame_so_the_video_keeps_sim_time() -> None:
+    recorder = TraceRecorder(trace_id=str(uuid.uuid4()), fps=10, video_fps=10)
+    for tick in [0, 1, 2, 6]:
+        frame = np.full((16, 16, 3), 30 * tick, dtype=np.uint8)
+        recorder.record_observation({"camera": frame}, tick=tick)
+    recorder.close()
+    flush()
+
+    segments = [
+        p
+        for p in steps(recorder.trace_id, schema=ROBOT_STEP_SCHEMA)
+        if p.get("source") == "video_segment"
+    ]
+    mp4 = b"".join(base64.b64decode(segment["segment"]["data"]) for segment in segments)
+    with av.open(io.BytesIO(mp4), mode="r") as container:
+        shown = [int(frame.to_ndarray(format="gray").mean()) for frame in container.decode(video=0)]
+    assert shown == pytest.approx([0, 30, 60, 60, 60, 60, 180], abs=4)
+
+
 async def test_a_reply_maps_each_call_to_its_ticks_on_the_video(tmp_path: Path) -> None:
     sim = cube_sim(tmp_path, reference="joint_abs")
     agent = ScriptedLLM(
