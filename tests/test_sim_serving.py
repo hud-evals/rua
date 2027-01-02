@@ -233,6 +233,50 @@ async def test_a_finished_env_is_observed_on_the_frame_it_ended_on(per_env: bool
     assert [observation["data"]["state"].tolist() for observation in observed] == [[1.0], [1.0]]
 
 
+@pytest.mark.parametrize(
+    ("terminal_success", "reset_success", "score"),
+    [(True, False, 1.0), (False, True, 0.0), (None, True, -0.25)],
+)
+def test_same_step_autoreset_grades_the_finished_episode(
+    terminal_success: bool | None, reset_success: bool, score: float
+) -> None:
+    class Scored(VectorAutoReset):
+        def step(self, action: NDArray[Any]) -> tuple[Any, ...]:
+            obs, _, terminated, truncated, info = super().step(action)
+            # Gymnasium returns the reset info at the top level for the finished slot.
+            info["success"] = np.array([False, reset_success])
+            info["_final_info"] = truncated
+            info["final_info"] = {}
+            if terminal_success is not None:
+                info["final_info"]["is_success"] = np.array([False, terminal_success])
+            return obs, np.full(2, -0.25), terminated, truncated, info
+
+    bridge = GymBridge(lambda: Scored(per_env=True), contract=None)
+    bridge.reset()
+    bridge.step(np.zeros((2, 1)))
+    assert bridge.result_slots()[1] == {
+        "score": score,
+        "success": bool(terminal_success),
+        "total_reward": -0.25,
+    }
+
+
+def test_only_autoreset_slots_take_their_success_from_final_info() -> None:
+    class Mixed(VectorAutoReset):
+        def step(self, action: NDArray[Any]) -> tuple[Any, ...]:
+            obs, reward, terminated, truncated, info = super().step(action)
+            terminated[0] = True
+            info["success"] = np.array([True, False])
+            info["_final_info"] = truncated
+            info["final_info"] = {"task_success": np.array([False, True])}
+            return obs, reward, terminated, truncated, info
+
+    bridge = GymBridge(lambda: Mixed(per_env=False), contract=None)
+    bridge.reset()
+    bridge.step(np.zeros((2, 1)))
+    assert [slot["score"] for slot in bridge.result_slots()] == [1.0, 1.0]
+
+
 async def test_the_robot_wire_negotiates_no_compression() -> None:
     declared = Reach(use_delta=True)
     declared.contract = CONTRACT
